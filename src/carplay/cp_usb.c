@@ -40,9 +40,20 @@
 #define BRIDGE_VENDOR 0x1d6b   /* the board's gadget (Linux Foundation, multifunction composite gadget) */
 #define BRIDGE_PRODUCT 0x0104
 
+/* milliseconds on CLOCK_MONOTONIC (the car sets its wall clock while running) */
+static unsigned now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (unsigned)t.tv_sec * 1000u + (unsigned)(t.tv_nsec / 1000000);
+}
+
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
 static usbd_device_instance_t g_inst[64];
+static unsigned char g_dead[64];   /* g_inst[i] was removed again (re-enumeration while setting up): never attach */
 static unsigned g_count;
+static unsigned g_last_change;     /* monotonic ms of the last insertion / removal of an Apple device */
+static int g_busy_seen;            /* an attach failed with EBUSY: an interface held by another driver */
 static unsigned g_devno = 0xffff, g_path = 0xffff;
 static volatile int g_gone;
 static volatile int g_armed;   /* the iPhone is set up: from now on its removal is an unplug */
@@ -52,8 +63,11 @@ static void inserted(struct usbd_connection* c, usbd_device_instance_t* d)
 {
     (void)c;
     pthread_mutex_lock(&g_m);
-    if (g_count < sizeof(g_inst) / sizeof(g_inst[0]))
+    if (g_count < sizeof(g_inst) / sizeof(g_inst[0])) {
+        g_dead[g_count] = 0;
         g_inst[g_count++] = *d;
+    }
+    g_last_change = now_ms();
     pthread_mutex_unlock(&g_m);
     say("usb: %04x:%04x device %u configuration %u interface %u", (unsigned)d->ident.vendor,
         (unsigned)d->ident.device, (unsigned)d->devno, (unsigned)d->config, (unsigned)d->iface);
@@ -61,7 +75,16 @@ static void inserted(struct usbd_connection* c, usbd_device_instance_t* d)
 
 static void removed(struct usbd_connection* c, usbd_device_instance_t* d)
 {
+    unsigned i;
     (void)c;
+    /* bench 2026-12-04 (NBT_L15184A): the iPhone re-enumerated every ~2 s and attach() kept trying the first,
+     * already removed instance ("No such device"); mark every instance of this device number as gone */
+    pthread_mutex_lock(&g_m);
+    for (i = 0; i < g_count; ++i)
+        if (g_inst[i].devno == d->devno && g_inst[i].path == d->path)
+            g_dead[i] = 1;
+    g_last_change = now_ms();
+    pthread_mutex_unlock(&g_m);
     /* not while setting it up: after the CarPlay request and the configuration change it re-connects (car
      * 2026-11-23: that removal was taken as an unplug and everything stopped) */
     if (g_armed && d->devno == g_devno && d->path == g_path && !g_gone) {
@@ -130,6 +153,23 @@ static int wait_for(unsigned after, unsigned seconds)
     return -1;
 }
 
+/* wait until no Apple device was inserted / removed for `quiet_ms` (at most `max_s` seconds): an iPhone that is still
+ * re-enumerating (the car's iPod stack starting / ending its handlers) is not attached to in between */
+static void settle(unsigned quiet_ms, unsigned max_s)
+{
+    unsigned t;
+    for (t = 0; t < max_s * 10 && !g_stop; ++t) {
+        unsigned last;
+        pthread_mutex_lock(&g_m);
+        last = g_last_change;
+        pthread_mutex_unlock(&g_m);
+        if (now_ms() - last >= quiet_ms)
+            return;
+        usleep(100000);
+    }
+    say("usb: the iPhone kept re-connecting for %u s", max_s);
+}
+
 /* the first instance (from `first` on) matching cfg / ifc (any: ~0u) we can attach to */
 static struct usbd_device* attach(struct usb* u, unsigned first, unsigned cfg, unsigned ifc, usbd_device_instance_t* used)
 {
@@ -139,10 +179,12 @@ static struct usbd_device* attach(struct usb* u, unsigned first, unsigned cfg, u
         struct usbd_device* dev = 0;
         usbd_device_instance_t inst;
         int rc;
+        int dead;
         pthread_mutex_lock(&g_m);
         inst = g_inst[i];
+        dead = g_dead[i];
         pthread_mutex_unlock(&g_m);
-        if ((cfg != ~0u && inst.config != cfg) || (ifc != ~0u && inst.iface != ifc))
+        if (dead || (cfg != ~0u && inst.config != cfg) || (ifc != ~0u && inst.iface != ifc))
             continue;
         rc = usbd_attach(u->conn, &inst, 0, &dev);
         if (rc == EOK) {
@@ -152,6 +194,8 @@ static struct usbd_device* attach(struct usb* u, unsigned first, unsigned cfg, u
             g_path = inst.path;
             return dev;
         }
+        if (rc == EBUSY)
+            g_busy_seen = 1;
         if (!g_quiet)
             say("usb: attach to configuration %u interface %u: %s", (unsigned)inst.config, (unsigned)inst.iface,
             strerror(rc));
@@ -540,21 +584,38 @@ int usb_open(struct usb* u, unsigned wait_s)
         say("usb: no iPhone");
         return -1;
     }
-    if (!(dev = attach(u, 0, ~0u, ~0u, &used))) {   /* held by the car's iPod handlers (plugged in at boot) */
-        usbd_device_instance_t first;
+    /* an iPhone that is still re-connecting (the car's iPod stack at work) is let settle first: attaching to a device
+     * number that is about to go only gave "No such device", and ending the iPod handlers then made it re-connect
+     * again - the cycle a bench NBT (NBT_L15184A, 2026-12-04) never left */
+    settle(2000, 15);
+    g_busy_seen = 0;
+    for (tries = 0; tries < 3 && !g_stop && !(dev = attach(u, 0, ~0u, ~0u, &used)) && !g_busy_seen; ++tries) {
+        settle(2000, 10);   /* no interface free and none busy: the instance went away under us */
+    }
+    if (!dev && g_busy_seen) {   /* held by the car's iPod handlers (plugged in at boot) */
+        usbd_device_instance_t held;
+        unsigned i, n = count();
+        int found = 0;
+        memset(&held, 0, sizeof(held));
         pthread_mutex_lock(&g_m);
-        first = g_inst[0];
+        for (i = n; i-- > 0;)   /* the newest live instance: the device number the iPhone has now */
+            if (!g_dead[i]) {
+                held = g_inst[i];
+                found = 1;
+                break;
+            }
         pthread_mutex_unlock(&g_m);
         g_quiet = 1;
-        if (end_ipod_handlers(first.path, first.devno))
+        if (found && end_ipod_handlers(held.path, held.devno))
             for (tries = 0; tries < 50 && !g_stop && !(dev = attach(u, 0, ~0u, ~0u, &used)); ++tries)
                 usleep(100000);
         g_quiet = 0;
-        if (!dev) {
-            say("usb: every interface of the iPhone is held");
-            return -1;
-        }
-        say("usb: interface %u free now", (unsigned)used.iface);
+        if (dev)
+            say("usb: interface %u free now", (unsigned)used.iface);
+    }
+    if (!dev) {
+        say(g_busy_seen ? "usb: every interface of the iPhone is held" : "usb: the iPhone did not stay connected");
+        return -1;
     }
     if (find_carplay(u, dev)) {   /* not yet: the CarPlay configurations */
         before = count();
