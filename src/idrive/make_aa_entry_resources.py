@@ -152,23 +152,92 @@ ENGLISH = {
     69: 'Android Auto Settings.',
     79: 'CarPlay / Android Auto Settings.',
 }
+CHINESE = {
+    1: 'CarPlay / Android Auto',
+    2: '通过 USB 连接手机',
+    3: '未连接手机',
+    4: '正在启动…',
+    5: '设备已连接',
+    6: '请重新连接手机',
+    7: '不支持的设备',
+    8: '服务未运行',
+    9: '仅连接手机',
+    10: '画面模式',
+    11: '分屏',
+    12: '全宽',
+    13: '提示：16:9 + 分屏',
+    14: '宽屏：更柔和',
+    15: '切换：拔下手机',
+    16: '分屏（已启用）',
+    17: '全宽（已启用）',
+    18: '画面模式已保存',
+    19: '重启服务',
+    20: '服务重启中',
+    21: '重启系统',
+    22: '现在重启主机吗？',
+    23: '立即重启',
+    24: '正在重启…',
+    25: '稍后：开机 30 秒后',
+    26: '已在重启中',
+    27: '请重新打开页面',
+    28: '无法访问网关',
+    29: '主机已拒绝重启',
+    30: '网关无响应',
+    31: '开机启动：开',
+    32: '开机启动：关',
+    33: '设置已保存',
+    34: '开机启动',
+    35: '启动时显示小组件：开',
+    36: '启动时显示小组件：关',
+    37: '启动时显示小组件',
+    38: '解码器：软件',
+    39: '解码器：硬件',
+    40: '解码器',
+    41: '小组件大小：全宽',
+    42: '小组件大小：小',
+    43: '小组件大小：仅行程',
+    44: '小组件大小：仅车辆',
+    45: '小组件大小',
+    46: '请重启系统',
+    50: '设置',
+    51: '高级',
+    52: '重置',
+    53: '重置所有值？',
+    54: '是',
+    55: '否',
+    56: '重启',
+    57: 'CarPlay',
+    58: 'Android Auto',
+    59: '收听音频',
+    60: '收听 CarPlay',
+    61: '收听 Android Auto',
+    62: 'CarPlay 设置',
+    63: 'Android Auto 设置',
+    64: 'NAV 到 CarPlay / Android Auto',
+    65: 'NAV 到 CarPlay',
+    66: 'NAV 到 Android Auto',
+    67: '按 OPTION 键打开',
+    68: 'CarPlay 设置。',
+    69: 'Android Auto 设置。',
+    79: 'CarPlay / Android Auto 设置。',
+}
 # The status lines once more for the full-screen page (state 13, iDrive's TerminalUI type; user 2026-12-04): there an
 # element of iDrive's covers the line's start, so these copies start with HOLD_PAD spaces. Ids HOLD_FIRST.. in the
 # order of HOLD_STATUS; the plugin maps them the same way (aa_entry_plugin.cpp, kHoldPadFirst).
 HOLD_PAD = 30   # 20 until 2026-12-04 (car: "Device connected" lost its "Devi")
 HOLD_FIRST = 70
 HOLD_STATUS = (2, 3, 4, 5, 6, 7, 8, 9, 46)
-for texts in (GERMAN, ENGLISH):
+for texts in (GERMAN, ENGLISH, CHINESE):
     for i, base in enumerate(HOLD_STATUS):
         texts[HOLD_FIRST + i] = ' ' * HOLD_PAD + texts[base].strip() if texts[base].strip() else texts[base]
     # the two lines under the status, where the settings are (user 2026-12-04; aa_entry_plugin.cpp kTxtHint*): "Press
     # OPTION for" (67), then "CarPlay Settings." / Android Auto / both (68 / 69 / 79, by the phone); padded alike
     for i in (67, 68, 69, 79):
         texts[i] = ' ' * HOLD_PAD + texts[i]
-languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru']
+languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru', 'zh', 'zh-CN']
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
     for language in languages:
-        texts = GERMAN if language == 'de' else ENGLISH
+        texts = GERMAN if language == 'de' else CHINESE if language in ('zh', 'zh-CN') else ENGLISH
         body = '100000=' + language + '\n' + ''.join('%d=%s\n' % (k, v) for k, v in sorted(texts.items()))
         archive.writestr(language + '.txt', body)
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Images.zip', 'w'):
