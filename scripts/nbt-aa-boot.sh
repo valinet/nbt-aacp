@@ -60,7 +60,24 @@ elif test -f $S/libnbt_a2i_shim.so; then
     rm -f $P/a2i-shim.trying
   fi
 fi
-if test -e $R/service.lock; then echo 'service already running (lock)'; exit 0; fi
+# A crash leaves service.lock and the children (their own process groups). nbt_decoder stays: the next run adopts it.
+# nbt_carplay gets SIGTERM first so it can abort its USB transfers before it is killed.
+if test -e $R/service.lock; then
+  if pidin arg 2>/dev/null | grep -q '[n]ative_service'; then echo 'service already running (lock)'; exit 0; fi
+  echo 'service.lock left behind (native_service is not running)'
+  rm -f $R/service.lock
+  slay -f -Q -s TERM nbt_carplay 2>/dev/null
+  i=0
+  while pidin arg 2>/dev/null | grep -q '[n]bt_carplay'; do
+    i=$((i+1))
+    if test $i -ge 5; then slay -f -Q -s KILL nbt_carplay 2>/dev/null; break; fi
+    sleep 1
+  done
+  for name in nbt_knob accessory_window oneplus_native fifo_http nbt_live_file decode_runner nbt_hwvideo; do
+    slay -f -Q -s TERM $name 2>/dev/null
+    slay -f -Q -s KILL $name 2>/dev/null
+  done
+fi
 mkdir -p $R
 chmod 700 $R
 for f in native_service oneplus_native nbt_knob nbt_hwvideo decode_runner accessory_window fifo_http; do
