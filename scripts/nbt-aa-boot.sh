@@ -168,7 +168,9 @@ if test -f $S/nbt_cluster -a ! -e $P/cluster-off; then
   slay nbt_cluster 2>/dev/null
   sleep 1
   cp $S/nbt_cluster $R/nbt_cluster && chmod 700 $R/nbt_cluster
-  (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
+  cluster_arg=
+  if test -f "$P/cluster-f15-hud"; then cluster_arg=--f15-hud; fi
+  (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster $cluster_arg </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
   echo 'cluster guidance started'
 fi
 
