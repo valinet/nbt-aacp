@@ -2714,10 +2714,13 @@ static int car_reconfigure_hw(int w, int h, int pic_w, int pic_h)
     *seq_slot = saved_seq;
     if (r < 0) {
         say("hw: VideoConfigure reconfigure %dx%d -> %dx%d failed 0x%08x", g_car.w, g_car.h, w, h, r);
-        g_car.ready = 0;
-        g_hw.active = 0;
-        display_resume();
+        /* give up as on failed pictures, the stream still ready so that car_close hands it back. Marked not ready, it
+         * stayed open while the next SPS (hw_get_format) or the CPU's first picture opened a second stream of the same
+         * id, and at the end car_close left it to the window server (car_release: a stream left there took the head
+         * unit down). ui unlocked first: car_close waits for the notice thread, which takes it; the display thread
+         * stays paused until car_close's g_quit. */
         ui_unlock(ui);
+        hw_give_up("VideoConfigure failed for the new stream size");
         return -1;
     }
     sub_mixer(w, h, g_car.buf_w, g_car.out_h);
