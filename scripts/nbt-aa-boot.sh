@@ -190,26 +190,41 @@ fi
 # Copies into $L whenever the public state changes (connecting, running, draining, ...), so the flash sees a few small
 # writes per session. The newest log of each session program as <kind>-last.log (carplay and nbt_decoder since
 # 2026-12-07: CarPlay's logs were never copied); not with persistent logging, which has them in $L already.
+# At most 6 copies in a row, then one a minute (2026-12-11): a phone that fails again and again changes the state (at
+# least its session number) every few seconds, and each change copied the whole set (a bench unit's states.txt in
+# JayJay3071's issue #82: 11 copies in 65 s, about 550 an hour). states.txt still gets every change; a change not
+# copied yet is copied when a copy is free again, or when the service ends.
+# Ends with the service: the lock seen, then gone; not there 3 polls after the start = the service has ended already.
+# Before, the loop also ran while no state had been read: native_service removes the state file as it ends, so a
+# service that ended before the first poll (or between removing its lock and its state file) left the loop running,
+# and it copied the next service run's changes as well, beside that run's own copier.
 (
-  last=''
-  while test -e $R/service.lock -o -z "$last"; do
+  copy() {
+    cp /fs/ram3/nbt-aa-plugin.log /fs/ram3/nbt-aa-boot.log $L/ 2>/dev/null
+    if test -z "$NBT_AA_LOG_DIR"; then
+      cp $R/native.log $L/ 2>/dev/null
+      for k in capture decoder hwvideo carplay nbt_decoder; do
+        f=`ls -t $R/$k-*.log 2>/dev/null | sed 1q`
+        if test -n "$f"; then cp $f $L/$k-last.log; fi
+      done
+    fi
+    tail -200 $R/knob.log > $L/knob-tail.log 2>/dev/null
+    tail -100 /fs/ram3/nbt-cluster.log > $L/cluster-tail.log 2>/dev/null
+    sloginfo 2>/dev/null | grep -e DisplayManagerScreen -e nvideocapture -e 'WindowVisible' -e 'zorder' -e 'NVRM' -e watchdog -e nme -e Nme -e NME -e udio | tail -60 > $L/slog-tail.txt
+  }
+  last=''; seen=''; due=''; free=6; n=0
+  while :; do
+    if test -e $R/service.lock; then seen=1; elif test -n "$seen" -o $n -ge 3; then break; fi
     s=`cat /fs/ram3/nbt-aa-state 2>/dev/null | tr '\n' ' '`
     if test "$s" != "$last"; then
-      last="$s"
+      last="$s"; due=1
       echo "`date +%T` $s" >> $L/states.txt
-      cp /fs/ram3/nbt-aa-plugin.log /fs/ram3/nbt-aa-boot.log $L/ 2>/dev/null
-      if test -z "$NBT_AA_LOG_DIR"; then
-        cp $R/native.log $L/ 2>/dev/null
-        for k in capture decoder hwvideo carplay nbt_decoder; do
-          f=`ls -t $R/$k-*.log 2>/dev/null | sed 1q`
-          if test -n "$f"; then cp $f $L/$k-last.log; fi
-        done
-      fi
-      tail -200 $R/knob.log > $L/knob-tail.log 2>/dev/null
-      tail -100 /fs/ram3/nbt-cluster.log > $L/cluster-tail.log 2>/dev/null
-      sloginfo 2>/dev/null | grep -e DisplayManagerScreen -e nvideocapture -e 'WindowVisible' -e 'zorder' -e 'NVRM' -e watchdog -e nme -e Nme -e NME -e udio | tail -60 > $L/slog-tail.txt
     fi
+    n=$((n+1))
+    if test $((n % 12)) = 0 -a $free -lt 6; then free=$((free+1)); fi
+    if test -n "$due" -a $free -gt 0; then due=''; free=$((free-1)); copy; fi
     sleep 5
   done
+  if test -n "$due"; then copy; fi
   echo "`date +%T` service ended" >> $L/states.txt
 ) </dev/null >/dev/null 2>&1 &
