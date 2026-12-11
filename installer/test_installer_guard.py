@@ -70,6 +70,14 @@ cleanup = [c for c in unit.sent if c.startswith("rm -rf '%s/slot-a/" % m.RT_DIR)
 check(cleanup == ["rm -rf '%s/slot-a/old_program'" % m.RT_DIR], "slot cleanup: only old_program, never '.' / '..': %s"
       % cleanup)
 check(m.RT_DIR + '/slot-a/version' in unit.files, 'install: the slot version written')
+# "installing" (never retried by the loader): set before the slot's first file, removed with the mark after its last
+installing = "'%s/slot-a/%s'" % (m.RT_DIR, m.SLOT_INSTALLING)
+named = [i for i, c in enumerate(unit.sent) if installing in c]
+writes = [i for i, c in enumerate(unit.sent) if c.startswith("cat > '%s/slot-a/" % m.RT_DIR)]
+check(len(named) == 2 and writes and named[0] < writes[0] and 'touch ' + installing in unit.sent[named[0]]
+      and named[1] > writes[-1] and unit.sent[named[1]].startswith('rm -f ') and m.SLOT_MARK in unit.sent[named[1]],
+      'install: "installing" set before the slot is written, removed with the mark after it: %s'
+      % [unit.sent[i] for i in named])
 for name, call in (('uninstall', lambda u: m.uninstall(u, lambda t: None)),
                    ('logs', lambda u: m.save_logs(u, lambda t: None, os.path.join(tempfile.mkdtemp(), 'l.zip')))):
     unit = StandIn()

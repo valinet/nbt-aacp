@@ -16,6 +16,13 @@
  *      The installer sets the mark while it writes a slot, so a slot left half written is not started either, and
  *      removes "proven": a new version proves itself again. A fallback does not change the slot file: About shows it,
  *      and choosing a slot (About, the installer) clears its mark;
+ *      When both slots are marked, the slot marked longest ago is tried once more, if its mark is at least EXPIRE old
+ *      by a clock that can be trusted (CLOCK_FLOOR). Otherwise a single start cut short leaves no plugin until a
+ *      reinstall: the first start of a new version when there is one slot (every first install), or a slot still
+ *      holding a version from before "proven". A start that crashes comes back within minutes, so its mark is too
+ *      young and it is not retried. While a slot is retried, its mark is set again, so one more crash stops it. The
+ *      installer's "installing" (set with the mark while it writes a slot, removed with it) never expires: a slot left
+ *      half written is never retried;
  *   3. links /fs/ram3/nbt-aa-slot to the slot (a process manager link, in RAM, as boot.sh's link for natp), which the
  *      manifest's XML, texts and images paths go through: BMW's PluginApp reads them in the real plugin's create();
  *   4. writes /fs/ram3/nbt-aa-slot-info (running=, selected=) for the installer and nbt_reset;
@@ -37,6 +44,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#include <time.h>
+#include <sys/stat.h>
 #include <sys/pathmgr.h>
 
 #define RT "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
@@ -45,7 +54,10 @@
 #define MAIN "libNbtAndroidAutoMain.so"
 #define MARK "unproven"
 #define PROVEN "proven"
+#define INSTALLING "installing"
 #define STICK "disable_aacp.txt"
+#define EXPIRE 600                /* seconds: a mark this old is from a start cut short by sleep, not from a crash */
+#define CLOCK_FLOOR 1767225600L   /* 2026-01-01 00:00 UTC: a clock or a mark earlier than this is not trusted */
 
 /* as aa_entry_plugin.cpp's PluginAppInfo (20 bytes): the symbol iDrive looks up */
 struct PluginAppInfo {
@@ -109,6 +121,31 @@ static int valid(char slot)
     slotPath(p, slot, MARK);
     return !exists(p);
 }
+/* a marked slot that may be tried once more: the real plugin is there, no install is writing it, and its mark is at
+ * least EXPIRE old by a clock that can be trusted. Returns the mark's age in seconds, or -1. */
+static long retryAge(char slot)
+{
+    char p[128];
+    struct stat st;
+    time_t now = time(0);
+    slotPath(p, slot, MAIN);
+    if (!exists(p)) return -1;
+    slotPath(p, slot, INSTALLING);
+    if (exists(p)) return -1;
+    slotPath(p, slot, MARK);
+    if (stat(p, &st) != 0) return -1;
+    if (now < CLOCK_FLOOR || st.st_mtime < CLOCK_FLOOR) return -1;          /* the clock not set: no retry */
+    if (now - st.st_mtime < EXPIRE) return -1;                              /* a negative age included */
+    return (long)(now - st.st_mtime);
+}
+/* both slots marked: the one marked longest ago, else nothing. A slot retried and crashing again gets a new mark, so
+ * the other slot, marked earlier, is next. */
+static char retry(char sel)
+{
+    long a = retryAge(sel), b = retryAge(other(sel));
+    if (a < 0 && b < 0) return 0;
+    return b > a ? other(sel) : sel;
+}
 
 static void info(char running, char sel)
 {
@@ -126,7 +163,7 @@ static void *create(void *dispatcher, const char *name, const void *parameters, 
     void *library;
     if (exists("/fs/usb0/" STICK) || exists("/fs/usb1/" STICK) || exists(RT "disabled")) { info(0, 0); return 0; }
     sel = selected();
-    run = valid(sel) ? sel : valid(other(sel)) ? other(sel) : 0;
+    run = valid(sel) ? sel : valid(other(sel)) ? other(sel) : retry(sel);
     info(run, sel);
     if (!run) return 0;
     slotPath(path, run, "");
@@ -134,7 +171,11 @@ static void *create(void *dispatcher, const char *name, const void *parameters, 
     pathmgr_unlink(LINK);
     if (pathmgr_symlink(path, LINK) != 0) return 0;
     slotPath(path, run, PROVEN);
-    if (!exists(path)) { slotPath(path, run, MARK); touch(path); }        /* removed by the real plugin after 2 min */
+    if (!exists(path)) {                                                   /* removed by the real plugin after 2 min */
+        slotPath(path, run, MARK);
+        unlink(path);                                                      /* a retried slot: a mark of this start */
+        touch(path);
+    }
     slotPath(path, run, MAIN);
     library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!library) return 0;                                                /* the mark stays: the other slot next time */

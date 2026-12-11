@@ -15,11 +15,13 @@ as the fallback; --slot a|b (or the window's Slot field) chooses. The slot's "un
 files are written, then the mark is removed and the slot file names the slot: the loader never starts a half-written
 slot, and a slot whose start did not run 2 minutes (a crash) is not started again; once it has run 2 minutes, the
 plugin leaves "proven" in it and its starts are no longer checked (user 2026-12-11), until the next install into it
-removes "proven". Every file is written as
-<name>.tmp, read back and compared byte by byte, and only then renamed into place. The loader and the manifest change
-together: written into NbtAndroidAutoRT/plugin.new and swapped in with two renames. Uninstall removes exactly these
-two directories. In memory only (gone at the next reboot): the loader's link /fs/ram3/nbt-aa-slot, boot.sh's link of
-the CarPlay call library for natp (/opt/speech/lib/liba2i_client.so), /fs/ram3, /dev/shmem.
+removes "proven". "installing" is set and removed with the mark: the loader may retry a marked slot when both
+slots are marked and the mark is old (a start cut short by sleep), but never one with "installing". Every file is
+written as <name>.tmp, read back and compared byte by byte, and only then renamed into place. The loader and the
+manifest change together: written into NbtAndroidAutoRT/plugin.new and swapped in with two renames. Uninstall
+removes exactly these two directories. In memory only (gone at the next reboot): the loader's link
+/fs/ram3/nbt-aa-slot, boot.sh's link of the CarPlay call library for natp (/opt/speech/lib/liba2i_client.so),
+/fs/ram3, /dev/shmem.
 
 GUI:  python3 nbt_aa_installer.py
 CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|reboot [--host 169.254.199.99] [--slot a|b] [--dry-run]
@@ -57,6 +59,7 @@ SLOT_INFO = '/fs/ram3/nbt-aa-slot-info'         # the loader, this boot: running
 SLOT_LINK = '/fs/ram3/nbt-aa-slot'              # the loader's link to the running slot
 SLOT_MARK = 'unproven'
 SLOT_PROVEN = 'proven'                          # the plugin, after the slot's first 2 minutes: no mark from then on
+SLOT_INSTALLING = 'installing'                  # while a slot is written: never started, never retried (aa_loader.c)
 
 # --------------------------------------------------------------------------------------------------------------------
 # The safety net (user 2026-12-07, after the slot cleanup ran rm -rf on <slot>/. and <slot>/..): every command is
@@ -488,22 +491,24 @@ def install(nbt, log, root='', force=False, slot=None):
         entry = dict(entry, path=root + entry['target'].replace('{slot}', '%s/slot-%s' % (RT_DIR, target)))
         (plugin if entry['path'].startswith(root + PLUGIN_DIR + '/') else rest).append(entry)
     # 1. the mark first: from here until the slot is complete, the loader does not start it; "proven" goes, the new
-    #    version proves itself again (2 minutes, aa_loader.c)
-    nbt.run("mkdir -p '%s' && touch '%s/%s' && rm -f '%s/%s'" % (slot_dir, slot_dir, SLOT_MARK, slot_dir, SLOT_PROVEN))
+    #    version proves itself again (2 minutes, aa_loader.c); "installing" first, as the loader never retries it
+    nbt.run("mkdir -p '%s' && touch '%s/%s' && touch '%s/%s' && rm -f '%s/%s'"
+            % (slot_dir, slot_dir, SLOT_INSTALLING, slot_dir, SLOT_MARK, slot_dir, SLOT_PROVEN))
     for directory in sorted({e['path'].rsplit('/', 1)[0] for e in rest}):
         nbt.run("mkdir -p '%s'" % directory)     # every target directory exists before the first write
     skipped = write_files(nbt, log, rest, force)
     log('  %d of %d files unchanged, not written again' % (skipped, len(rest)))
     # files of an older version that this package does not have (boot.sh would still start a program it finds)
-    keep = {e['path'].split('/')[-1] for e in rest if e['path'].startswith(slot_dir + '/')} | {SLOT_MARK, 'version'}
+    keep = {e['path'].split('/')[-1] for e in rest if e['path'].startswith(slot_dir + '/')}
+    keep |= {SLOT_MARK, SLOT_INSTALLING, 'version'}
     for name in listing(nbt, slot_dir):
         if name not in keep:
             log('  remove %s (not in this package)' % name)
             nbt.run("rm -rf '%s/%s'" % (slot_dir, name), check=False)
     # the package version alone (user 2026-12-07: the commit says more than the install date); About shows it
     nbt.put(('%s\n' % manifest.get('version', '?')).encode('ascii'), slot_dir + '/version', '644')
-    # 2. complete: the mark goes, then the slot file names the slot (the last step of the slot)
-    nbt.run("rm -f '%s/%s'" % (slot_dir, SLOT_MARK))
+    # 2. complete: the mark and "installing" go, then the slot file names the slot (the last step of the slot)
+    nbt.run("rm -f '%s/%s' '%s/%s'" % (slot_dir, SLOT_MARK, slot_dir, SLOT_INSTALLING))
     nbt.put((target + '\n').encode('ascii'), root + SLOT_FILE, '644')
     log(tr('slot_done') % target.upper())
     # 3. the loader and the manifest (unchanged after the first install with slots)
