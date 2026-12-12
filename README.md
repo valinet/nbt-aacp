@@ -138,7 +138,8 @@ What owners reported, as of 2026-12-12. Add yours in [Compatibility Reports](../
    - Any other error: see [Installer messages](#installer-messages).
 5. **Restart the head unit** with **Reboot head unit** in the installer. Holding the power button for 30–60 seconds
    also works, but not on every unit.
-   - On the first start a new version checks itself for **2 minutes**. A red box at the bottom of the screen counts
+   - On the first start a new version checks itself for **2 minutes**. It's a safety net: a version that crashes is
+     not started again, so your unit can't get stuck in a boot loop. A red box at the bottom of the screen counts
      down. Don't turn off the ignition, lock the car or reboot until it turns green. If the check is cut short, that
      version won't be started again until you install it once more.
 6. **Plug in your phone.** How to open it and get around: [Usage](#usage).
