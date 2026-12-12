@@ -142,7 +142,13 @@ What owners reported, as of 2026-12-12. Add yours in [Compatibility Reports](../
      not started again, so your unit can't get stuck in a boot loop. A red box at the bottom of the screen counts
      down. Don't turn off the ignition, lock the car or reboot until it turns green. If the check is cut short, that
      version won't be started again until you install it once more.
-6. **Plug in your phone.** How to open it and get around: [Usage](#usage).
+6. **Plug in your phone and wait.** The CarPlay / Android Auto screen opens and shows on two lines what it's doing,
+   for example *waiting for the iPhone on USB* or *Tap Trust on the iPhone*. It's done when the phone's screen shows
+   up. If the CarPlay / Android Auto screen isn't there, hold <kbd>BACK</kbd>.
+   - The **first** connection can take up to **3 minutes**: the NBT makes its security keys once, and an iPhone asks
+     whether to **Trust** the car (tap Trust and enter your code). After that it usually connects in 10–30 seconds.
+   - Keep the phone unlocked, and don't unplug or replug the cable while it's connecting, or it has to start over.
+   - How to open it later and get around: [Usage](#usage).
 
 **Updating:** run the new release's installer the same way. Your settings stay.
 
