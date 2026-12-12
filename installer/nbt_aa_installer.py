@@ -64,35 +64,68 @@ SLOT_PROVEN = 'proven'                          # the plugin, after the slot's f
 # loader's two RAM files); no '.' or '..' in a path, no wildcards, no variables, a relative path only after a cd into
 # our folders; slay only for our own programs. Anything else is refused and nothing of that command reaches the head
 # unit. The dry run (--dry-run) sends only the commands that read (READS) and prints the others.
+# Also refused (2026-12-11; each of these got through before, test_installer_guard.py): a program the installer does
+# not run (reboot, dd, ... were not looked at, only the programs in CHANGES and slay were), a command substitution
+# (` or $( outside single quotes), a quoted operator ('&&' is a word to the shell, a separator to shlex: it hid
+# "rm -rf '<ours>/x' '&&' cat /opt" as cat), an operator shlex returns as one run (');' and '&&(' hid the rm after them
+# among the words before them; '>|' and '&>' write to a file), a slay naming any program not ours (only the last name
+# was looked at); a cd counts only for what follows it with && (cd x || rm y, (cd x); rm y run rm elsewhere).
 CHANGES = {'rm', 'rmdir', 'mv', 'cp', 'touch', 'mkdir', 'chmod', 'ln'}
 READS = {'uname', 'test', 'ls', 'cksum', 'cat', 'pidin', 'grep', 'sed', 'true'}
+OTHERS = {'cd', 'echo', 'slay'}                 # the only other programs the installer runs (checked below)
 OUR_PROGRAMS = {'native_service', 'nbt_cluster'}
 SEPARATORS = {'&&', '||', ';', '(', ')', '|', '&'}
+OPERATOR_CHARS = '();<>|&'                      # shlex's punctuation_chars
 
 
 def simple_commands(command):
-    """[(words, redirect targets)] of a shell command line, split at && || ; ( ) | &."""
+    """[(words, redirect targets, the separator after it)] of a shell command line, split at && || ; ( ) | &.
+    ValueError for an operator the check does not know."""
     lex = shlex.shlex(command, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
-    result, words, targets, redirect = [], [], [], False
+    result, words, targets, redirect = [], [], [], None
     for token in list(lex) + [';']:
         if token in SEPARATORS:
             if words or targets:
-                result.append((words, targets))
+                result.append((words, targets, token))
             words, targets = [], []
-        elif token in ('>', '>>'):
-            redirect = True
+        elif token in ('>', '>>', '>&'):
+            redirect = token
         elif redirect:
-            targets.append(token)
-            redirect = False
+            if not (redirect == '>&' and (token.isdigit() or token == '-')):   # 2>&1: a descriptor, no file
+                targets.append(token)
+            redirect = None
+        elif token and all(c in OPERATOR_CHARS for c in token):
+            raise ValueError('a shell operator the check does not follow: %s' % token)
         else:
             words.append(token)
     return result
 
 
+def live_syntax(command):
+    """A command substitution (` or $( outside single quotes) or a quoted operator in command, or None."""
+    state, start, i = None, 0, 0
+    while i < len(command):
+        c = command[i]
+        if state != "'" and c == '\\':
+            i += 2
+            continue
+        if state != "'" and (c == '`' or command.startswith('$(', i)):
+            return 'a command substitution'
+        if c in '\'"' and state in (None, c):
+            if state and command[start:i] and all(p in OPERATOR_CHARS for p in command[start:i]):
+                return 'a quoted shell operator: %s' % command[start - 1:i + 1]
+            state, start = (None if state else c), i + 1
+        i += 1
+    return None
+
+
 def refused(command, root=''):
     """Why command must not be sent, or None."""
     allowed = [RT_DIR, PLUGIN_DIR, SLOT_LINK, SLOT_INFO] + ([root + RT_DIR, root + PLUGIN_DIR] if root else [])
+    problem = live_syntax(command)
+    if problem:
+        return problem
     try:
         commands = simple_commands(command)
     except ValueError as exc:
@@ -113,7 +146,11 @@ def refused(command, root=''):
             return 'outside our folders: %s' % path
         return None
 
-    for words, targets in commands:
+    last = '&&'
+    for words, targets, after in commands:
+        if last != '&&':
+            cwd = None                             # a cd holds only for what follows it with &&
+        last = after
         while words and '=' in words[0] and not words[0].startswith('/'):
             words = words[1:]                      # VAR=value before the program
         for target in targets:
@@ -125,6 +162,8 @@ def refused(command, root=''):
         if not words:
             continue
         verb, args = posixpath.basename(words[0]), [w for w in words[1:] if not w.startswith('-')]
+        if verb not in CHANGES | READS | OTHERS:
+            return 'a program the installer does not run: %s' % verb
         if verb == 'cd':
             problem = outside(args[0]) if args else 'cd without a folder'
             if problem:
@@ -142,7 +181,8 @@ def refused(command, root=''):
                 if problem:
                     return '%s: %s' % (verb, problem)
         elif verb == 'slay':
-            if not args or args[-1] not in OUR_PROGRAMS:
+            names = [w for i, w in enumerate(words[1:], 1) if not w.startswith('-') and words[i - 1] != '-s']
+            if not names or any(n not in OUR_PROGRAMS for n in names):
                 return 'slay of a program that is not ours: %s' % ' '.join(words)
     return None
 
@@ -153,7 +193,7 @@ def reads_only(command):
         commands = simple_commands(command)
     except ValueError:
         return False
-    for words, targets in commands:
+    for words, targets, _ in commands:
         if any(t not in ('/dev/null',) for t in targets):
             return False
         if words and posixpath.basename(words[0]) not in READS:
