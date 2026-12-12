@@ -5,7 +5,8 @@
 // (OpType 6 StartResultAck, tx 4, payload = instance u16 + parameters):
 //   204 [inst][0|1]                  visibility (0x17 = whole guidance area)
 //   210 [inst][01 ISO-8859-15 text 00]  text: 0x1A street (top line, right-aligned, ~15 chars), 0x1B distance (big,
-//                                    ~5 chars), 0x1C unit (small, ~3 chars)
+//                                    ~5 chars), 0x1C unit (small, ~3 chars); a street outside ISO-8859-15 as
+//                                    [00 UTF-16BE text 00 00] (cluster_text.hpp)
 //   21D [inst][item][03 filled | 02 line][n][n x (x i16, y i16)]   polygon / polyline (0x1F: junction-view plane, in
 //                                    perspective, about 233 x 206, visible from y ~70 down)
 //   21B [inst][colour 0..19]         colour of the following items
@@ -19,6 +20,7 @@
 // Reads /fs/ram3/nbt-aa-native/nav.state (written by the AA session from the phone's navigation status).
 // usage: nbt_cluster [--seconds N]      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
 #include "most/client.hpp"
+#include "cluster_text.hpp"
 #include <ctype.h>
 #include <math.h>
 #include <pthread.h>
@@ -150,26 +152,20 @@ void bar(int value) {
     b.push_back(0); b.push_back(0); b.push_back((uint8_t)(value >> 8)); b.push_back((uint8_t)value);   // i32 value
     b.push_back(2); send(0x227, b);
 }
-// UTF-8 -> ISO-8859-15 (Latin-1 range directly, the euro sign, everything else '?')
-std::string toIso(const std::string& s) {
-    std::string o;
-    for (size_t i = 0; i < s.size();) {
-        unsigned char c = (unsigned char)s[i];
-        if (c < 0x80) { o += (char)c; ++i; continue; }
-        unsigned cp = 0; size_t n = 0;
-        if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 2; } else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 3; }
-        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; n = 4; } else { ++i; continue; }
-        if (i + n > s.size()) break;
-        for (size_t k = 1; k < n; ++k) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
-        i += n;
-        if (cp >= 0xA0 && cp <= 0xFF) o += (char)cp; else if (cp == 0x20AC) o += (char)0xA4; else o += '?';
-    }
-    return o;
-}
 void text(unsigned inst, const std::string& iso) {
     std::vector<uint8_t> b; put16(b, inst); b.push_back(1);          // 01 = ISO-8859-15 (car-verified, umlauts ok)
     for (size_t i = 0; i < iso.size(); ++i) b.push_back((uint8_t)iso[i]);
     b.push_back(0); send(0x210, b);
+}
+// the street: coding, text and end as ctext::street() made them. One in UTF-16 goes after an empty ISO text, so a
+// cluster that refuses UTF-16 shows no street rather than the one before (not car-tested: cluster_text.hpp).
+void streetText(unsigned inst, const std::string& coded) {
+    static bool said = false;
+    if (ctext::wide(coded)) {
+        if (!said) { printf("[cluster] street outside ISO-8859-15: sent in UTF-16\n"); said = true; }
+        text(inst, "");
+    }
+    std::vector<uint8_t> b; put16(b, inst); b.insert(b.end(), coded.begin(), coded.end()); send(0x210, b);
 }
 
 // ---- arrow geometry: outline of a thick path with an arrow head (plane 0x1F, y grows downwards) ----------------------
@@ -439,22 +435,6 @@ bool aaRunning() {
 }
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
-}
-std::string fitStreet(const std::string& isoIn) {  // the field shows about 15 characters and cuts on the left
-    std::string iso = isoIn;
-    const char* longForms[] = { "stra\xDF" "e", "Stra\xDF" "e", "strasse", "Strasse" };
-    for (int i = 0; i < 4; ++i) {                    // "...straße" -> "...str."
-        size_t p = iso.find(longForms[i]);
-        if (p != std::string::npos) iso.replace(p, strlen(longForms[i]), i % 2 ? "Str." : "str.");
-    }
-    if (iso.size() <= 15) return iso;
-    if (iso.compare(0, 9, "Richtung ") == 0) iso.erase(0, 9);   // "Richtung Rhönstr." -> "Rhönstr."
-    if (iso.size() <= 15) return iso;
-    size_t cut = iso.rfind(' ', 15);                 // whole words only
-    if (cut == std::string::npos || cut < 6) cut = 14;
-    std::string r = iso.substr(0, cut);
-    while (!r.empty() && (r[r.size() - 1] == ' ' || r[r.size() - 1] == '-')) r.erase(r.size() - 1);
-    return r;
 }
 
 // ---- road shields as bitmaps ------------------------------------------------------------------------------------------
@@ -933,7 +913,7 @@ int main(int argc, char** argv) {
                     drawn = big; drawnAngle = ang; drawnLanes = n.lanes; drawnExits = n.exits;
                 }
                 // top line: street and distance of the current step (user 2026-11-08: the following step later)
-                std::string street = fitStreet(toIso(n.road));
+                std::string street = ctext::street(n.road);   // coding, text and end (cluster_text.hpp)
                 std::string dist = n.distText;
                 // the cluster's big distance font has no comma (car 2026-11-10: "5,4" showed as "5 4"), the point works
                 for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
@@ -953,8 +933,8 @@ int main(int argc, char** argv) {
                     } else { visible(kIconA, false); visible(kIconB, false); }
                     shownShield = key;
                 }
-                if (!sh.empty()) street = fitStreet(toIso(withoutShield(n.road, sh)));
-                if (street != shownStreet) { text(kStreet, street); shownStreet = street; }
+                if (!sh.empty()) street = ctext::street(withoutShield(n.road, sh));
+                if (street != shownStreet) { streetText(kStreet, street); shownStreet = street; }
                 if (dist != shownDist) { text(kDist, dist); shownDist = dist; }
                 if (unit != shownUnit) { text(kUnit, unit); shownUnit = unit; }
                 // distance bar only from 1 km on (user 2026-11-10), empty at the maneuver
