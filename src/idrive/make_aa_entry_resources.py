@@ -118,6 +118,10 @@ GERMAN = {
     # Logging (Advanced, page 56, user 2026-12-07): the row and title, the note on the * (the checkbox's text is in the XML)
     162: 'Protokollierung',
     163: '* Gilt nach einem Neustart',
+    192: 'iPhone vorbereiten',
+    193: 'Telefon abziehen. Etwa eine Minute.',
+    194: 'iPhone-Schluessel bereit',
+    195: 'Erstelle Schluessel',
 }
 ENGLISH = {
     1: 'CarPlay / Android Auto',
@@ -219,6 +223,10 @@ ENGLISH = {
     # Logging (Advanced, page 56, user 2026-12-07): the row and title, the note on the * (the checkbox's text is in the XML)
     162: 'Logging',
     163: '* Applies after a reboot',
+    192: 'Prepare iPhone',
+    193: 'Unplug the phone. About a minute.',
+    194: 'iPhone keys ready',
+    195: 'Making iPhone keys',
 }
 # The forwarded buttons' row in Advanced (user 2026-12-06; renamed 2026-12-08): 113 + mask, mask 1 MEDIA, 2 TEL,
 # 4 NAV (aa_entry_plugin.cpp kTxtRedirectFirst); its page's header on two grey lines, 121 and 122

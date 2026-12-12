@@ -163,6 +163,33 @@ static void config(const unsigned char* b, unsigned n)
     fifo_write(g_params, g_params_n);
 }
 
+/* 4-byte NAL lengths become a start code of the same size. Shorter lengths can add one per unit. */
+static unsigned annex_room(unsigned cap)
+{
+    return g_nal_len >= 4 ? cap : cap * 2;
+}
+
+/* Replace the three screen buffers. The old ones stay if the new ones cannot be made. */
+static int screen_bufs(unsigned char** body, unsigned char** plain, unsigned char** out, unsigned cap)
+{
+    unsigned char* b = (unsigned char*)malloc(cap);
+    unsigned char* p = (unsigned char*)malloc(cap);
+    unsigned char* o = (unsigned char*)malloc(annex_room(cap));
+    if (!b || !p || !o) {
+        free(b);
+        free(p);
+        free(o);
+        return -1;
+    }
+    free(*body);
+    free(*plain);
+    free(*out);
+    *body = b;
+    *plain = p;
+    *out = o;
+    return 0;
+}
+
 static int read_all(int s, unsigned char* b, unsigned n)
 {
     while (n) {
@@ -184,7 +211,8 @@ static void* screen_thread(void* arg)
 {
     unsigned char head[128];
     unsigned char *body = 0, *plain = 0, *out = 0;
-    unsigned cap = 0;
+    unsigned cap = 0, seen = 0;   /* seen: largest frame in the current few seconds */
+    long long seen_at = ms_now();
     unsigned long long counter = 0, bytes = 0, last_frames = 0;
     long long last = ms_now(), first = 0, last_frame = ms_now(), asked = 0;
     int heartbeats = 0;
@@ -215,15 +243,19 @@ static void* screen_thread(void* arg)
             say("screen: message of %u bytes: stopping", size);
             break;
         }
+        if (ms_now() - seen_at >= 5000) {
+            /* a single large frame used to keep its buffers for the rest of the session */
+            if (seen && cap > 2u * (seen + 65536) && size + 64 <= seen + 65536 &&
+                !screen_bufs(&body, &plain, &out, seen + 65536))
+                cap = seen + 65536;
+            seen = 0;
+            seen_at = ms_now();
+        }
+        if (op == 0 && size > seen)
+            seen = size;
         if (size + 64 > cap) {
             cap = size + 65536;
-            free(body);
-            free(plain);
-            free(out);
-            body = (unsigned char*)malloc(cap);
-            plain = (unsigned char*)malloc(cap);
-            out = (unsigned char*)malloc(cap * 2);
-            if (!body || !plain || !out)
+            if (screen_bufs(&body, &plain, &out, cap))
                 break;
         }
         if (size && read_all(c, body, size))
@@ -266,7 +298,7 @@ static void* screen_thread(void* arg)
                 frame = plain;
                 fn = size - 16;
             }
-            on = annexb_convert(frame, fn, g_nal_len, out, cap * 2, &key);
+            on = annexb_convert(frame, fn, g_nal_len, out, annex_room(cap), &key);
             if (g_wait_key && !key)
                 continue;
             if (g_wait_key) {

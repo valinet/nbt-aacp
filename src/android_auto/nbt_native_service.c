@@ -21,8 +21,8 @@
  *   anamorph    phone canvas 800x480 stretched 1.6x horizontally ("wide")  res720    1280x720 canvas, cropped
  *   gate.mode   only touch the phone after the HMI page was opened
  *   decoder.mode  with nbt_decoder present (boot.sh: always, unless decoder.off in the package): it decodes and shows
- *               the picture instead of fifo_http + decode_runner + nbt_hwvideo; decoder.60fps = ask the phone for 60 fps
- *               (boot.sh: unless decoder.30fps)
+ *               the picture instead of fifo_http + decode_runner + nbt_hwvideo; decoder.60fps = car stream at 60
+ *               (boot.sh: unless decoder.30fps). The phone is asked for 60 only with the hardware decoder; otherwise 30
  *   peer.pin    pin the phone's TLS certificate instead of checking the chain
  *   shadow.path, wal.args   old experimental modes (see experiments/), not used by the installed package
  *
@@ -46,6 +46,7 @@
 #define HMI_STATE_FILE "/fs/ram3/nbt-aa-state"
 #define HMI_STEP_FILE "/fs/ram3/nbt-aa-step"
 #define HMI_REQUEST_FILE "/fs/ram3/nbt-aa-request"
+#define PREPARE_KEYS_FILE "/fs/ram3/nbt-aa-prepare-keys"   /* Advanced > Prepare iPhone: make the two host keys */
 /* "Connect automatically" unticked in iDrive's menu (aa_entry_plugin, 2026-11-27): the package's gate-on, looked at
  * before every connection, so the setting applies without a restart */
 #define GATE_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/gate-on"
@@ -261,6 +262,57 @@ static Child spawn(char* const args[], const char* input, const char* log)
     else
         setpgid(c.pid, c.pid);
     return c;
+}
+
+/* RAM: the log being written and the one before it. Older carplay-N.log files are removed. */
+static void keep_carplay_logs(unsigned session)
+{
+    DIR* d = opendir(".");
+    struct dirent* e;
+    const unsigned prev = session > 1 ? session - 1 : 0;
+    if (!d)
+        return;
+    while ((e = readdir(d))) {
+        unsigned n = 0;
+        if (sscanf(e->d_name, "carplay-%u.log", &n) == 1 && n != session && n != prev)
+            unlink(e->d_name);
+    }
+    closedir(d);
+}
+
+/* Both host keys on disk (Prepare iPhone, or a pairing that stored them). Empty files do not count. */
+static int pairing_keys_stored(void)
+{
+    struct stat st;
+    const char* root = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay/pair-root-key.pem";
+    const char* host = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay/pair-host-key.pem";
+    return !stat(root, &st) && st.st_size > 64 && !stat(host, &st) && st.st_size > 64;
+}
+
+/* Advanced > Prepare iPhone. The two host keys, once, with no phone on the port. pair-done is not written. */
+static void prepare_carplay_keys(void)
+{
+    char* args[] = {"./nbt_carplay", "--prepare-keys", 0};
+    Child keys;
+    long long until;
+    if (access(PREPARE_KEYS_FILE, F_OK))
+        return;
+    unlink(PREPARE_KEYS_FILE);
+    if (pairing_keys_stored()) {
+        printf("[native] CarPlay: pairing keys already stored\n");
+        return;
+    }
+    if (access("nbt_carplay", X_OK))
+        return;
+    printf("[native] CarPlay: making the pairing keys (Prepare iPhone)\n");
+    setenv("LD_LIBRARY_PATH", SYSTEM_LIBRARY_PATH, 1);
+    keys = spawn(args, 0, "carplay-keys.log");
+    setenv("LD_LIBRARY_PATH", CINEMO_LIBRARY_PATH, 1);
+    until = ms() + 180000;
+    while (!stopping && alive(&keys) && ms() < until)
+        usleep(200000);
+    if (alive(&keys))
+        end(&keys);
 }
 
 /* ---- status for the HMI page ------------------------------------------------------------------------------------ */
@@ -636,9 +688,12 @@ static int decoder_ready(Child* ndec, char** ndargv, unsigned session)
         unlink("http.ready");
         if (access("decoder.hwfail", F_OK) == 0) {   /* nbt_decoder gave up on the hardware decoder */
             int k = 0, j = 0;
-            for (; ndargv[k]; ++k)
-                if (strcmp(ndargv[k], "--hw") != 0)
-                    ndargv[j++] = ndargv[k];
+            unsetenv("NBT_VID_FPS");   /* software decode: the phone is asked for 30; --fps 60 stays for the stream */
+            for (; ndargv[k]; ++k) {
+                if (!strcmp(ndargv[k], "--hw"))
+                    continue;
+                ndargv[j++] = ndargv[k];
+            }
             if (j != k)
                 printf("[native] decoder.hwfail: nbt_decoder again without --hw\n");
             ndargv[j] = 0;
@@ -1007,8 +1062,9 @@ int main(int argc, char** argv)
      * Cinemo (decode_runner) + nbt_hwvideo for each session; the window hides itself while /fs/ram3/nbt-aa-hidden
      * exists. Whole 800x480 canvas: full width (anamorph, stretched to 1280x480) or, with split800, 1:1 in an 800x480
      * window (--size 800x480) so iDrive's split screen stays visible on the right. center800 is not offered here.
-     * decoder.60fps: ask the phone for 60 fps (NBT_VID_FPS) and configure the car's stream for 60 (--fps 60). decoder.args: extra
-     * arguments for nbt_decoder (one line, after ours). */
+     * decoder.60fps: the car stream stays at 60 (one refresh per picture; below 32 the library holds each one for two).
+     * The phone is asked for 60 only while the hardware decoder is in use (NBT_VID_FPS, and --fps 60 to nbt_carplay).
+     * decoder.args: extra arguments for nbt_decoder (one line, after ours). */
     dmode = hw && access("decoder.mode", F_OK) == 0 && access("nbt_decoder", X_OK) == 0;
     /* NBT_AA_BG_FOCUS=1 (decoder mode, user 2026-11-25): while the page is not on screen no video is decoded. Android
      * Auto: the phone gets video focus NATIVE and pauses its video (aa_video_capture.cpp); CarPlay: nbt_carplay drops
@@ -1035,8 +1091,6 @@ int main(int argc, char** argv)
             unsetenv("NBT_VID_PAR");
         else
             setenv("NBT_VID_PAR", "16000", 0);
-        if (want60)
-            setenv("NBT_VID_FPS", "60", 1);
         ndargv[n++] = "./nbt_decoder";
         ndargv[n++] = "--input";
         ndargv[n++] = "annexb.fifo";
@@ -1051,16 +1105,26 @@ int main(int argc, char** argv)
             ndargv[n++] = "480";
         }
         /* decoder.hw (test 2026-11-22): the car's own hardware H.264 decoder; decoder.hwfail (written by nbt_decoder
-         * when it gave up on it) turns it off until the next boot */
-        if (access("decoder.hw", F_OK) == 0) {
-            if (access("decoder.hwfail", F_OK) == 0)
-                printf("[native] decoder.hw: off until the next boot (decoder.hwfail)\n");
-            else
+         * when it gave up on it) turns it off until the next boot. The stream stays at 60 either way. Software decode
+         * of 1280x480 does not finish inside a frame, so the phone is asked for 30 then. */
+        {
+            int hwdec = 0;
+            if (access("decoder.hw", F_OK) == 0) {
+                if (access("decoder.hwfail", F_OK) == 0)
+                    printf("[native] decoder.hw: off until the next boot (decoder.hwfail)\n");
+                else
+                    hwdec = 1;
+            }
+            if (hwdec)
                 ndargv[n++] = "--hw";
-        }
-        if (want60) {
-            ndargv[n++] = "--fps";
-            ndargv[n++] = "60";
+            if (want60) {
+                ndargv[n++] = "--fps";
+                ndargv[n++] = "60";
+            }
+            if (want60 && hwdec)
+                setenv("NBT_VID_FPS", "60", 1);   /* Android Auto; unset asks the phone for 30 */
+            else
+                unsetenv("NBT_VID_FPS");
         }
         ndargv[n] = 0;
         {
@@ -1185,6 +1249,8 @@ int main(int argc, char** argv)
                     printf("[native] phone gone: the HMI request is used up\n");
             }
             report(g_phone_present ? "several_devices" : "waiting_for_phone", session);
+            if (!g_phone_present)
+                prepare_carplay_keys();
             sleep(1);
             continue;
         }
@@ -1207,6 +1273,7 @@ int main(int argc, char** argv)
                 continue;
             }
             snprintf(cpname, sizeof(cpname), "carplay-%u.log", session);
+            keep_carplay_logs(session);
             args[na++] = "./nbt_carplay";
             if (type == PHONE_BRIDGE)   /* waits for iPhones over the board, one session per run */
                 args[na++] = "--wireless";
@@ -1214,10 +1281,10 @@ int main(int argc, char** argv)
                 args[na++] = "--size";
                 args[na++] = "800x480";
             }
-            if (!dmode_want60) {
-                args[na++] = "--fps";
-                args[na++] = "30";
-            }
+            /* Phone rate only. The car stream stays at 60 whenever decoder.60fps is set, including software decode. */
+            args[na++] = "--fps";
+            args[na++] = (dmode_want60 && access("decoder.hw", F_OK) == 0 && access("decoder.hwfail", F_OK) != 0)
+                             ? "60" : "30";
             args[na] = 0;
             unlink("/fs/ram3/nbt-aa-media");
             unlink("/fs/ram3/nbt-aa-nowplaying");   /* an Android Auto session's title (nbt_knob's track list) */

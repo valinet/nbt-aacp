@@ -187,7 +187,8 @@ unsigned holdText(unsigned text) {
 //       nbt_decoder keeps the picture hidden, so iDrive's behaviour on our pages can be watched; 2026-11-28),
 //       Android Auto DPI: 100 .. 200 (a gauge, see kDpi; interface-dpi; boot.sh's DPI = no file; a change reconnects a
 //       running Android Auto session), Reset -> page 44: Yes / No (removes every flag and selection file, then both go
-//       back to page 42), Reboot (pages 33 / 34)
+//       back to page 42), Prepare iPhone (page 45: with the phone unplugged, native_service makes the two host keys;
+//       the button is "iPhone keys ready" and disabled once both files are there), Reboot (pages 33 / 34)
 //     About -> page 52 (user 2026-12-06, shorter 2026-12-07): in grey the name, the copyright, the link and the
 //       licence, then each slot's version, the one in use marked (raDataModels, aboutModels), then one button, Reboot
 //       and use slot B (A when B is in use; page 53 asks, Yes leads to page 34 as Reboot does; the slot file is written
@@ -393,7 +394,11 @@ void writeGainLive(int i) {
     close(fd);
     rename(tmp,kGainLive);
 }
-const unsigned kListenAction=703, kListenModel=791, kResetYes=731, kResetNo=732, kRebootNo=734;
+const unsigned kListenAction=703, kListenModel=791, kResetYes=731, kResetNo=732, kRebootNo=734, kPrepareYes=743;
+const unsigned kPrepareButton=850, kPrepareTextModel=770;
+const char* const kPrepareKeys="/fs/ram3/nbt-aa-prepare-keys";
+const char* const kPairRoot="carplay/pair-root-key.pem";
+const char* const kPairHost="carplay/pair-host-key.pem";
 // About (Settings > About, user 2026-12-06): its focus, its raDataModels (each slot's version), the button for the
 // slot not in use (its text model, greyed out when that slot is empty), page 53's question and its No
 const unsigned kAboutState=52, kSlotAskState=53;
@@ -434,7 +439,8 @@ enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplu
        kTxtServiceDown=8, kTxtSeveral=9, kTxt169=11, kTxtWide=12, kTxt169On=16, kTxtWideOn=17,
        kTxtReboot=46,
        kTxtTitleAny=1, kTxtTitleCarPlay=57, kTxtTitleAndroid=58,
-       kTxtListenAny=59, kTxtListenCarPlay=60, kTxtListenAndroid=61 };
+       kTxtListenAny=59, kTxtListenCarPlay=60, kTxtListenAndroid=61,
+       kTxtPrepare=192, kTxtKeysReady=194, kTxtKeysMaking=195 };
 // By the phone that is connected (user 2026-11-28): the page titles (model 759, TargetPoll) and the "Listen to ..."
 // checkbox (model 757, showModels). Not the entry button (model 3, stays "CarPlay / Android Auto"): with the entry
 // button's model changed at run time, iDrive ignored every focus event of ours after a boot until the app had been
@@ -442,6 +448,16 @@ enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplu
 const unsigned kTitleModel=759, kListenTextModel=757;
 const unsigned kRedirectRowModel=993, kTxtRedirectFirst=113;   // Advanced's redirect row: 113 + mask (make_aa_entry_resources)
 void touch(const char* path) { int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644); if(fd>=0)close(fd); }
+// 2 both host keys are stored, 1 Prepare iPhone was asked and they are not stored yet, 0 neither
+int keysState() {
+    char path[160]; struct stat st;
+    pkgPath(kPairRoot,path,sizeof(path));
+    const int root=stat(path,&st)==0&&st.st_size>64;
+    pkgPath(kPairHost,path,sizeof(path));
+    const int host=stat(path,&st)==0&&st.st_size>64;
+    if(root&&host)return 2;
+    return access(kPrepareKeys,F_OK)==0?1:0;
+}
 // --- automatic start of the Android Auto service (boot.sh of the persistent package), like the NBT-AAD reference:
 // QNX spawn() into a new process group, no zombie, stdin/out/err /dev/null. Rate-limited to one start per 30 s.
 long g_lastLaunch=0;
@@ -900,7 +916,7 @@ public:
     bmw::PluginApp* app;
     bool stopping, polling, running;
     unsigned focusMask, visibleMask, menuMask;   // menuMask: our menu pages with the focus (1 menu, 2 settings, 4 advanced, 8 reset, 16 about, 64 logging)
-    unsigned shownText, shownListenText, shownTitle; int shownBox[kBoxCount], shownListen, shownListenEnabled;
+    unsigned shownText, shownListenText, shownTitle; int shownBox[kBoxCount], shownListen, shownListenEnabled, shownKeys;
     char shownStep[160]; int shownStepping;   // page 13's session stage (showStep): -1 not shown yet
     long window; unsigned holds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs, lastBoxMs;
     Checker checker;
@@ -911,7 +927,7 @@ public:
     KeyWatch keyWatch;
     HoldSlot slots[kHoldCount];
     Entry():app(0),stopping(false),polling(false),running(false),focusMask(0),visibleMask(0),menuMask(0),
-            shownText(0),shownListenText(0),shownTitle(0),shownListen(-1),shownListenEnabled(-1),shownStepping(-1),window(0),holds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),
+            shownText(0),shownListenText(0),shownTitle(0),shownListen(-1),shownListenEnabled(-1),shownKeys(-1),shownStepping(-1),window(0),holds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),
             backAdvanced(4,"back to the advanced page (BACK), there"),backAbout(16,"back to the about page (BACK), there"),showUntilMs(0),showRetryAtMs(0),showAnyway(false) {
         checker.e=this; verifier.e=this; redirectCheck.e=this; target.e=this; keyWatch.e=this; backAdvanced.e=this; backAbout.e=this;
         shownStep[0]=0;
@@ -958,7 +974,7 @@ public:
     // the menu pages' models: each only when it changed
     void showModels(bool force) {
         if(force){
-            shownListenText=shownRedirectText=0;shownListen=shownListenEnabled=shownFavEnabled=-1;
+            shownListenText=shownRedirectText=0;shownListen=shownListenEnabled=shownFavEnabled=shownKeys=-1;
             for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;
             for(int c=0;c<kChoiceCount;++c)shownChoice[c]=-1;
             shownGain=shownDpi=-1;
@@ -1013,6 +1029,15 @@ public:
             static bmw::Parcel* no=new bmw::Parcel(false);
             app->setProperty(kListenButton,kPropEnabled,en?*yes:*no);
             shownListenEnabled=en;
+        }
+        const int ks=keysState();
+        if(ks!=shownKeys){
+            const unsigned tid=ks==2?kTxtKeysReady:ks==1?kTxtKeysMaking:kTxtPrepare;
+            bmw::TextID tk(tid);app->updateModel(kPrepareTextModel,tk);
+            static bmw::Parcel* yes=new bmw::Parcel(true);
+            static bmw::Parcel* no=new bmw::Parcel(false);
+            app->setProperty(kPrepareButton,kPropEnabled,ks==0?*yes:*no);
+            shownKeys=ks;
         }
     }
     // the hold state's view at its focus: full screen, with or without a session (user 2026-12-04: the page without a
@@ -1312,6 +1337,19 @@ public:
         plog("reboot and use a slot: no",g_pendingSlot);
         g_pendingSlot=0;
         e->backAbout.go(300);
+        return true;
+    }
+    // "Prepare iPhone": Yes asks native_service to make the two host keys once the phone is unplugged.
+    // Already stored: the button on Advanced is disabled, and Yes does not ask again.
+    static bool prepareYes(void* self,const bmw::Parcel&) {
+        Entry* e=static_cast<Entry*>(self);
+        if(keysState()==0){
+            touch(kPrepareKeys);
+            plog("prepare iPhone: asked, once the phone is unplugged",0);
+        } else
+            plog("prepare iPhone: keys already stored",0);
+        e->showModels(false);
+        e->backAdvanced.go(300);
         return true;
     }
     long long showUntilMs;   // a show request was handled: until then, a lost focus is taken back once (Checker)
@@ -3055,6 +3093,8 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kSlotNo,onSlotNo);
     bmw::ActionDelegate onLogging={&entry,&Entry::loggingFocus};
     app->addHandler(kLogState,kFocus,onLogging);
+    bmw::ActionDelegate onPrepareYes={&entry,&Entry::prepareYes};
+    app->addHandler(kPrepareYes,onPrepareYes);
     for(unsigned i=0;i<kHoldCount;++i){
         bmw::ActionDelegate onHold={&entry.slots[i],&Entry::holdFocus};
         bmw::ActionDelegate onHoldVisible={&entry.slots[i],&Entry::holdVisibility};

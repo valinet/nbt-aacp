@@ -59,6 +59,9 @@
       <!-- "BMW to favourite 8" (Advanced, 2026-12-03): off by default, flag bmw-to-fav8, read by nbt_knob at each press
            of the car's icon in CarPlay / Android Auto (favourite button 8 instead of MENU) -->
       <raAction id="741"/>
+      <!-- "Prepare iPhone" (Advanced): with the phone unplugged, nbt_carplay makes the two host keys -->
+      <hmiAction id="742" target="45"/>
+      <raAction id="743"/>
       <!-- "Redirect these buttons to CarPlay / Android Auto" (Advanced, 2026-12-06): its row opens page 50 with MEDIA
            (996, flag media-to-phone), TEL (738, tel-to-carplay) and NAV (740, nav-to-phone); nbt_knob at each press -->
       <hmiAction id="992" target="50"/>
@@ -158,6 +161,8 @@
       <!-- OPTION panel: "Settings" (text 50) -->
       <textIdModel id="758" textId="50" preinst="false"/>
       <textIdModel id="82" textId="56" preinst="false"/>
+      <textIdModel id="770" textId="192" preinst="false"/>
+      <textIdModel id="771" textId="193" preinst="false"/>
       <textIdModel id="83" textId="22" preinst="false"/>
       <textIdModel id="85" textId="24" preinst="false"/>
       <!-- Advanced (2026-12-06): the note at the top; the voice and TEL rows by the phone (plugin); the selection rows'
@@ -341,6 +346,7 @@
           <!-- a gauge (user 2026-12-08): Android Auto's DPI, 100 .. 200 in 10 DPI steps, 150 (the default) at the centre;
                its text by the value (plugin); right above Reset and Reboot (user 2026-12-08) -->
           <gauge action="1105" id="1104" model="1107" textModel="1106"/>
+          <button id="850" action="742" model="770" text="Prepare iPhone"/>
           <button id="826" action="716" model="753" text="Reset"/>
           <button id="86" action="80" model="82" text="Reboot"/>
         </components>
@@ -435,6 +441,13 @@
           <label id="1096" model="1100" text="Space used: 0.0 MB of 20 MB"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
           <label id="1097" model="1101" text="Storage: 0 MB free of 0 MB"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
           <label id="1102" model="1103" text="* Applies after a reboot"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+        </components>
+      </hmiState>
+      <hmiState id="45" parentId="42" textModel="770" text="Prepare iPhone">
+        <components>
+          <label id="851" model="771" text="Unplug the phone. About a minute."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="852" action="743" model="755" text="Yes"/>
+          <button id="853" action="734" model="756" text="No"/>
         </components>
       </hmiState>
       <hmiState id="33" parentId="42" textModel="82" text="Reboot">

@@ -150,6 +150,13 @@ the whole thing off ([details](installer/README.md#slots-and-the-usb-stick)).
   there too ([docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md); not car-tested).
 - After changing the picture mode or the decoder, the picture comes back only after a system restart (the iDrive page
   asks for it).
+- The first CarPlay connection of an iPhone takes 2 to 3 minutes: leave it plugged in and unlocked until it asks
+  whether to trust the device. After that, connecting takes about 10 to 20 seconds. Until the car's Apple chip has
+  authenticated the phone, the USB port only gives it 500 mA (the 1 A charge is offered after that). Turn the
+  personal hotspot off and do not run other heavy power use until it asks whether to trust the device, or the
+  iPhone can drop off USB before that question. Prepare iPhone in Advanced makes the two pairing keys once the
+  phone is unplugged. The button then reads "iPhone keys ready" and stays disabled, including after a power loss.
+  A new iPhone still asks whether to trust the device once; that connection no longer waits while the keys are made.
 
 ## Reporting problems
 
