@@ -628,7 +628,15 @@ int usb_open(struct usb* u, unsigned wait_s)
         before = count();
         carplay_request(dev);
         usbd_detach(dev);
-        if (wait_for(before, 15) || !(dev = attach(u, before, ~0u, ~0u, &used)) || find_carplay(u, dev)) {
+        /* as before the first attach, not while it still re-connects: on a bench NBT (issue #82 of
+         * JayJay3071/nbt-android-auto, logs of 2026.12.04.13) the iPhone came twice after the request, device 1 and
+         * 0.6-0.9 s later device 2; attached to 1 s after the first, both answered "No such device" (10 of 13
+         * requests, each a lost run of nbt_carplay); when it came once and was attached to 1 s after that, it worked.
+         * A car's logs in issue #21 there (2026.11.26) end the same way in 2 of 9 requests */
+        rc = wait_for(before, 15);
+        if (!rc)
+            settle(2000, 10);
+        if (rc || !(dev = attach(u, before, ~0u, ~0u, &used)) || find_carplay(u, dev)) {
             say("usb: no CarPlay configuration (multiplexor + NCM) after the request");
             return -1;
         }
