@@ -4,7 +4,7 @@
 [![Downloads](https://img.shields.io/github/downloads/valinet/nbt-aacp/total)](https://github.com/valinet/nbt-aacp/releases)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2B%20GPL--3.0-blue)](#credits-and-license)
 
-CarPlay and Android Auto on the original BMW NBT (F-series, 2013–2016). Plug the phone into the car's USB port and it
+CarPlay and Android Auto on the original BMW NBT, iDrive 4 (F-series, 2013–2016). Plug the phone into the car's USB port and it
 shows up on the iDrive screen, with sound through the car's speakers and the iDrive controller to drive it. Wireless
 works too, with a small adapter or bridge board.
 
@@ -84,7 +84,8 @@ What owners reported, as of 2026-12-12. Add yours in [Compatibility Reports](../
 ## Install
 
 > [!CAUTION]
-> Only for the original NBT. **Not** for NBT Evo, CIC, EntryNav or later iDrive generations.
+> Only for the original NBT (iDrive 4). **Not** for CIC (iDrive 3), NBT Evo (iDrive 5 and 6), EntryNav or later
+> iDrive generations.
 >
 > **Check which unit you have:** <kbd>MENU</kbd> → Navigation → press <kbd>OPTION</kbd> → scroll to the bottom → **Navigation system
 > version**. The map name has to contain **NEXT**, for example `Road Map EUROPE EAST NEXT 2025` (region and year don't
