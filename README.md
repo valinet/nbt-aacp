@@ -1,5 +1,9 @@
 # NBT CarPlay / Android Auto
 
+[![Latest release](https://img.shields.io/github/v/release/valinet/nbt-aacp?label=release)](https://github.com/valinet/nbt-aacp/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/valinet/nbt-aacp/total)](https://github.com/valinet/nbt-aacp/releases)
+[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2B%20GPL--3.0-blue)](#credits-and-license)
+
 Wired **Android Auto** and **Apple CarPlay** for the **original BMW NBT** head unit (F-series iDrive, 2013–2016,
 QNX 6.5 on x86). No adapter and no extra hardware: the phone plugs into the NBT's own USB port, the picture runs
 through the car's video path, the sound plays through the car, and the iDrive controller does the rest. Wireless
