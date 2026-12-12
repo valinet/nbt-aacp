@@ -4,49 +4,41 @@
 [![Downloads](https://img.shields.io/github/downloads/valinet/nbt-aacp/total)](https://github.com/valinet/nbt-aacp/releases)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2B%20GPL--3.0-blue)](#credits-and-license)
 
-Wired **Android Auto** and **Apple CarPlay** for the **original BMW NBT** head unit (F-series iDrive, 2013–2016,
-QNX 6.5 on x86). No adapter and no extra hardware: the phone plugs into the NBT's own USB port, the picture runs
-through the car's video path, the sound plays through the car, and the iDrive controller does the rest. Wireless
-works too: Android Auto through a wired-to-wireless adapter, CarPlay through a small Linux board on the USB port.
+CarPlay and Android Auto on the original BMW NBT (F-series, 2013–2016). Plug the phone into the car's USB port and it
+shows up on the iDrive screen, with sound through the car's speakers and the iDrive controller to drive it. Wireless
+works too, with a small adapter or bridge board.
 
-**Not** for NBT Evo, CIC, EntryNav or later iDrive generations.
+<img src="docs/images/carplay-on-nbt.jpg" width="700" alt="CarPlay on the BMW NBT screen">
 
-> **Before installing:** check the [compatibility table](#compatibility) for your car and NBT software version, and
-> read the [disclaimer](#disclaimer-and-limitation-of-liability).
+[![Install](https://img.shields.io/badge/Install-2ea44f?style=for-the-badge&logo=githubactions&logoColor=white)](#install)
+[![Usage](https://img.shields.io/badge/Usage-0969da?style=for-the-badge&logo=readme&logoColor=white)](#usage)
+[![Compatibility](https://img.shields.io/badge/Compatibility-0969da?style=for-the-badge&logo=bmw&logoColor=white)](#compatibility)
+[![Troubleshooting](https://img.shields.io/badge/Troubleshooting-bf8700?style=for-the-badge&logo=stackoverflow&logoColor=white)](#troubleshooting)
+[![Report a problem](https://img.shields.io/badge/Report%20a%20problem-cf222e?style=for-the-badge&logo=github&logoColor=white)](../../discussions/new?category=bug-reports)
 
-A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto). What it changes:
-[docs/FORK-CHANGES.md](docs/FORK-CHANGES.md); per version: [CHANGELOG.md](CHANGELOG.md).
+A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto).
 
 ## Features
 
 | | |
 |---|---|
-| **Android Auto** | Any Android phone over USB, no phone-specific setup |
-| **CarPlay** | Any iPhone over USB, authenticated with the car's own Apple chip ([docs/CARPLAY.md](docs/CARPLAY.md)) |
-| **Picture** | Full screen and sharp: the phone draws for the 1280×480 display, shown 1:1, up to 60 fps. Decoded on the CPU or by the car's hardware decoder (iDrive setting). Optional split screen mode: 800×480 next to iDrive's split screen ([docs/DECODER.md](docs/DECODER.md)) |
-| **iDrive controller** | Turn, tilt, push and BACK control the phone. MENU, MEDIA, COM and OPTION go to iDrive while the phone keeps running; NAV brings it back |
-| **Sound over USB** | Music, navigation and system sounds play through the car as their own audio source. Playback on the phone switches to it; choosing another source pauses the phone |
-| **Over the radio** | Navigation prompts and voice assistant answers play over the radio (or any other source), which carries on afterwards |
-| **Steering wheel** | Roller = next / previous track, push = play / pause on the phone's source. Long press on the voice button = Google Assistant / Siri, short press = BMW voice control |
-| **Car microphone** | The voice assistant hears the car's microphones |
-| **Calls** | A call in iDrive pauses the phone's music and resumes it afterwards |
-| **Night mode** | Maps go dark with the headlights on, or always day / night ("Color scheme" in the settings; CarPlay's not car-tested yet) |
-| **Trip computer widget** | A small box over the picture with trip and car data; long NAV switches pages or hides it |
-| **Parking assistant** | The phone's screen steps aside for park distance control and comes back when it closes |
-| **iDrive page** | No menu entry: **hold BACK** on any iDrive screen opens the picture, or the connection status without a phone; it can also open by itself when a phone connects. OPTION there: the settings, **Reboot** |
-| **Wireless CarPlay** | Through a small Linux board on the USB port (Radxa ZERO 3W) that brings the Bluetooth and Wi-Fi; picture, sound, controller and microphone as over USB ([docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md)) |
-| **Wireless Android Auto** | With a wired-to-wireless adapter on the USB port (tested: E-Boda AA30) ([docs/WIRELESS.md](docs/WIRELESS.md)) |
-| **Recovers by itself** | Unplug and replug, ignition off and on, service restarts: the session comes back without a reboot |
+| **Phones** | Any Android phone (Android Auto) and any iPhone (CarPlay) |
+| **Picture** | Full screen, up to 60 fps |
+| **iDrive controller** | Controls the phone. Hold <kbd>BACK</kbd> to switch to it, <kbd>MENU</kbd> to go back to iDrive |
+| **Steering wheel** | Skip and pause tracks |
+| **Voice assistant** | Hold the voice button for Siri or Google Assistant |
+| **Sound** | Music and navigation through the car's speakers |
+| **Calls** | A call pauses the music and resumes it afterwards |
+| **Night mode** | Dark maps with the headlights on |
+| **Parking sensors** | Steps aside for the parking view and comes back after |
+| **Reconnecting** | Comes back by itself after unplugging the phone or restarting the car |
+| **Wireless** | Android Auto with a wireless adapter ([docs/WIRELESS.md](docs/WIRELESS.md)); CarPlay with a small Radxa ZERO 3W ([docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md)) or Raspberry Pi 3 A+ ([setup](https://github.com/valinet/nbt-aacp/blob/kammelleon/nbt-carplay/tools/wireless-bridge/raspberry-pi-3a-plus/README.md)) board |
 
 ## Compatibility
 
 What owners reported, as of 2026-12-12. Add yours in [Compatibility Reports](../../discussions/new?category=compatibility-reports).
 
-✅ Works: every owner who reported got CarPlay / Android Auto on screen.
-
-🟡 Mixed: some owners could not connect, or it connected once and never again.
-
-❌ Does not connect: only failed connections reported.
+✅ Works · 🟡 Mixed: some owners couldn't connect, or it connected only once · ❌ Does not connect · – no reports
 
 ### By NBT software version
 
@@ -66,7 +58,8 @@ What owners reported, as of 2026-12-12. Add yours in [Compatibility Reports](../
 | NBT\_D12505I | retrofit | – | – | – | <details><summary>1</summary>▫️ tsgeorge2011-cpu · <a href="https://github.com/JayJay3071/nbt-android-auto/issues/37#issuecomment-7240854110">JayJay #37</a> (2026-11-28)</details> | Menu shows; projection did not start, phone not named. |
 | NBT\_I14375A | F80 | – | – | – | 1 | Not installed yet. |
 
-### By car
+<details>
+<summary><b>By car</b></summary>
 
 | Car | Models | NBT versions | CarPlay | Android Auto | Last confirmed on | People | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -86,66 +79,190 @@ What owners reported, as of 2026-12-12. Add yours in [Compatibility Reports](../
 | F80 | M3 (2015) | – | ✅ Works | ✅ Works | JayJay 2026.11.28 | <details><summary>1</summary>✅ gotalittlesoul · <a href="https://github.com/JayJay3071/nbt-android-auto/issues/97">JayJay #97</a> (2026-12-08)</details> |  |
 | F85 | X5 M (2016) | – | – | – | – | <details><summary>1</summary>▫️ ilhamaz · <a href="https://github.com/JayJay3071/nbt-android-auto/issues/41#issuecomment-7288357725">JayJay #41</a> (2026-11-30)</details> | Only a report about sound with the hardware decoder. |
 
-## Requirements
-
-- **BMW with the original NBT.** CIC, NBT Evo and EntryNav are not supported.
-- **REMOTE_HMI and TERMINAL_UI turned on in the HU_NBT coding.** The CarPlay / Android Auto page runs as a TerminalUI
-  page inside iDrive's remote HMI, so without these two iDrive won't load it and nothing shows up. You can code them
-  with E-Sys or any other coding tool.
-- **A Windows laptop.** Other systems can use the Python version of the installer.
-- **An ENET cable** from the laptop to the OBD port, with the ignition on.
-  - The NBT is normally at `169.254.199.99`.
-  - Sometimes it isn't there, for example after the head unit restarted and the gateway didn't answer. In that case
-    the NBT picks another `169.254.x.x` address for itself.
-- **SSH root access to the NBT.** The stock unit doesn't allow it, so you need to unlock it once, for example with
-  FeatureInstaller and a feature code (FC), or through the debug serial port
-  ([docs/SSH-ACCESS-SERIAL.md](docs/SSH-ACCESS-SERIAL.md)).
-- **A good quality USB cable that carries data**, plugged into the NBT's own USB port.
-- **For wireless (optional):** a wired-to-wireless adapter for Android Auto ([docs/WIRELESS.md](docs/WIRELESS.md)), or
-  a bridge board for CarPlay: the Radxa ZERO 3W ([docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md)) or a Raspberry Pi
-  3 A+ ([setup](https://github.com/valinet/nbt-aacp/blob/kammelleon/nbt-carplay/tools/wireless-bridge/raspberry-pi-3a-plus/README.md)).
+</details>
 
 ## Install
+
+> [!CAUTION]
+> Only for the original NBT. **Not** for NBT Evo, CIC, EntryNav or later iDrive generations.
+>
+> **Check which unit you have:** <kbd>MENU</kbd> → Navigation → press <kbd>OPTION</kbd> → scroll to the bottom → **Navigation system
+> version**. The map name has to contain **NEXT**, for example `Road Map EUROPE EAST NEXT 2025` (region and year don't
+> matter). In coding tools the unit should show up as **HU_NBT**.
 
 > [!WARNING]
 > Experimental software that modifies the vehicle's head unit. Installation or use may cause an inoperable head unit,
 > unexpected restarts, or loss of other functionality. Read the [disclaimer](#disclaimer-and-limitation-of-liability)
 > and the [known limitations](#known-limitations) before proceeding.
 
-1. **Download the installer** from [Releases](../../releases). On Windows use the `.exe`, on other systems the
-   `-python.zip` ([how to run it](installer/README.md#without-the-app-windows-macos-linux)).
+### Requirements (before you start)
+
+- [ ] **BMW with the original NBT**: a map name with **NEXT** and **HU_NBT** in coding tools (see the caution box above). CIC,
+  NBT Evo and EntryNav are not supported.
+- [ ] **REMOTE_HMI and TERMINAL_UI turned on in the HU_NBT coding.** The CarPlay / Android Auto page runs as a TerminalUI
+  page inside iDrive's remote HMI, so without these two iDrive won't load it and nothing shows up. You can code them
+  with E-Sys or any other coding tool.
+- [ ] **A Windows laptop.** Other systems can use the Python version of the installer.
+- [ ] **An ENET cable** from the laptop to the OBD port, with the ignition on.
+  - The NBT is normally at `169.254.199.99`.
+  - Sometimes it isn't there, for example after the head unit restarted and the gateway didn't answer. In that case
+    the NBT picks another `169.254.x.x` address for itself.
+  - SSH normally answers on port `22`. If you unlocked it with a USB file made by HU Tool, it's on port `31`
+    instead: enter `31` in the installer's **Port** field.
+- [ ] **SSH root access to the NBT.** The stock unit doesn't allow it, so you need to unlock it once, for example with
+  FeatureInstaller and a feature code (FC), or through the debug serial port
+  ([docs/SSH-ACCESS-SERIAL.md](docs/SSH-ACCESS-SERIAL.md)).
+- [ ] **A good quality USB cable that carries data**, plugged into the NBT's own USB port.
+- [ ] **For wireless (optional):** a wired-to-wireless adapter for Android Auto ([docs/WIRELESS.md](docs/WIRELESS.md)), or
+  a bridge board for CarPlay: the Radxa ZERO 3W ([docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md)) or a Raspberry Pi
+  3 A+ ([setup](https://github.com/valinet/nbt-aacp/blob/kammelleon/nbt-carplay/tools/wireless-bridge/raspberry-pi-3a-plus/README.md)).
+
+### Steps
+
+1. **Download the installer** from [Releases](../../releases): the `.exe` on Windows, the `-python.zip` anywhere
+   else ([how to run it](installer/README.md#without-the-app-windows-macos-linux)).
 2. **Connect the laptop** with the ENET cable and turn the ignition on.
-3. **Run the installer**, enter the NBT's IP address and the root password, and click **Install / Update**. Every file
-   shows up as `write` (copied and checked) or `same` (already on the head unit). If it ends with **Slot A is
-   complete** (or B) and **Done. Now restart iDrive …**, everything went fine.
+   - Make sure the car's battery is well charged first; if it's low, don't start. The install usually takes a few
+     minutes. A battery charger or power supply isn't required, but use one if you have it.
+3. **Run the installer** and fill in the window:
+   - **NBT IP address**: `169.254.199.99` is already there. Change it only if your NBT answers at another address.
+   - **Port**: `22`, or `31` if you unlocked SSH with HU Tool.
+   - **User**: `root`. Leave it.
+   - **Password**: the NBT's root password.
+   - **Slot**: leave it on *the one not running (default)*.
+4. **Click Install / Update** and wait. Every file shows up as `write` (copied) or `same` (already there). It's done
+   when the last line says **Done. Now restart iDrive …**
+   - If it stops with an error while copying (`Read-back mismatch`, `Command failed`, `Timeout`), click
+     **Install / Update** again. It carries on where it stopped.
+   - Any other error: see [Installer messages](#installer-messages).
+5. **Restart the head unit** with **Reboot head unit** in the installer. Holding the power button for 30–60 seconds
+   also works, but not on every unit.
+6. **Plug in your phone.** How to open it and get around: [Usage](#usage).
 
-   A line starting with **Error:** means the install stopped there. Your current version keeps running, and the
-   half-copied one is never started.
-   - **Failed while copying** (`Read-back mismatch`, `Command failed`, `Timeout`): click **Install / Update** again. It
-     continues where it stopped and skips the files that are already fine.
-   - **Failed before copying** (`No connection`, `Login failed`, `Unsupported head unit`): check the cable, the
-     ignition, the IP address and the password, then try again.
-   - **Payload damaged**: the download is broken, so download the installer again.
-   - **Still not working:** click **Save diagnostic logs** and attach the zip to a
-     [bug report](../../discussions/new?category=bug-reports).
-4. **Restart the head unit** with **Reboot head unit** in the installer. You can also hold the power button for 30–60
-   seconds, but that doesn't work on every unit.
-5. **Plug in your phone.** CarPlay / Android Auto opens by itself the first time a phone connects after the car starts.
-   After that, **hold BACK** on any iDrive screen to open it again; MENU takes you back to iDrive.
+**Updating:** run the new release's installer the same way. Your settings stay.
 
-**Updating:** run the installer from the new release the same way. Your settings stay.
+**Removing:** click **Uninstall**, then restart the head unit.
 
-**Removing:** click **Uninstall** in the installer, then restart the head unit.
+## Usage
+
+There's no CarPlay / Android Auto entry in the iDrive menu. You open it by holding <kbd>BACK</kbd>.
+
+| Button | On an iDrive screen | While CarPlay / Android Auto is open |
+|---|---|---|
+| <kbd>BACK</kbd>, hold | Opens CarPlay / Android Auto | Goes back to the iDrive screen you came from |
+| <kbd>BACK</kbd>, short press | Back, as usual | Back inside the phone, like the phone's own back button |
+| <kbd>MENU</kbd> | iDrive's main menu, as usual | Goes to iDrive's main menu. The phone keeps running |
+| <kbd>MEDIA</kbd>, <kbd>COM</kbd>, <kbd>NAV</kbd> | As usual | Go to that iDrive screen. The phone keeps running |
+| <kbd>OPTION</kbd> | As usual | Opens the CarPlay / Android Auto settings |
+| Controller: turn, tilt, push | As usual | Moves around the phone's screen |
+
+It also opens by itself the first time a phone connects after the car starts. Without a phone plugged in, holding
+<kbd>BACK</kbd> shows the connection status.
+
+### Settings
+
+How to get there:
+
+1. Hold <kbd>BACK</kbd> until the CarPlay / Android Auto screen shows up.
+2. While it's on screen, press <kbd>OPTION</kbd>.
+3. Choose **CarPlay Settings** (or **Android Auto Settings**).
+
+**Settings**
+
+| Option | What it does | Default |
+|---|---|---|
+| Connect automatically when a device is plugged in | The phone connects as soon as you plug it in. Off: it waits until you open CarPlay / Android Auto. | On |
+| Listen to CarPlay / Android Auto | Switches the car's sound to the phone and starts playing. Greyed out without a phone. | – |
+| Resume playback when coming back | If the phone was playing when you went to iDrive, coming back switches the sound back to the phone and carries on. | On |
+| Hold BACK button to open CarPlay / Android Auto | Holding <kbd>BACK</kbd> on any iDrive screen opens it. Off: <kbd>BACK</kbd> works only as in normal iDrive. | On |
+| Display Trip / Vehicle overlay | A small box with trip and car data over the picture. | Off |
+| Advanced | The options below. | |
+| About | The version in each slot, and a button to reboot into the other one. | |
+
+**Advanced**
+
+> [!IMPORTANT]
+> These options are experimental. The defaults are set up for the best experience, so leave them alone unless you
+> have a reason to change them. Options marked **\*** only take effect after the NBT reboots.
+
+| Option | What it does | Default |
+|---|---|---|
+| Open when connected | When it opens by itself: never, for the first phone after the car starts (At startup), or every time a phone connects (Always). | At startup |
+| Audio gain | Makes the phone's music and navigation louder or quieter than other sources, −24 to +24 dB. You hear it as you turn the controller. Calls aren't affected. | 0 dB |
+| Driver side | Which side the CarPlay dock and the Android Auto bar sit on. Automatic is the left side for now. | Automatic |
+| Color scheme | Light or dark maps. Automatic follows the headlights. | Automatic |
+| Trip / Vehicle overlay position | Which side the trip box sits on. | Right |
+| Forward to CarPlay / Android Auto | While a phone is connected, <kbd>MEDIA</kbd>, <kbd>TEL</kbd> or <kbd>NAV</kbd> open the phone's music, phone or navigation app instead of iDrive's. <kbd>TEL</kbd> only when no phone is connected to iDrive over Bluetooth. | None |
+| Logging > Enable persistent logging \* | Keeps the logs after a restart, for bug reports (up to 20 MB). | Off |
+| Resume playback when connected | When the phone connects, the car switches to its sound and starts playing. | On |
+| Hold voice button for Siri / Android assistant | Holding the voice button on the steering wheel starts Siri or Google Assistant. Off: it stays BMW voice control. | On |
+| Show volume changes in CarPlay / Android Auto | Shows the volume on the picture when you change it. | On |
+| Always mute audio when announcing navigation | Off: the music gets quieter during a navigation prompt. On: the music is muted during the prompt. | Off |
+| Use large Trip / Vehicle overlay | A bigger trip box. | Off |
+| Use entire display width for CarPlay / Android Auto \* | Off: a narrower picture that leaves room for iDrive's split screen. | On |
+| Decode picture from device in software \* | Decodes the picture with the NBT's processor instead of its video chip. | Off |
+| Limit display rate to 30 FPS \* | Asks the phone for 30 frames per second instead of up to 60. | Off |
+| Show frame rate overlay | Shows the picture's size and frame rate on screen. | Off |
+| Prefer rounded corners in CarPlay / Android Auto | CarPlay only: rounded screen corners instead of square ones. | Off |
+| Always keep telephone connected via Bluetooth \* | On: calls go over Bluetooth as before. Off: CarPlay calls go through CarPlay without Bluetooth (not tried in a car yet). | Off |
+| Steering wheel button shows Favourites first | With Bluetooth off, the <kbd>PHONE</kbd> button shows the iPhone's favourites first in the instrument cluster. | Off |
+| BMW app in CarPlay / Android Auto opens button 8 | The car icon in CarPlay / Android Auto presses favourite button 8 instead of opening iDrive's menu. | Off |
+| Restore audio source when disconnected | When the phone disconnects, the car goes back to the source you had before (radio, Bluetooth, …). | On |
+| Hide CarPlay / Android Auto picture (debug) | For developers: hides the picture while everything else keeps running. | Off |
+| Android Auto DPI | Size of Android Auto's text and icons, 100 to 200. Changing it reconnects the phone. | 150 |
+| Reset | Puts every option back to its default (asks first). | |
+| Reboot | Restarts the NBT (asks first). | |
+
+## Troubleshooting
+
+**Holding <kbd>BACK</kbd> does nothing.** Check that REMOTE_HMI and TERMINAL_UI are active in the HU_NBT coding. Some units only
+showed it after 6NR was added to the vehicle order. If it stopped working after a crash or a coding change, run
+**Install / Update** again.
+
+**CarPlay keeps going connected / disconnected, or the Trust prompt disappears.** Most of the time it's the cable, a
+dirty port on the phone or not enough power. Use a good data cable straight into the NBT's USB port, without adapters.
+
+**No turn arrows in the instrument cluster.** With CarPlay only Apple Maps sends them; Google Maps and Waze don't. The head-up
+display doesn't get them yet.
+
+**CarPlay or Android Auto doesn't come back after reversing.** A known problem that's still being worked on. Hold <kbd>BACK</kbd>
+to open it again.
+
+### Installer messages
+
+When the installer stops with a line starting with **Error:**, nothing breaks: the version you already had keeps
+running and the half-copied one is never started. Fix what the table says and click **Install / Update** again.
+
+| Message | What it means | What to do |
+|---|---|---|
+| `No connection to …` | The laptop can't reach the NBT at that address. | Check the ENET cable and that the ignition is on. If the address is right, try again: after a restart the NBT sometimes uses another `169.254.x.x` address for a while. |
+| `Login failed` | The NBT answered but didn't accept the user or password. | Check the root password. If you never unlocked SSH on this unit, do that first (see [Requirements](#requirements-before-you-start)). |
+| `This is not a QNX head unit` | Something answered at that address, but it isn't a head unit. | Check the IP address. |
+| `Unsupported head unit: … not found` | It's a head unit, but parts of the original NBT software are missing. | This isn't an original NBT (for example an NBT Evo), so it can't be installed. |
+| `The HMI data directory is read-only` | The folder the installer writes to can't be written right now. | Restart the head unit and try again. If it stays, send a bug report. |
+| `warning DSI library` or `warning DisplayManager` | A part that the controller or the picture uses wasn't found. The install carries on. | Nothing yet. If the controller or the picture doesn't work afterwards, send a bug report. |
+| `warning another Android Auto solution (NbtAad) is installed` | Another Android Auto add-on is already on the unit. | Don't use both at once. |
+| `Payload missing` | The installer can't find its own files. | Unzip the whole download again. For the Python version, keep the `payload` folder next to the script. |
+| `Payload damaged` | A file in the download doesn't match its checksum. | Download the installer again. |
+| `The package is from before the slots` | An old package. | Download the current release. |
+| `Read-back mismatch` | A copied file read back from the NBT doesn't match what was sent. | Click **Install / Update** again. It carries on where it stopped and skips the files that are already fine. |
+| `Command failed` | A command on the NBT returned an error. | Click **Install / Update** again. |
+| `Timeout` | A command on the NBT didn't finish within 2 minutes. | Click **Install / Update** again. |
+| `Refused, nothing of it sent to the head unit` | The installer's own safety check stopped a command that would have touched something outside its two folders. Nothing was sent. | Send a bug report; trying again won't help. |
+| `paramiko is missing` | Python version only: a library it needs isn't installed. | Run `pip3 install "paramiko>=3.4,<4"`. |
+| `only offers ssh-rsa host keys` | Python version only: paramiko 4 can't talk to the NBT's older SSH keys. | Run `pip3 install "paramiko>=3.4,<4"`. |
+
+If the same error keeps coming back, click **Save diagnostic logs** and attach the zip to a
+[bug report](../../discussions/new?category=bug-reports).
 
 ## Known limitations
 
 - Off-the-shelf wired-to-wireless CarPlay adapters do not work: they need a USB role switch the NBT cannot do
   ([docs/WIRELESS.md](docs/WIRELESS.md)). Wireless CarPlay needs the bridge board instead.
-- Phone calls: "Maintain Bluetooth" (Advanced, unticked by default since 2026-12-03) ticked keeps them over Bluetooth as
-  before; unticked tries CarPlay's calls
-  without Bluetooth, through the car's own call audio ([docs/CARPLAY.md](docs/CARPLAY.md); not car-tested yet). Then
-  the steering wheel's PHONE key shows the iPhone's recent calls in the instrument cluster, with the call screens
-  there too ([docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md); not car-tested).
+- CarPlay calls go through the car's own call audio without Bluetooth by default, and the <kbd>PHONE</kbd> key shows the
+  iPhone's recent calls in the instrument cluster ([docs/CARPLAY.md](docs/CARPLAY.md),
+  [docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md)). This hasn't been tried in a car yet. If calls don't work, tick
+  **Maintain Bluetooth** (Advanced) to keep them on Bluetooth.
 - After changing the picture mode or the decoder, the picture comes back only after a system restart (the iDrive page
   asks for it).
 
@@ -158,24 +275,32 @@ the phone. How a release works on your car as a whole goes to
 
 ## Documentation
 
-| Document | Content |
+**Using it**
+
+| | |
 |---|---|
-| [docs/CARPLAY.md](docs/CARPLAY.md) | Wired CarPlay on the NBT: USB, authentication chip, iAP2, AirPlay |
-| [docs/WIRELESS.md](docs/WIRELESS.md) | Wireless adapters: what works, what does not and why |
-| [docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md) | Wireless CarPlay through a Radxa ZERO 3W bridge board |
-| [docs/DECODER.md](docs/DECODER.md) | Picture path, settings files, hardware decoding, trip computer widget |
-| [docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md) | The instrument cluster's lists: CarPlay's calls, the track, the overlay menu |
-| [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md) | Controller, steering wheel, audio sources, microphone and iDrive page in detail |
-| [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md) | Development log of the Android Auto USB and TLS bring-up |
-| [src/README.md](src/README.md) | Which program on the head unit comes from which source files |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Setting up the QNX 6.5 toolchain, building, working on the car |
-| [docs/CAR_INPUTS.md](docs/CAR_INPUTS.md) | Values the code still needs from the car (`CAR-INPUT(...)`), and how to collect them |
+| [docs/CARPLAY.md](docs/CARPLAY.md) | Wired CarPlay on the NBT: USB, the Apple chip, iAP2, AirPlay |
+| [docs/WIRELESS.md](docs/WIRELESS.md) | Wireless adapters: what works, what doesn't and why |
+| [docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md) | Wireless CarPlay through the Radxa ZERO 3W bridge board |
+| [docs/SSH-ACCESS-SERIAL.md](docs/SSH-ACCESS-SERIAL.md) | Unlocking SSH through the debug serial port |
+| [docs/DECODER.md](docs/DECODER.md) | Picture, settings files, hardware decoding, trip computer box |
+| [docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md) | The instrument cluster's lists: calls, track, overlay menu |
+| [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md) | Controller, steering wheel, audio sources, microphone, iDrive page |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
+
+**Working on it**
+
+| | |
+|---|---|
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | QNX 6.5 toolchain, building, working on the car |
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | Everyday build, install and debug commands |
+| [src/README.md](src/README.md) | Which program on the head unit comes from which source files |
+| [docs/CAR_INPUTS.md](docs/CAR_INPUTS.md) | Values the code still needs from the car, and how to collect them |
+| [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md) | Development log of the Android Auto USB and TLS bring-up |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 
-Everything builds from this repository with one command and the QNX SDP 6.5.0 toolchain: `python scripts/build_all.py`;
-`python scripts/build_all.py --install` also installs it on the car and reboots the head unit
-([docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#building-everything)).
+Everything builds with one command and the QNX SDP 6.5.0 toolchain: `python scripts/build_all.py` (add `--install` to
+put it on the car and reboot the head unit).
 
 ## Credits and license
 
