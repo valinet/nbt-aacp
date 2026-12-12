@@ -241,6 +241,9 @@ to open it again.
 
 ### Installer messages
 
+<details>
+<summary><b>Show all messages</b></summary>
+
 When the installer stops with a line starting with **Error:**, nothing breaks: the version you already had keeps
 running and the half-copied one is never started. Fix what the table says and click **Install / Update** again.
 
@@ -265,6 +268,8 @@ running and the half-copied one is never started. Fix what the table says and cl
 
 If the same error keeps coming back, click **Save diagnostic logs** and attach the zip to a
 [bug report](../../discussions/new?category=bug-reports).
+
+</details>
 
 ## Known limitations
 
