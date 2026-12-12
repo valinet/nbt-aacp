@@ -5,10 +5,10 @@ QNX 6.5 on x86). No adapter and no extra hardware: the phone plugs into the NBT'
 through the car's video path, the sound plays through the car, and the iDrive controller does the rest. Wireless
 works too: Android Auto through a wired-to-wireless adapter, CarPlay through a small Linux board on the USB port.
 
-**Not** for NBT Evo, CIC or later iDrive generations.
+**Not** for NBT Evo, CIC, EntryNav or later iDrive generations.
 
-> **Status:** works daily in the developer's car (BMW F30 with NBT). Other cars, NBT software levels and phones have
-> had little or no testing. Read the [disclaimer](#disclaimer-and-limitation-of-liability) first.
+> **Before installing:** check the [compatibility table](#compatibility) for your car and NBT software version, and
+> read the [disclaimer](#disclaimer-and-limitation-of-liability).
 
 A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto). What it changes:
 [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md); per version: [CHANGELOG.md](CHANGELOG.md).
