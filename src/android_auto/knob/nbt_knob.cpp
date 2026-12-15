@@ -118,6 +118,8 @@
 // knob.log: every line begins with the time since the head unit started (log_stamp.hpp). Off for --trace (those lines
 // carry their own time) and for --probe.
 #include "log_stamp.hpp"
+#include "call_after_ring.hpp"
+#include "panel_keys.hpp"
 #define printf stamped
 
 namespace {
@@ -1448,9 +1450,10 @@ struct TelFocus {
     volatile bool ours;                 // its connection counts as ours (see above)
     volatile bool inTable;              // MOST thread: its connection is in 100E's table
     volatile int startAudio, setAudible, stopAudio, error;   // DSI thread: infos for this pair since the request
+    long long releasedMs, goneMs;       // its last ReleaseFocus; when its connection left the table after that
 };
-TelFocus g_telRing = { "ring", 0x80, 0x01, 0, 0, 0, false, false, 0, 0, 0, 0 };
-TelFocus g_telCall = { "call", 0x15, 0x01, 0, 0, 0, false, false, 0, 0, 0, 0 };
+TelFocus g_telRing = { "ring", 0x80, 0x01, 0, 0, 0, false, false, 0, 0, 0, 0, 0, 0 };
+TelFocus g_telCall = { "call", 0x15, 0x01, 0, 0, 0, false, false, 0, 0, 0, 0, 0, 0 };
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -1573,6 +1576,7 @@ void telHave(const char* line) {
 bool telFocusUp(TelFocus& f) {
     f.regId = ++g_amRegNext;
     f.startAudio = f.setAudible = f.stopAudio = f.error = 0;
+    f.goneMs = 0;
     pthread_mutex_lock(&g_amMx);
     bool ok = g_am.attached();
     for (uint32_t k = 0; ok && k < 8; ++k) {
@@ -1602,7 +1606,7 @@ void telFocusDown(TelFocus& f, const char* why) {
     printf("[Tel] %s down (%s)\n", f.name, why);
     amSend(3, f, false, "ReleaseFocus");
     f.step = 4;
-    f.at = nowMs();
+    f.at = f.releasedMs = nowMs();
 }
 
 // main thread: one focus's progress; returns 1 when it came up now, -1 when it failed now, 0 otherwise
@@ -1618,7 +1622,7 @@ int telFocusStep(TelFocus& f) {
         return 0;
     }
     if (f.step == 0) {
-        if (f.ours && !f.inTable) f.ours = false;   // our connection has left the table
+        if (f.ours && !f.inTable) { f.ours = false; f.goneMs = now; }   // our connection has left the table
         return 0;
     }
     if (f.error) { telFocusDown(f, "ErrorAudio"); return -1; }
@@ -1644,6 +1648,8 @@ std::string telWant() {
     static std::string last;
     static unsigned long counter = ~0ul;
     static long long movedMs = 0;
+    static long long emptyMs = 0;       // since when the file reads as nothing after a want
+    static bool emptySaid = false;
     char b[48] = "", what[16] = "";
     unsigned long n = 0;
     if (FILE* f = fopen(kTelWant, "r")) {
@@ -1652,6 +1658,15 @@ std::string telWant() {
     }
     if (sscanf(b, "%15s %lu", what, &n) != 2) what[0] = 0;
     const long long now = nowMs();
+    // "nothing" only once it lasts 500 ms (car 2026-12-12): an nbt_carplay that rewrites the file in place could be
+    // read between its truncate and its write, and that empty read took the call connection down mid-call (the far
+    // end unheard; once the connection did not come back). nbt_carplay now renames a whole file over it; this guards
+    // older ones and anything else that reads empty for a moment.
+    if (!what[0] && !last.empty()) {
+        if (!emptyMs) emptyMs = now;
+        if (now - emptyMs < 500) { snprintf(what, sizeof(what), "%s", last.c_str()); n = counter; }
+        else if (!emptySaid) { emptySaid = true; printf("[Tel] %s: the want file reads as nothing for 500 ms: as none\n", last.c_str()); }
+    } else { emptyMs = 0; emptySaid = false; }
     if (n != counter || what != last) { counter = n; last = what; movedMs = now; }
     if (what[0]) g_telWantN = n;
     if (what[0] && now - movedMs >= 3000) {
@@ -1714,7 +1729,20 @@ void telIfNeeded() {
     }
     if (wantScenario) {
         const long long now = nowMs();
-        if (!g_nadHeld && !g_telFailed && g_telRing.step == 0) {   // the ring's focus is gone first
+        // after a ring: its focus released and its connection 093 out of the car's table first, or natp's call path
+        // stays silent for the whole call (call_after_ring.hpp)
+        const bool ringGone = callring::mayStart(g_telRing.step, g_telRing.ours, g_telRing.releasedMs,
+                                                 g_telRing.goneMs, now);
+        static bool ringWaitSaid = false;
+        if (!g_nadHeld && !g_telFailed && g_telRing.step == 0 && !ringGone && !ringWaitSaid) {
+            ringWaitSaid = true;
+            printf("[Tel] call: the ring's connection 093 is still in the table: natp's call path waits for it\n");
+        }
+        if (!g_nadHeld && !g_telFailed && ringGone) {
+            if (ringWaitSaid)
+                printf("[Tel] call: natp's call path asked %lld ms after the ring's release (%s)\n",
+                       now - g_telRing.releasedMs, g_telRing.ours ? "093 still in the table: given up" : "093 gone");
+            ringWaitSaid = false;
             g_nadHeld = true;            // kTelHeld before the request
             telHeldWrite();
             if (!hfSendScenario(3, kNadScenario, true, "the call path")) {
@@ -2342,20 +2370,23 @@ bool g_trip = true;
 long long g_tripNextGet = 0;
 unsigned be16(const uint8_t* p) { return (unsigned)p[0] << 8 | p[1]; }
 void setTrip(int& v, int x) { if (v != x) { v = x; g_tripDirty = true; } }
+// the cluster's "no value" as -1 ("--" on the box): JayJay3071/nbt-android-auto#146 showed 65533 km and 409.3 L/100km,
+// each 3 below its field's top (km 16 bit, hours and averages 12 bit: nbt_key.cpp); nbt_decoder only refused 4095
+int kombiVal(unsigned v, unsigned noValue) { return v >= noValue ? -1 : (int)v; }
 
 void onTripStatus(const nbt::most::View& m, void*) {
     if (m.src != 0x0101 || m.op != 0xC) return;
     pthread_mutex_lock(&g_tripMx);
     if (m.fkt == 0x509 && m.len >= 10) {
-        setTrip(g_tripSpeed, (int)be16(m.data + 4));
-        setTrip(g_tripCons, (int)be16(m.data + 8));
+        setTrip(g_tripSpeed, kombiVal(be16(m.data + 4), 0xFFD));
+        setTrip(g_tripCons, kombiVal(be16(m.data + 8), 0xFFD));
     } else if (m.fkt == 0x510 && m.len >= 8) {
         setTrip(g_tripStartH, m.data[5] < 24 ? m.data[5] : -1);
         setTrip(g_tripStartM, m.data[6] < 60 ? m.data[6] : -1);
     } else if (m.fkt == 0x511 && m.len >= 7) {
-        setTrip(g_tripHours, (int)be16(m.data + 2));
+        setTrip(g_tripHours, kombiVal(be16(m.data + 2), 0xFFD));
         setTrip(g_tripMin, m.data[4] < 60 ? m.data[4] : -1);
-        setTrip(g_tripKm, (int)be16(m.data + 5));
+        setTrip(g_tripKm, kombiVal(be16(m.data + 5), 0xFFFD));
     }
     pthread_mutex_unlock(&g_tripMx);
 }
@@ -2401,8 +2432,45 @@ void onWheelVolume(const nbt::most::View& m) {
         g_volKeyAt = now;
     }
 }
+// The radio panel's other keys (2026-12-13, discussion 40: its next / previous buttons do nothing with CarPlay): which
+// 15/0C function they send is not known yet, so every other function is logged with its bytes, the first 20 messages
+// of each (C02 is the favourite keypad, above).
+void logPanelKey(const nbt::most::View& m) {
+    static unsigned fkts[16], counts[16];
+    static int n = 0;
+    int i = 0;
+    while (i < n && fkts[i] != m.fkt) ++i;
+    if (i == n) {
+        if (n == 16) return;
+        fkts[n] = m.fkt;
+        counts[n++] = 0;
+    }
+    if (++counts[i] > 20) return;
+    char hex[3 * 16 + 1] = "";
+    for (size_t k = 0; k < m.len && k < 16; ++k) snprintf(hex + 3 * k, 4, " %02X", m.data[k]);
+    printf("[Panel] 15/0C fkt %03X, %u bytes:%s\n", (unsigned)m.fkt, (unsigned)m.len, hex);
+}
+// The radio panel's skip buttons (15/0C C07: 02 next, 01 previous, 00 released; discussion 48) skip the phone's track
+// while its music plays on our source (panel_keys.hpp)
+namespace kl { bool callNow(); }   // the iPhone has a call (the cluster lists, below)
+void panelSkip(const nbt::most::View& m) {
+    static int last = 0;
+    const int dir = panel::skip(m.data, m.len, last);
+    if (!dir) return;
+    const char* const what = dir > 0 ? "PANEL_NEXT" : "PANEL_PREVIOUS";
+    if (!panel::toPhone(sessionRunning(), g_lastSource, g_auxSource, kl::callNow())) {
+        printf("[Panel] %s: left to iDrive (session %d, source %02X, call %d)\n", what, sessionRunning() ? 1 : 0,
+               g_lastSource < 0 ? 0xFF : g_lastSource, kl::callNow() ? 1 : 0);
+        return;
+    }
+    const unsigned key = dir > 0 ? 87 : 88;   // KEYCODE_MEDIA_NEXT / _PREVIOUS
+    wheelKeyLine(key, 1, what);
+    wheelKeyLine(key, 0, what);
+}
 // Dashboard volume knob (15/0C C01: 02 01 right, 01 01 left, 00 00 released) and mute button (15/0C C04: 01 pressed)
 void onVolKnob(const nbt::most::View& m, void*) {
+    if (m.fkt != 0xC01 && m.fkt != 0xC04) logPanelKey(m);
+    if (m.fkt == panel::kFkt) { panelSkip(m); return; }
     if (m.len < 1) return;
     const long long now = nowMs();
     if (m.fkt == 0xC04) {
@@ -3088,6 +3156,7 @@ List g_cur;
 uint8_t g_nextId = 0x80;
 int g_signal = 0;
 long long g_subscribeAt = 0;    // the next notification request (until the HMI answers)
+int g_subscribeTries = 0;
 struct Call { int st, dir; std::string number, name; };
 Call g_call;
 long long g_callPollMs = 0, g_titlePollMs = 0;
@@ -3478,7 +3547,7 @@ void subscribe(nbt::most::Client& most, bool set) {
 }
 
 void step(nbt::most::Client& most) {
-    if (most.state() != nbt::most::kUp) { g_subscribeAt = 0; return; }
+    if (most.state() != nbt::most::kUp) { g_subscribeAt = 0; g_subscribeTries = 0; return; }
     Event q[32];
     int n;
     long long hmi;
@@ -3496,7 +3565,9 @@ void step(nbt::most::Client& most) {
     if (!heard && now >= g_subscribeAt) {
         if (g_subscribeAt) printf("[Cluster] the HMI has not answered the notification request yet: again\n");
         subscribe(most, true);
-        g_subscribeAt = now + kSubscribeMs;
+        // every 10 s for a minute, then once a minute: an HMI that never answers (JayJay3071/nbt-android-auto#104) got
+        // 16 messages and ~0.36 s of this loop every 10 s for the whole drive; the others answered the first
+        g_subscribeAt = now + (++g_subscribeTries < 6 ? kSubscribeMs : 6 * kSubscribeMs);
     }
     const bool phoneMode = telModeOn() && sessionRunning() && carPlaySession();
     if (now - g_callPollMs >= 150) {
