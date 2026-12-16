@@ -265,13 +265,13 @@ const unsigned kFavFirstButton=845;   // greyed out while "Always maintain telep
 enum Flag { kFlagGate, kFlagSplit, kFlagBackOff, kFlagPanelAuto, kFlagLarge, kFlagSw, kFlag30, kFlagFps, kFlagNoVolume,
             kFlagDebug, kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp, kFlagFavFirst,
             kFlagNavPhone, kFlagBmwFav8, kFlagResumeOff, kFlagVoiceOff, kFlagMediaPhone, kFlagSessionLogs,
-            kFlagResumeBackOff, kFlagPromptsMute, kFlags };
+            kFlagResumeBackOff, kFlagPromptsMute, kFlagCarGps, kFlagHudLanesOff, kFlagHudSpeedOff, kFlags };
 const char* const kFlagFile[kFlags]={"gate-on","split800","hold-back-off","panel-at-start","decoder.panelsize","decoder.sw",
                                      "decoder.30fps","decoder.showfps","decoder.novolume","decoder.debuginteraction",
                                      "restore-source-off","decoder.altoverlay","carplay.rounded","maintain-bt-on",
                                      "tel-to-carplay","favourites-first","nav-to-phone","bmw-to-fav8","resume-off",
                                      "voice-off","media-to-phone","session-logs","resume-back-off",
-                                     "prompts-mute"};
+                                     "prompts-mute","car-gps-on","hud-lanes-off","hud-speed-off"};
 // the files "Reset values" removes besides kFlagFile (older settings; maintain-bt-off: Maintain Bluetooth until
 // 2026-12-03, when it was on by default; call-to-carplay: "CALL to CarPlay when BT off" until 2026-12-03;
 // decoder.panelpage2: the overlay's "Vehicle" page kept by the cluster's overlay menu, nbt_knob;
@@ -306,7 +306,8 @@ const Box kBoxes[]={{702,790,kFlagGate,false},{711,792,kFlagSplit,false},{712,79
                     {739,782,kFlagFavFirst,true},{740,783,kFlagNavPhone,true},{741,784,kFlagBmwFav8,true},
                     {903,904,kFlagResumeOff,false},{906,907,kFlagVoiceOff,false},{996,997,kFlagMediaPhone,true},
                     {1092,1093,kFlagSessionLogs,true},{1108,1109,kFlagResumeBackOff,false},
-                    {1115,1116,kFlagPromptsMute,true}};
+                    {1115,1116,kFlagPromptsMute,true},{2010,2011,kFlagCarGps,true},
+                    {2013,2014,kFlagHudLanesOff,false},{2016,2017,kFlagHudSpeedOff,false}};
 const int kBoxCount=sizeof(kBoxes)/sizeof(kBoxes[0]);
 // The selection pages (user 2026-12-06): a row in Advanced, its text by the choice ("Driver side: Automatic"), opens a
 // page of radiobuttons (iDrive's one-of-many look: a checkmark, no box; the checkbox class underneath, so the plugin
@@ -476,6 +477,7 @@ void launchService() {
     close(nul);
 }
 void plog(const char* what,int a);
+void syncClusterLabel();
 // started once from create(): factory-time posts did not run on this HMI (2026-11-06), so a detached thread waits
 // no delay (user 2026-11-12): boot.sh is started as soon as the HMI has created the plugin
 void* autostartThread(void*) { launchService(); return 0; }
@@ -864,6 +866,101 @@ template<int I> bool onTrip(void*,const bmw::BasicString<unsigned short>& v){
 }
 bool (*const kTripFns[kTrips])(void*,const bmw::BasicString<unsigned short>&)={&onTrip<0>,&onTrip<1>,&onTrip<2>,
     &onTrip<3>,&onTrip<4>,&onTrip<5>,&onTrip<6>,&onTrip<7>};
+
+// Car GPS via CDS (navigation.GPSPosition + navigation.GPSExtendedInfo + driving.speedActual -> /fs/ram3/nbt-aa-gps).
+// Used when "Use car GPS (Android Auto)" is ticked in Advanced (flag car-gps-on).
+char g_gpsPosJson[160] = "", g_gpsExtJson[160] = "";
+bool g_gpsPosLogged = false, g_gpsExtLogged = false;
+
+static double absD(double x) { return x < 0.0 ? -x : x; }
+
+bool parseJsonNum(const char* json, const char* key, double* out) {
+    char pat[48];
+    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    const char* p = strstr(json, pat);
+    if (!p) return false;
+    p += strlen(pat);
+    while (*p == ' ') ++p;
+    if ((*p < '0' || *p > '9') && *p != '-' && *p != '+') return false;
+    char* end = 0;
+    const double v = strtod(p, &end);
+    if (end == p) return false;
+    *out = v;
+    return true;
+}
+
+void writeGpsFile() {
+    double rawLat = 0, rawLon = 0;
+    if (!parseJsonNum(g_gpsPosJson, "latitude", &rawLat) || !parseJsonNum(g_gpsPosJson, "longitude", &rawLon))
+        return;
+    // BMW CDS sends either WGS84 32-bit signed units (deg * 2^32 / 360) or decimal degrees depending on firmware
+    const double lat = absD(rawLat) > 360.0 ? rawLat * (360.0 / 4294967296.0) : rawLat;
+    const double lon = absD(rawLon) > 360.0 ? rawLon * (360.0 / 4294967296.0) : rawLon;
+    if ((absD(lat) < 0.001 && absD(lon) < 0.001) || absD(lat) > 90.0 || absD(lon) > 180.0)
+        return;
+    const int latE7 = (int)(lat * 10000000.0 + (lat >= 0 ? 0.5 : -0.5));
+    const int lonE7 = (int)(lon * 10000000.0 + (lon >= 0 ? 0.5 : -0.5));
+
+    int speedE3 = -1;
+    double kmh = 0;
+    if (g_trip[6][0] && parseJsonNum(g_trip[6], "speedActual", &kmh) && kmh >= 0.0 && kmh <= 400.0)
+        speedE3 = (int)(kmh * (1000.0 / 3.6) + 0.5);
+
+    int bearingE6 = 0, hasBearing = 0;
+    double heading = 0;
+    if (g_gpsExtJson[0] && parseJsonNum(g_gpsExtJson, "heading", &heading) && heading >= 0.0 && heading <= 360.0) {
+        // BMW CDS GPSExtendedInfo.heading is counter-clockwise (0 = North, 90 = West); convert to clockwise compass
+        double cw = 360.0 - heading;
+        while (cw >= 360.0) cw -= 360.0;
+        while (cw < 0.0) cw += 360.0;
+        bearingE6 = (int)(cw * 1000000.0 + 0.5);
+        hasBearing = 1;
+    }
+
+    int altE2 = 0, hasAlt = 0;
+    double alt = 0;
+    if (g_gpsExtJson[0] && parseJsonNum(g_gpsExtJson, "altitude", &alt) && alt > -500.0 && alt < 9000.0) {
+        altE2 = (int)(alt * 100.0 + (alt >= 0 ? 0.5 : -0.5));
+        hasAlt = 1;
+    }
+
+    char line[128];
+    const int n = snprintf(line, sizeof(line), "%d %d %d %d %d %d %d\n",
+                           latE7, lonE7, speedE3, bearingE6, hasBearing, altE2, hasAlt);
+    if (n > 0) {
+        const int fd = open("/fs/ram3/nbt-aa-gps.new", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            if (write(fd, line, (size_t)n) == n) {
+                close(fd);
+                rename("/fs/ram3/nbt-aa-gps.new", "/fs/ram3/nbt-aa-gps");
+            } else {
+                close(fd);
+                unlink("/fs/ram3/nbt-aa-gps.new");
+            }
+        }
+    }
+}
+
+bool onGpsPos(void*, const bmw::BasicString<unsigned short>& v) {
+    cdsText(v, g_gpsPosJson, sizeof(g_gpsPosJson));
+    if (!g_gpsPosLogged) {
+        g_gpsPosLogged = true;
+        plog("CDS navigation.GPSPosition: first update received", 0);
+    }
+    writeGpsFile();
+    return true;
+}
+
+bool onGpsExt(void*, const bmw::BasicString<unsigned short>& v) {
+    cdsText(v, g_gpsExtJson, sizeof(g_gpsExtJson));
+    if (!g_gpsExtLogged) {
+        g_gpsExtLogged = true;
+        plog("CDS navigation.GPSExtendedInfo: first update received", 0);
+    }
+    writeGpsFile();
+    return true;
+}
+
 class CdsSubscribe : public bmw::Runnable {
 public:
     bmw::PluginApp* app;
@@ -873,33 +970,40 @@ public:
         if(!app||g_stopping)return;
         bmw::BasicString<char> g("driving.gear"),p("sensors.PDCStatus"),d("controls.headlights"),c("communication.currentCallInfo");
         bmw::BasicString<char> kp("driving.keyPosition"),hd("hmi.display");
+        bmw::BasicString<char> gp("navigation.GPSPosition"),ge("navigation.GPSExtendedInfo");
         bmw::CdsDelegate dg={app,&onGear},dp={app,&onPdc},dd={app,&onHeadlights},dc={app,&onCallInfo};
         bmw::CdsDelegate dk={app,&onKeyPosition},dh={app,&onHmiDisplay};
+        bmw::CdsDelegate dgp={app,&onGpsPos},dge={app,&onGpsExt};
         app->cdsAddPropertyChangedEventHandler(g,0,dg);
         app->cdsAddPropertyChangedEventHandler(p,0,dp);
         app->cdsAddPropertyChangedEventHandler(d,0,dd);
         app->cdsAddPropertyChangedEventHandler(c,0,dc);
         app->cdsAddPropertyChangedEventHandler(kp,0,dk);
         app->cdsAddPropertyChangedEventHandler(hd,0,dh);
+        app->cdsAddPropertyChangedEventHandler(gp,0,dgp);
+        app->cdsAddPropertyChangedEventHandler(ge,0,dge);
         for(int i=0;i<kTrips;++i){
             bmw::BasicString<char> t(kTripNames[i]);
             bmw::CdsDelegate dt={app,kTripFns[i]};
             app->cdsAddPropertyChangedEventHandler(t,0,dt);
         }
         registered=true;
-        plog("CDS handlers for driving.gear, sensors.PDCStatus, controls.headlights, communication.currentCallInfo, driving.keyPosition, hmi.display and the trip computer registered",0);
+        plog("CDS handlers for driving.gear, sensors.PDCStatus, controls.headlights, communication.currentCallInfo, driving.keyPosition, hmi.display, GPS and the trip computer registered",0);
     }
     void unsubscribe() {
         if(!app||!registered)return;
         registered=false;
         bmw::BasicString<char> g("driving.gear"),p("sensors.PDCStatus"),d("controls.headlights"),c("communication.currentCallInfo");
         bmw::BasicString<char> kp("driving.keyPosition"),hd("hmi.display");
+        bmw::BasicString<char> gp("navigation.GPSPosition"),ge("navigation.GPSExtendedInfo");
         app->cdsRemovePropertyChangedEventHandler(g);
         app->cdsRemovePropertyChangedEventHandler(p);
         app->cdsRemovePropertyChangedEventHandler(d);
         app->cdsRemovePropertyChangedEventHandler(c);
         app->cdsRemovePropertyChangedEventHandler(kp);
         app->cdsRemovePropertyChangedEventHandler(hd);
+        app->cdsRemovePropertyChangedEventHandler(gp);
+        app->cdsRemovePropertyChangedEventHandler(ge);
         for(int i=0;i<kTrips;++i){
             bmw::BasicString<char> t(kTripNames[i]);
             app->cdsRemovePropertyChangedEventHandler(t);
@@ -915,6 +1019,7 @@ public:
     void start() { if(!active&&app){active=true;app->post(this,0);} }
     void run();
 };
+void syncHudTopLabel();
 struct BoxSlot { Entry* e; int i; };
 struct ChoiceSlot { Entry* e; int c, i; };
 class Entry : public bmw::Runnable {
@@ -1122,7 +1227,12 @@ public:
         }
         return true;
     }
-    static bool settingsFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,2,"settings focus"); }
+    static bool settingsFocus(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        bool r=menuFocusBit(e,p,2,"settings focus");
+        if((e->menuMask&2)&&!e->stopping)syncClusterLabel();
+        return r;
+    }
     static bool advancedFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,4,"advanced focus"); }
     static bool resetFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,8,"reset page focus"); }
     // About: its texts at each focus (the slots only change with an install or a reboot)
@@ -1314,6 +1424,11 @@ public:
         for(int c=0;c<kChoiceCount;++c){pkgPath(kChoices[c].file,path,sizeof(path));unlink(path);}
         pkgPath(kGain.file,path,sizeof(path));unlink(path);
         unlink(kGainLive);
+        pkgPath("cluster-layout",path,sizeof(path));unlink(path);
+        pkgPath("hud-top-mode",path,sizeof(path));unlink(path);
+        pkgPath("hud-street-off",path,sizeof(path));unlink(path);
+        syncClusterLabel();
+        syncHudTopLabel();
         const Choice dpi=dpiChoice();
         const int dpiBefore=choiceGet(dpi);
         pkgPath(kDpi.file,path,sizeof(path));unlink(path);
@@ -1863,6 +1978,610 @@ bool sysGoFocus(void*,const bmw::Parcel& p) {
     unlink(kSysRc);
     if(!sysRunReset()){plog("system restart: could not start nbt_reset",0);sysShow(kTxtSysNoGateway);g_sysLastRun=-100000;return true;}
     g_sysPoll.start();
+    return true;
+}
+
+// --- Scrollable multi-line list view (30 rows per page + auto-pagination) --------
+const unsigned kPropSelectable = 2;
+const int kScrollRows = 30;
+const int kMaxScrollLines = 180;
+const int kMaxWrapWidth = 34;
+
+enum ScrollRowKind { kRowNone = 0, kRowText = 1, kRowPrev = 2, kRowNext = 3, kRowRerun = 4 };
+
+struct ScrollView;
+struct ScrollRowSlot { ScrollView* view; int row; };
+
+struct ScrollView {
+    bmw::PluginApp* app;
+    unsigned firstAction, firstModel, firstComp;
+    void (*rerunFn)();
+    char lines[kMaxScrollLines][80];
+    bool isRerunLine[kMaxScrollLines];
+    int lineCount;
+    int pageStarts[16];
+    int pageIdx;
+    int nextStart;
+    ScrollRowKind rowKind[kScrollRows];
+    int shownVisible[kScrollRows];
+    ScrollRowSlot slots[kScrollRows];
+
+    void init(bmw::PluginApp* a, unsigned act0, unsigned mod0, unsigned cmp0, void (*rerun)()) {
+        app = a;
+        firstAction = act0;
+        firstModel = mod0;
+        firstComp = cmp0;
+        rerunFn = rerun;
+        lineCount = 0;
+        pageIdx = 0;
+        pageStarts[0] = 0;
+        nextStart = 0;
+        for (int i = 0; i < kScrollRows; ++i) {
+            rowKind[i] = kRowNone;
+            shownVisible[i] = -1;
+            slots[i].view = this;
+            slots[i].row = i;
+            bmw::ActionDelegate d = { &slots[i], &ScrollView::onRowAction };
+            app->addHandler(firstAction + (unsigned)i, d);
+        }
+    }
+
+    void addLineRaw(const char* s, bool rerun) {
+        if (lineCount >= kMaxScrollLines) return;
+        snprintf(lines[lineCount], sizeof(lines[0]), "%s", s);
+        isRerunLine[lineCount] = rerun;
+        ++lineCount;
+    }
+
+    void addWrapped(const char* src) {
+        while (*src == '\r') ++src;
+        int len = (int)strlen(src);
+        while (len > 0 && (src[len - 1] == ' ' || src[len - 1] == '\r' || src[len - 1] == '\t')) --len;
+        if (len <= 0) return;
+        char clean[256];
+        if (len >= (int)sizeof(clean)) len = (int)sizeof(clean) - 1;
+        memcpy(clean, src, (size_t)len);
+        clean[len] = 0;
+
+        const char* p = clean;
+        bool cont = false;
+        while (*p && lineCount < kMaxScrollLines) {
+            char prefix[4] = "";
+            int maxChars = kMaxWrapWidth;
+            if (cont) {
+                strcpy(prefix, "  ");
+                maxChars -= 2;
+                while (*p == ' ') ++p;
+                if (!*p) break;
+            }
+            int plen = (int)strlen(p);
+            if (plen <= maxChars) {
+                char out[80];
+                snprintf(out, sizeof(out), "%s%s", prefix, p);
+                addLineRaw(out, false);
+                break;
+            }
+            int cut = maxChars;
+            while (cut > 12 && p[cut] != ' ' && p[cut] != ',' && p[cut] != ':') --cut;
+            if (cut <= 12) cut = maxChars;
+            else if (p[cut] == ',' || p[cut] == ':') ++cut;
+            char out[80];
+            int preLen = (int)strlen(prefix);
+            memcpy(out, prefix, (size_t)preLen);
+            memcpy(out + preLen, p, (size_t)cut);
+            out[preLen + cut] = 0;
+            addLineRaw(out, false);
+            p += cut;
+            cont = true;
+        }
+    }
+
+    void setRow(int r, const char* text, ScrollRowKind kind, bool vis) {
+        if (!app || r < 0 || r >= kScrollRows) return;
+        rowKind[r] = vis ? kind : kRowNone;
+        app->updateModel(firstModel + (unsigned)r, vis && text ? text : "");
+        const int v = vis ? 1 : 0;
+        if (shownVisible[r] != v) {
+            static bmw::Parcel* yes = new bmw::Parcel(true);
+            static bmw::Parcel* no = new bmw::Parcel(false);
+            const bmw::Parcel& p = vis ? *yes : *no;
+            const unsigned cid = firstComp + (unsigned)r;
+            app->setProperty(cid, kPropSelectable, p);
+            app->setProperty(cid, kPropVisible, p);
+            shownVisible[r] = v;
+        }
+    }
+
+    void render() {
+        if (!app) return;
+        if (lineCount <= 0) {
+            setRow(0, "(empty)", kRowText, true);
+            for (int r = 1; r < kScrollRows; ++r) setRow(r, "", kRowNone, false);
+            return;
+        }
+        if (lineCount <= kScrollRows && pageIdx == 0) {
+            nextStart = lineCount;
+            for (int r = 0; r < kScrollRows; ++r) {
+                if (r < lineCount)
+                    setRow(r, lines[r], isRerunLine[r] ? kRowRerun : kRowText, true);
+                else
+                    setRow(r, "", kRowNone, false);
+            }
+            return;
+        }
+        const int start = pageStarts[pageIdx];
+        int r = 0;
+        if (pageIdx > 0) {
+            char prevBuf[48];
+            snprintf(prevBuf, sizeof(prevBuf), "<< Previous page (%d)", pageIdx);
+            setRow(r++, prevBuf, kRowPrev, true);
+        }
+        const int avail = kScrollRows - r;
+        const int rem = lineCount - start;
+        if (rem <= avail) {
+            nextStart = lineCount;
+            for (int i = 0; i < rem; ++i) {
+                const int idx = start + i;
+                setRow(r++, lines[idx], isRerunLine[idx] ? kRowRerun : kRowText, true);
+            }
+            while (r < kScrollRows) setRow(r++, "", kRowNone, false);
+        } else {
+            const int take = avail - 1;
+            for (int i = 0; i < take; ++i) {
+                const int idx = start + i;
+                setRow(r++, lines[idx], isRerunLine[idx] ? kRowRerun : kRowText, true);
+            }
+            nextStart = start + take;
+            char nextBuf[48];
+            snprintf(nextBuf, sizeof(nextBuf), ">> Next page (+%d more)", lineCount - nextStart);
+            setRow(r++, nextBuf, kRowNext, true);
+        }
+    }
+
+    void setText(const char* text, const char* rerunLabel) {
+        lineCount = 0;
+        pageIdx = 0;
+        pageStarts[0] = 0;
+        nextStart = 0;
+        const char* p = text ? text : "";
+        while (*p && lineCount < kMaxScrollLines - 1) {
+            char raw[256];
+            int n = 0;
+            while (*p && *p != '\n') {
+                if (*p != '\r' && n < (int)sizeof(raw) - 1) raw[n++] = *p;
+                ++p;
+            }
+            raw[n] = 0;
+            if (*p == '\n') ++p;
+            addWrapped(raw);
+        }
+        if (lineCount == 0) addLineRaw("(no output)", false);
+        if (rerunLabel && *rerunLabel && lineCount < kMaxScrollLines)
+            addLineRaw(rerunLabel, true);
+        render();
+    }
+
+    static bool onRowAction(void* self, const bmw::Parcel&) {
+        ScrollRowSlot* slot = static_cast<ScrollRowSlot*>(self);
+        ScrollView* v = slot->view;
+        if (!v || slot->row < 0 || slot->row >= kScrollRows) return true;
+        const ScrollRowKind k = v->rowKind[slot->row];
+        if (k == kRowPrev && v->pageIdx > 0) {
+            --v->pageIdx;
+            v->render();
+        } else if (k == kRowNext && v->nextStart < v->lineCount && v->pageIdx + 1 < 16) {
+            ++v->pageIdx;
+            v->pageStarts[v->pageIdx] = v->nextStart;
+            v->render();
+        } else if (k == kRowRerun && v->rerunFn) {
+            v->rerunFn();
+        }
+        return true;
+    }
+};
+
+// --- Fault codes (nbt_dtc, page 60) ----------------------------------------------
+const unsigned kDtcState = 60, kDtcTitleModel = 2004;
+const unsigned kDtcFirstAction = 2100, kDtcFirstModel = 2200, kDtcFirstComp = 2300;
+const char* const kDtcOut = "/fs/ram3/nbt-dtc.txt";
+const char* const kDtcDone = "/fs/ram3/nbt-dtc.done";
+bmw::PluginApp* g_dtcApp = 0;
+ScrollView g_dtcView;
+bool g_dtcRunning = false;
+
+void startDtcRead();
+
+class DtcPoll : public bmw::Runnable {
+public:
+    long started; bool active;
+    DtcPoll() : started(0), active(false) {}
+    void start() { started = mono_s(); if (!active && g_dtcApp && !g_stopping) { active = true; g_dtcApp->post(this, 500); } }
+    virtual void run() {
+        active = false;
+        if (!g_dtcApp || g_stopping) { g_dtcRunning = false; return; }
+        int fd = open(kDtcDone, O_RDONLY);
+        if (fd < 0) {
+            if (mono_s() - started < 45) { active = true; g_dtcApp->post(this, 500); return; }
+            g_dtcRunning = false;
+            g_dtcView.setText("Timeout reading fault codes", "[ Read again ]");
+            return;
+        }
+        close(fd);
+        g_dtcRunning = false;
+        static char buf[8192];
+        int ofd = open(kDtcOut, O_RDONLY);
+        if (ofd < 0) {
+            g_dtcView.setText("No DTC output (check gateway)", "[ Read again ]");
+            return;
+        }
+        ssize_t n = read(ofd, buf, sizeof(buf) - 1);
+        close(ofd);
+        if (n <= 0) strcpy(buf, "No fault codes found");
+        else buf[n] = 0;
+        g_dtcView.setText(buf, "[ Read again ]");
+    }
+};
+DtcPoll g_dtcPoll;
+
+void startDtcRead() {
+    if (!g_dtcApp || g_stopping || g_dtcRunning) return;
+    g_dtcRunning = true;
+    for (int i = 0; i < kScrollRows; ++i) g_dtcView.shownVisible[i] = -1;
+    g_dtcView.setText("Reading fault codes ...", 0);
+    unlink(kDtcDone);
+    unlink(kDtcOut);
+    int nul = open("/dev/null", O_RDWR);
+    if (nul >= 0) {
+        int fdmap[3] = { nul, nul, nul };
+        struct inheritance inh;
+        memset(&inh, 0, sizeof(inh));
+        inh.flags = SPAWN_SETGROUP | SPAWN_SETSIGDEF | SPAWN_SETSIGMASK | SPAWN_NOZOMBIE;
+        inh.pgroup = SPAWN_NEWPGROUP;
+        sigfillset(&inh.sigdefault);
+        sigemptyset(&inh.sigmask);
+        char tool[160];
+        slotPath("nbt_dtc", tool, sizeof(tool));
+        char cmd[384];
+        snprintf(cmd, sizeof(cmd),
+                 "PATH=/bin:/usr/bin:/sbin:/usr/sbin:/proc/boot:/opt/sys/bin:/opt/car/bin; "
+                 "\"%s\" -c -o /fs/ram3/nbt-dtc.txt >/fs/ram3/nbt-dtc.log 2>&1; "
+                 "echo $? > /fs/ram3/nbt-dtc.done",
+                 tool);
+        char* argv[] = { (char*)"/bin/sh", (char*)"-c", cmd, 0 };
+        spawn("/bin/sh", 3, fdmap, &inh, argv, environ);
+        close(nul);
+    }
+    g_dtcPoll.start();
+}
+
+bool dtcFocus(void*, const bmw::Parcel& p) {
+    bool focused = false; p.readBool(focused);
+    if (!focused || !g_dtcApp || g_stopping) return true;
+    startDtcRead();
+    return true;
+}
+
+// --- Cluster / HUD layout selector & 30 s HUD demo (Settings page 40) ------------
+const unsigned kClusterAction = 2000, kClusterModel = 2001;
+const unsigned kHudDemoAction = 2020, kHudDemoModel = 2021;
+const unsigned kScanTitleModel = 2007;
+const char* const kClusterLayoutFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-layout";
+const char* const kHudDemoDone = "/fs/ram3/nbt-hud-demo.done";
+const char* const kClusterLayouts[] = { "auto", "6wa", "6wb", "hud-f15", "hud-f11" };
+const char* const kClusterLabels[] = {
+    "Cluster: Auto", "Cluster: 6WA", "Cluster: 6WB", "Cluster: HUD F15", "Cluster: HUD F11"
+};
+const int kClusterCount = 5;
+int g_clusterIdx = 0;
+bool g_hudDemoRunning = false;
+bmw::PluginApp* g_clusterApp = 0;
+
+void syncClusterLabel() {
+    g_clusterIdx = 0;
+    FILE* f = fopen(kClusterLayoutFile, "r");
+    if (f) {
+        char buf[32] = "";
+        if (fgets(buf, sizeof(buf), f)) {
+            buf[strcspn(buf, "\r\n ")] = 0;
+            for (int i = 0; i < kClusterCount; ++i)
+                if (!strcmp(buf, kClusterLayouts[i])) { g_clusterIdx = i; break; }
+        }
+        fclose(f);
+    }
+    if (g_clusterApp) {
+        g_clusterApp->updateModel(kClusterModel, kClusterLabels[g_clusterIdx]);
+        g_clusterApp->updateModel(kHudDemoModel, g_hudDemoRunning ? "Stop HUD demo (running...)" : "Test HUD demo (30 s)");
+        g_clusterApp->updateModel(kDtcTitleModel, "Fault codes");
+        g_clusterApp->updateModel(kScanTitleModel, "Scan HUD IDs");
+    }
+}
+
+class HudDemoPoll : public bmw::Runnable {
+public:
+    long started; bool active;
+    HudDemoPoll() : started(0), active(false) {}
+    void start() { started = mono_s(); if (!active && g_clusterApp && !g_stopping) { active = true; g_clusterApp->post(this, 1000); } }
+    virtual void run() {
+        active = false;
+        if (!g_clusterApp || g_stopping || !g_hudDemoRunning) return;
+        if (access(kHudDemoDone, F_OK) == 0 || mono_s() - started > 42) {
+            g_hudDemoRunning = false;
+            g_clusterApp->updateModel(kHudDemoModel, "Test HUD demo (30 s)");
+            return;
+        }
+        active = true;
+        g_clusterApp->post(this, 1000);
+    }
+};
+HudDemoPoll g_hudDemoPoll;
+
+void spawnClusterRestart(bool runDemo) {
+    int nul = open("/dev/null", O_RDWR);
+    if (nul < 0) return;
+    int fdmap[3] = { nul, nul, nul };
+    struct inheritance inh;
+    memset(&inh, 0, sizeof(inh));
+    inh.flags = SPAWN_SETGROUP | SPAWN_SETSIGDEF | SPAWN_SETSIGMASK | SPAWN_NOZOMBIE;
+    inh.pgroup = SPAWN_NEWPGROUP;
+    sigfillset(&inh.sigdefault);
+    sigemptyset(&inh.sigmask);
+    char src[160];
+    slotPath("nbt_cluster", src, sizeof(src));
+    char cmd[1280];
+    if (runDemo) {
+        snprintf(cmd, sizeof(cmd),
+                 "PATH=/bin:/usr/bin:/sbin:/usr/sbin:/proc/boot:/opt/sys/bin:/opt/car/bin; "
+                 "P=/var/opt/hmi/data/rw/NbtAndroidAutoRT; S=\"%s\"; R=/fs/ram3/nbt-aa-native; "
+                 "touch /fs/ram3/nbt-hud-demo.stop; "
+                 "slay nbt_cluster >/dev/null 2>&1; sleep 1; slay -f nbt_cluster >/dev/null 2>&1; "
+                 "rm -f /fs/ram3/nbt-hud-demo.stop %s; "
+                 "mkdir -p $R && cp \"$S\" $R/nbt_cluster 2>/dev/null && chmod 700 $R/nbt_cluster 2>/dev/null; "
+                 "C=$R/nbt_cluster; test -x $C || C=\"$S\"; "
+                 "HG=''; if test -f $P/hud-6wa; then read HG _ < $P/hud-6wa; fi; "
+                 "if test -n \"$HG\"; then "
+                 "LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib $C --layout %s --hud \"$HG\" --demo --seconds 30 >/fs/ram3/nbt-cluster-demo.log 2>&1; "
+                 "else "
+                 "LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib $C --layout %s --demo --seconds 30 >/fs/ram3/nbt-cluster-demo.log 2>&1; "
+                 "fi; "
+                 "echo done > %s; "
+                 "test -f /fs/ram3/nbt-hud-demo.stop || LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib $C --layout %s >/fs/ram3/nbt-cluster.log 2>&1 &",
+                 src, kHudDemoDone, kClusterLayouts[g_clusterIdx], kClusterLayouts[g_clusterIdx], kHudDemoDone, kClusterLayouts[g_clusterIdx]);
+    } else {
+        snprintf(cmd, sizeof(cmd),
+                 "PATH=/bin:/usr/bin:/sbin:/usr/sbin:/proc/boot:/opt/sys/bin:/opt/car/bin; "
+                 "P=/var/opt/hmi/data/rw/NbtAndroidAutoRT; S=\"%s\"; R=/fs/ram3/nbt-aa-native; "
+                 "touch /fs/ram3/nbt-hud-demo.stop; echo stop > %s; "
+                 "slay nbt_cluster >/dev/null 2>&1; sleep 1; slay -f nbt_cluster >/dev/null 2>&1; "
+                 "mkdir -p $R && cp \"$S\" $R/nbt_cluster 2>/dev/null && chmod 700 $R/nbt_cluster 2>/dev/null; "
+                 "C=$R/nbt_cluster; test -x $C || C=\"$S\"; "
+                 "HG=''; if test -f $P/hud-6wa; then read HG _ < $P/hud-6wa; fi; "
+                 "if test -n \"$HG\"; then "
+                 "LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib $C --layout %s --hud \"$HG\" >/fs/ram3/nbt-cluster.log 2>&1 & "
+                 "else "
+                 "LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib $C --layout %s >/fs/ram3/nbt-cluster.log 2>&1 & "
+                 "fi",
+                 src, kHudDemoDone, kClusterLayouts[g_clusterIdx], kClusterLayouts[g_clusterIdx]);
+    }
+    char* argv[] = { (char*)"/bin/sh", (char*)"-c", cmd, 0 };
+    spawn("/bin/sh", 3, fdmap, &inh, argv, environ);
+    close(nul);
+}
+
+bool clusterAction(void*, const bmw::Parcel&) {
+    g_clusterIdx = (g_clusterIdx + 1) % kClusterCount;
+    FILE* f = fopen(kClusterLayoutFile, "w");
+    if (f) { fprintf(f, "%s\n", kClusterLayouts[g_clusterIdx]); fclose(f); }
+    g_hudDemoRunning = false;
+    if (g_clusterApp) {
+        g_clusterApp->updateModel(kClusterModel, kClusterLabels[g_clusterIdx]);
+        g_clusterApp->updateModel(kHudDemoModel, "Test HUD demo (30 s)");
+    }
+    spawnClusterRestart(false);
+    plog("cluster layout changed", g_clusterIdx);
+    return true;
+}
+
+bool hudDemoAction(void*, const bmw::Parcel&) {
+    if (!g_clusterApp || g_stopping) return true;
+    if (g_hudDemoRunning) {
+        g_hudDemoRunning = false;
+        g_clusterApp->updateModel(kHudDemoModel, "Test HUD demo (30 s)");
+        spawnClusterRestart(false);
+        plog("hud demo stopped", g_clusterIdx);
+    } else {
+        unlink(kHudDemoDone);
+        g_hudDemoRunning = true;
+        g_clusterApp->updateModel(kHudDemoModel, "Stop HUD demo (running...)");
+        spawnClusterRestart(true);
+        g_hudDemoPoll.start();
+        plog("hud demo started (30 s)", g_clusterIdx);
+    }
+    return true;
+}
+
+// --- HUD top line selector (Advanced -> HUD top line: Street name / ETA / ETA + distance / Off) ---
+const unsigned kHudTopAction = 2023, kHudTopModel = 2024;
+const char* const kHudTopFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-top-mode";
+const char* const kHudTopVals[4] = { "street", "eta", "eta-dist", "off" };
+const char* const kHudTopLabels[4] = {
+    "HUD top line: Street name",
+    "HUD top line: ETA (min + time)",
+    "HUD top line: ETA + distance",
+    "HUD top line: Off"
+};
+int g_hudTopIdx = 0;
+
+void syncHudTopLabel() {
+    g_hudTopIdx = 0;
+    FILE* f = fopen(kHudTopFile, "r");
+    if (f) {
+        char buf[32] = {0};
+        if (fgets(buf, sizeof(buf), f)) {
+            for (int i = 0; i < 4; ++i)
+                if (!strncmp(buf, kHudTopVals[i], strlen(kHudTopVals[i]))) { g_hudTopIdx = i; break; }
+        }
+        fclose(f);
+    }
+    if (g_clusterApp)
+        g_clusterApp->updateModel(kHudTopModel, kHudTopLabels[g_hudTopIdx]);
+}
+
+bool hudTopAction(void*, const bmw::Parcel&) {
+    g_hudTopIdx = (g_hudTopIdx + 1) % 4;
+    if (g_hudTopIdx == 0) {
+        unlink(kHudTopFile);
+    } else {
+        FILE* f = fopen(kHudTopFile, "w");
+        if (f) { fprintf(f, "%s\n", kHudTopVals[g_hudTopIdx]); fclose(f); }
+    }
+    unlink("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-street-off");
+    if (g_clusterApp)
+        g_clusterApp->updateModel(kHudTopModel, kHudTopLabels[g_hudTopIdx]);
+    plog("hud top line mode changed", g_hudTopIdx);
+    return true;
+}
+
+// --- HUD ID scanner (Settings -> Scan HUD IDs, page 61) --------------------------
+const unsigned kScanState = 61;
+const unsigned kScanFirstAction = 2400, kScanFirstModel = 2500, kScanFirstComp = 2600;
+const char* const kScanOut = "/fs/ram3/nbt-scan.txt";
+const char* const kScanDone = "/fs/ram3/nbt-scan.done";
+bmw::PluginApp* g_scanApp = 0;
+ScrollView g_scanView;
+bool g_scanRunning = false;
+
+void startHudScan();
+
+void formatScanOutput(const char* raw, char* out, size_t outSize) {
+    size_t pos = 0;
+    int count = 0;
+    const char* p = raw;
+    while (*p) {
+        if (!strncmp(p, "[scan] ", 7)) p += 7;
+        const char* nl = strchr(p, '\n');
+        const size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (len > 0) ++count;
+        p = nl ? nl + 1 : p + len;
+    }
+    if (count == 0) {
+        snprintf(out, outSize, "No HUD IDs answered");
+        return;
+    }
+    pos += (size_t)snprintf(out + pos, outSize - pos, "Found %d HUD area%s:\n", count, count == 1 ? "" : "s");
+    p = raw;
+    while (*p && pos + 2 < outSize) {
+        if (!strncmp(p, "[scan] ", 7)) p += 7;
+        char line[128];
+        size_t n = 0;
+        while (*p && *p != '\n' && n + 1 < sizeof(line)) {
+            if (*p != '\r') line[n++] = *p;
+            ++p;
+        }
+        line[n] = 0;
+        if (*p == '\n') ++p;
+        if (!n) continue;
+        // Compact "0x21 : 221 x 158 (2-byte tx=0)" -> "0x21: 221x158 (2B tx=0)" so nothing cuts off on iDrive
+        char compact[128];
+        size_t c = 0;
+        for (size_t i = 0; i < n && c + 1 < sizeof(compact); ) {
+            if (!strncmp(line + i, " : ", 3)) { compact[c++] = ':'; compact[c++] = ' '; i += 3; }
+            else if (!strncmp(line + i, " x ", 3)) { compact[c++] = 'x'; i += 3; }
+            else if (!strncmp(line + i, "-byte", 5)) { compact[c++] = 'B'; i += 5; }
+            else compact[c++] = line[i++];
+        }
+        compact[c] = 0;
+        pos += (size_t)snprintf(out + pos, outSize - pos, "%s\n", compact);
+    }
+}
+
+class ScanPoll : public bmw::Runnable {
+public:
+    long started; bool active;
+    ScanPoll() : started(0), active(false) {}
+    void start() { started = mono_s(); if (!active && g_scanApp && !g_stopping) { active = true; g_scanApp->post(this, 500); } }
+    virtual void run() {
+        active = false;
+        if (!g_scanApp || g_stopping) { g_scanRunning = false; return; }
+        int fd = open(kScanDone, O_RDONLY);
+        if (fd < 0) {
+            if (mono_s() - started < 150) { active = true; g_scanApp->post(this, 500); return; }
+            g_scanRunning = false;
+            g_scanView.setText("Timeout scanning HUD IDs", "[ Scan again ]");
+            return;
+        }
+        close(fd);
+        g_scanRunning = false;
+        static char buf[8192];
+        static char formatted[8192];
+        int ofd = open(kScanOut, O_RDONLY);
+        if (ofd < 0) {
+            g_scanView.setText("No scan output", "[ Scan again ]");
+            return;
+        }
+        ssize_t n = read(ofd, buf, sizeof(buf) - 1);
+        close(ofd);
+        if (n <= 0) {
+            g_scanView.setText("No HUD IDs answered", "[ Scan again ]");
+            return;
+        }
+        buf[n] = 0;
+        formatScanOutput(buf, formatted, sizeof(formatted));
+        g_scanView.setText(formatted, "[ Scan again ]");
+    }
+};
+ScanPoll g_scanPoll;
+
+void startHudScan() {
+    if (!g_scanApp || g_stopping || g_scanRunning) return;
+    g_scanRunning = true;
+    for (int i = 0; i < kScrollRows; ++i) g_scanView.shownVisible[i] = -1;
+    g_scanView.setText("Scanning HUD IDs (20-45s) ...", 0);
+    unlink(kScanDone);
+    unlink(kScanOut);
+    int nul = open("/dev/null", O_RDWR);
+    if (nul >= 0) {
+        int fdmap[3] = { nul, nul, nul };
+        struct inheritance inh;
+        memset(&inh, 0, sizeof(inh));
+        inh.flags = SPAWN_SETGROUP | SPAWN_SETSIGDEF | SPAWN_SETSIGMASK | SPAWN_NOZOMBIE;
+        inh.pgroup = SPAWN_NEWPGROUP;
+        sigfillset(&inh.sigdefault);
+        sigemptyset(&inh.sigmask);
+        char src[160];
+        slotPath("nbt_cluster", src, sizeof(src));
+        char cmd[1024];
+        snprintf(cmd, sizeof(cmd),
+                 "PATH=/bin:/usr/bin:/sbin:/usr/sbin:/proc/boot:/opt/sys/bin:/opt/car/bin; "
+                 "P=/var/opt/hmi/data/rw/NbtAndroidAutoRT; S=\"%s\"; R=/fs/ram3/nbt-aa-native; "
+                 "slay nbt_cluster >/dev/null 2>&1; sleep 1; slay -f nbt_cluster >/dev/null 2>&1; "
+                 "mkdir -p $R && cp \"$S\" $R/nbt_cluster 2>/dev/null && chmod 700 $R/nbt_cluster 2>/dev/null; "
+                 "C=$R/nbt_cluster; test -x $C || C=\"$S\"; "
+                 "LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib $C --scan 2>&1 "
+                 "| grep '^\\[scan\\] 0x' > /fs/ram3/nbt-scan.txt; "
+                 "echo $? > /fs/ram3/nbt-scan.done; "
+                 "L=auto; LX=''; "
+                 "if test -f $P/cluster-layout; then "
+                 "read L L2 _ < $P/cluster-layout; "
+                 "case \"$L\" in auto|6wa|6wb|hud-f15|hud-f11) ;; *) L=auto ;; esac; "
+                 "test \"$L2\" = swap -o \"$L2\" = --swap-text && LX=--swap-text; "
+                 "fi; "
+                 "LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib $C --layout $L $LX >/fs/ram3/nbt-cluster.log 2>&1 &",
+                 src);
+        char* argv[] = { (char*)"/bin/sh", (char*)"-c", cmd, 0 };
+        spawn("/bin/sh", 3, fdmap, &inh, argv, environ);
+        close(nul);
+    }
+    g_scanPoll.start();
+}
+
+bool scanFocus(void*, const bmw::Parcel& p) {
+    bool focused = false; p.readBool(focused);
+    if (!focused || !g_scanApp || g_stopping) return true;
+    if (!g_scanRunning && access(kScanDone, F_OK) == 0 && access(kScanOut, F_OK) == 0) {
+        g_scanPoll.run();
+        return true;
+    }
+    startHudScan();
     return true;
 }
 
@@ -3077,6 +3796,26 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kSettingsState,kFocus,onSettings);
     app->addHandler(kAdvancedState,kFocus,onAdvanced);
     app->addHandler(kResetState,kFocus,onReset);
+    g_dtcApp=app;
+    g_dtcRunning=false;
+    g_dtcView.init(app,kDtcFirstAction,kDtcFirstModel,kDtcFirstComp,&startDtcRead);
+    bmw::ActionDelegate onDtc={&g_sysHandlerObject,&dtcFocus};
+    app->addHandler(kDtcState,kFocus,onDtc);
+    g_clusterApp=app;
+    g_hudDemoRunning=false;
+    syncClusterLabel();
+    syncHudTopLabel();
+    bmw::ActionDelegate onCluster={&g_sysHandlerObject,&clusterAction};
+    app->addHandler(kClusterAction,onCluster);
+    bmw::ActionDelegate onHudDemo={&g_sysHandlerObject,&hudDemoAction};
+    app->addHandler(kHudDemoAction,onHudDemo);
+    bmw::ActionDelegate onHudTop={&g_sysHandlerObject,&hudTopAction};
+    app->addHandler(kHudTopAction,onHudTop);
+    g_scanApp=app;
+    g_scanRunning=false;
+    g_scanView.init(app,kScanFirstAction,kScanFirstModel,kScanFirstComp,&startHudScan);
+    bmw::ActionDelegate onScan={&g_sysHandlerObject,&scanFocus};
+    app->addHandler(kScanState,kFocus,onScan);
     for(int i=0;i<kBoxCount;++i){
         bmw::ActionDelegate onBox={&entry.boxSlots[i],&Entry::boxAction};
         app->addHandler(kBoxes[i].action,onBox);
@@ -3156,6 +3895,7 @@ void destroy(bmw::IPluginApp* p) {
     g_cds.app=0;
     entry.checker.e=0;entry.verifier.e=0;entry.redirectCheck.e=0;entry.keyWatch.e=0;
     entry.backAdvanced.app=0;entry.backAbout.app=0;entry.target.active=false;entry.target.app=0;g_sysApp=0;
+    g_dtcApp=0;g_dtcView.app=0;g_clusterApp=0;g_scanApp=0;g_scanView.app=0;
     bmw::PluginApp* app=reinterpret_cast<bmw::PluginApp*>(p);
     // BMW's PluginApp::~PluginApp() only calls deactivate() in state 2 (active) and skips stop(); call stop()
     // explicitly so PluginAppHandler drains and dispatcher->unregister() always runs (no-op if already stopped).

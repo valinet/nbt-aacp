@@ -76,6 +76,8 @@ def built_files(built, pem_dir):
         result.append((source, name, target, mode))
     # Advanced > Reboot (src/idrive/reboot): UDS to the head unit's own diagnostic server
     result.append((programs / 'nbt_reset', 'slot/nbt_reset', SLOT + '/nbt_reset', '700'))
+    # Settings > Fault codes (src/idrive/dtc): read-only UDS 19 02 FF fault reader
+    result.append((programs / 'nbt_dtc', 'slot/nbt_dtc', SLOT + '/nbt_dtc', '700'))
     # read-only test tool for the parking screen analysis (docs/PARKING-RETURN.md)
     result.append((programs / 'nbt_hmi_peek', 'slot/nbt_hmi_peek', SLOT + '/nbt_hmi_peek', '700'))
     return result

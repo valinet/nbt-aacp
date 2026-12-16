@@ -11,7 +11,17 @@ source = Path(__file__).resolve().parent
 output = Path(sys.argv[1]).resolve()
 output.mkdir(parents=True, exist_ok=True)
 for name in ('NbtAndroidAuto.xml', 'NbtAndroidAuto.manifest'):
-    ET.parse(source / name)
+    tree = ET.parse(source / name)
+    if name == 'NbtAndroidAuto.xml':
+        seen_ids = {}
+        for elem in tree.iter():
+            if elem.tag == 'property':
+                continue
+            eid = elem.get('id')
+            if eid is not None:
+                if eid in seen_ids:
+                    raise SystemExit('Duplicate id=%s in NbtAndroidAuto.xml (%s vs %s)' % (eid, seen_ids[eid], elem.tag))
+                seen_ids[eid] = elem.tag
     shutil.copyfile(source / name, output / name)
 # keep every line short: the page shows about 25 characters per line (car 2026-11-08)
 GERMAN = {

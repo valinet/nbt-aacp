@@ -2813,6 +2813,8 @@ static int decoder_open(void)
     return 0;
 }
 
+#include "nbt_sli.h"
+
 static void decoder_reset(void)
 {
     /* Reopen only FFmpeg's H.264 parser between sessions so switching between CarPlay (Apple VideoToolbox) and
@@ -2828,6 +2830,7 @@ static void decoder_reset(void)
     pthread_mutex_lock(&g_box.lock);
     g_fps_w = g_fps_h = 0;
     pthread_mutex_unlock(&g_box.lock);
+    sli_session_end();
 }
 
 /* I420 -> NV12 into the picture being written */
@@ -2857,6 +2860,7 @@ static void decode(uint8_t* data, size_t size)
         g_quit = 1;
         return;
     }
+    sli_before_decode(data, size, g_hw.active);
     memset(data + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
     AVPacket pkt;
     av_init_packet(&pkt);
@@ -2940,6 +2944,7 @@ static void picture_out(const AVFrame* f)
     g_win.last_picture = now;
     g_win.stale_said = 0;
     struct picture* p = &g_box.pic[g_box.writing];
+    sli_on_sw_frame(f);
     to_nv12(f, p);
     p->number = g_stat.total;
     post_picture(f->width, f->height);
@@ -2976,6 +2981,7 @@ static void nal_unit(const uint8_t* nal, size_t len)
         g_au_slices = 0;
         return;
     }
+    sli_on_nal(nal, len);
     memcpy(g_au + g_au_len, nal, len);
     g_au_len += len;
     g_au_slices += slice;

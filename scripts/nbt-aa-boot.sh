@@ -183,23 +183,26 @@ if test -f $S/nbt_cluster -a ! -e $P/cluster-off; then
   slay nbt_cluster 2>/dev/null
   sleep 1
   cp $S/nbt_cluster $R/nbt_cluster && chmod 700 $R/nbt_cluster
-  # 6WA or 6WB is asked at the start; touch $P/cluster-6wa or $P/cluster-6wb to skip the question. A 6WA with a HUD:
-  # touch $P/hud-6wa to draw the arrow into the HUD too (not yet tried in a car; a line "S,CX,CY" in it sets the geometry)
-  CA=
-  test -e $P/cluster-6wa && CA=--6wa
-  test -e $P/cluster-6wb && CA=--6wb
-  HA=
-  HG=
+  # Cluster layout: $P/cluster-layout (auto|6wa|6wb|hud-f15|hud-f11) or upstream markers $P/cluster-6wa / $P/cluster-6wb.
+  CL=auto; CLX=''; HA=''; HG=''
+  if test -f $P/cluster-layout; then
+    read CL CL2 _ < $P/cluster-layout
+    case "$CL" in auto|6wa|6wb|hud-f15|hud-f11) ;; *) CL=auto ;; esac
+    test "$CL2" = swap -o "$CL2" = --swap-text && CLX=--swap-text
+  else
+    test -e $P/cluster-6wa && CL=6wa
+    test -e $P/cluster-6wb && CL=6wb
+  fi
   if test -e $P/hud-6wa; then
     HA=--6wa-hud
     read HG < $P/hud-6wa
   fi
   if test -n "$HG"; then
-    (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster $CA --hud "$HG" </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
+    (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster --layout $CL $CLX --hud "$HG" </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
   else
-    (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster $CA $HA </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
+    (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster --layout $CL $CLX $HA </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
   fi
-  echo 'cluster guidance started'
+  echo "cluster guidance started (layout=$CL $CLX $HA)"
 fi
 
 # optional passive MOST trace of the cluster graphics terminal (FBlock 0x82) right after the start, when the NBT creates
