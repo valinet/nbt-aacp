@@ -115,7 +115,7 @@ static int ncm_send(void* ctx, const unsigned char* block, unsigned n)
     (void)ctx;
     if (rc || actual != n) {
         if (++g_send_errors <= 5)
-            say("ncm: send of %u bytes: result %d, status %08x, %u sent", n, rc, g_usb.ncm_out.status, actual);
+            say("ncm: send of %u bytes: result %d, status %08x, %u sent", n, rc, usb_status(&g_usb.ncm_out), actual);
         return -1;
     }
     return 0;
@@ -139,11 +139,11 @@ static void* ncm_rx(void* arg)
             ncm_input(b, actual);
         } else {
             ++empty;
-            if (g_usb.ncm_in.status != last_status && logged < 8) {
+            if (usb_status(&g_usb.ncm_in) != last_status && logged < 8) {
                 ++logged;
-                say("ncm: read ended without data: result %d, status %08x", rc, g_usb.ncm_in.status);
+                say("ncm: read ended without data: result %d, status %08x", rc, usb_status(&g_usb.ncm_in));
             }
-            last_status = g_usb.ncm_in.status;
+            last_status = usb_status(&g_usb.ncm_in);
             if (rc && rc != ETIMEDOUT)
                 sleep_ms(100);
         }
@@ -171,6 +171,35 @@ static void* ncm_notify(void* arg)
             sleep_ms(500);
     }
     return 0;
+}
+
+static pthread_t g_t_rx, g_t_notify;
+static int g_have_rx, g_have_notify;
+
+/* The two NCM workers, joined AFTER usb_close: their transfer has returned (usb_close ended it and new ones are
+ * refused) and they leave their loops on g_stop within about 0.5 s, so neither touches the USB side after the
+ * disconnect. Only those that were created. The watcher is not joined: it does not use the pipes, and it can be in an
+ * AirPlay event send, which has no send timeout. */
+static void join_workers(void)
+{
+    if (g_have_rx)
+        pthread_join(g_t_rx, 0);
+    g_have_rx = 0;
+    if (g_have_notify)
+        pthread_join(g_t_notify, 0);
+    g_have_notify = 0;
+}
+
+/* A start that failed after usb_open was called: the USB side is closed before the process ends (a reader may have a
+ * transfer with the stack; usb_close ends it before it disconnects, and it also disconnects the connection of a usb_open
+ * that failed half way). Nothing else of the session was started yet (carkit, audio, the call runtime). */
+static int fail_usb(void)
+{
+    g_stop = 1;
+    usb_close(&g_usb);
+    join_workers();
+    say("nbt_carplay: over");
+    return 1;
 }
 
 /* ---- wireless: the bridge board's relay ---- */
@@ -484,17 +513,18 @@ int main(int argc, char** argv)
         return 1;
     cp_step(STEP_USB, g_opt.wireless ? "Wireless: connecting to the bridge board"
                                      : "CarPlay: waiting for the iPhone on USB");
-    if (usb_open(&g_usb, 60))
-        return 1;
+    if (usb_open(&g_usb, 60) || g_stop)   /* stopped (SIGTERM) meanwhile: nothing more is started */
+        return fail_usb();
     if (g_opt.pcap)
         ncm_pcap(g_opt.pcap);
-    if (net_init() || ncm_start(g_usb.mac, ncm_send, 0) || pthread_create(&t, 0, ncm_rx, 0))
-        return 1;
+    if (net_init() || ncm_start(g_usb.mac, ncm_send, 0) || pthread_create(&g_t_rx, 0, ncm_rx, 0))
+        return fail_usb();
+    g_have_rx = 1;
     if (g_usb.have_int)
-        pthread_create(&t, 0, ncm_notify, 0);
+        g_have_notify = !pthread_create(&g_t_notify, 0, ncm_notify, 0);
     cp_reached(STOP_USB);
     if (airplay_start(AIRPLAY_PORT))
-        return 1;
+        return fail_usb();
     if (g_opt.audio)
         audio_start();
     if (g_opt.audio)
@@ -526,6 +556,7 @@ int main(int argc, char** argv)
     tel_stop();
     audio_stop();
     usb_close(&g_usb);
+    join_workers();
     say("nbt_carplay: over");
     return r ? 1 : 0;
 }
