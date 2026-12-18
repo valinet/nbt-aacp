@@ -22,6 +22,11 @@
 #include "monocypher-ed25519.h"
 #include "cp.h"
 #include "cp_crypto.h"
+#include "cp_simd.h"
+#if defined(CP_SIMD)
+#include "cp_chacha20_sse2.h"
+#include "cp_poly1305_sse2.h"
+#endif
 
 void hkdf512(const unsigned char* ikm, unsigned ikmn, const char* salt, const char* info, unsigned char* out,
              unsigned outn)
@@ -30,11 +35,67 @@ void hkdf512(const unsigned char* ikm, unsigned ikmn, const char* salt, const ch
                  (const unsigned char*)info, strlen(info), out, outn);
 }
 
+#if defined(CP_SIMD)
+/* ChaCha20-Poly1305 with the SSE2 kernels (cp_simd.h), when cp_simd_sse2() says so: the same bytes and return values
+ * as Mbed TLS's in aead_seal / aead_open below (test_aead_host.c compares them). The key stream two blocks at a time
+ * from block 0 on: block 0 (its first 32 bytes the Poly1305 key) and block 1 with the first up to 64 bytes of the text
+ * in one pass, in head[] on the stack (a message of up to 64 bytes needs no other), the rest from block 2 on.
+ * Open checks the tag before it writes anything to out; a wrong one leaves out[0..n-16) zeroed, as Mbed TLS's
+ * auth_decrypt does (it decrypts, then zeroes). */
+static int aead_seal_sse2(const unsigned char key[32], const unsigned char nonce[12], const unsigned char* aad,
+                          unsigned aadn, const unsigned char* in, unsigned n, unsigned char* out)
+{
+    unsigned char head[128];   /* the key stream of block 0, then the first h bytes of the text, sealed */
+    const unsigned h = n < 64 ? n : 64;
+    memset(head, 0, 64);
+    if (h)
+        memcpy(head + 64, in, h);
+    cp_chacha20_sse2(head, head, 64 + h, key, nonce, 0);
+    if (n > 64)
+        cp_chacha20_sse2(out + 64, in + 64, n - 64, key, nonce, 2);
+    if (h)
+        memcpy(out, head + 64, h);
+    cp_poly1305_sse2_aead(head, aad, aadn, out, n, out + n);
+    mbedtls_platform_zeroize(head, sizeof(head));
+    return 0;
+}
+
+static int aead_open_sse2(const unsigned char key[32], const unsigned char nonce[12], const unsigned char* aad,
+                          unsigned aadn, const unsigned char* in, unsigned n, unsigned char* out)
+{
+    unsigned char head[128], tag[16];   /* head: the key stream of block 0, then the first h bytes opened */
+    const unsigned m = n - 16, h = m < 64 ? m : 64;
+    int bad;
+    memset(head, 0, 64);
+    if (h)
+        memcpy(head + 64, in, h);
+    cp_chacha20_sse2(head, head, 64 + h, key, nonce, 0);
+    cp_poly1305_sse2_aead(head, aad, aadn, in, m, tag);
+    bad = mbedtls_ct_memcmp(tag, in + m, 16);
+    if (bad) {
+        if (m)
+            memset(out, 0, m);
+    } else {
+        if (m > 64)
+            cp_chacha20_sse2(out + 64, in + 64, m - 64, key, nonce, 2);
+        if (h)
+            memcpy(out, head + 64, h);
+    }
+    mbedtls_platform_zeroize(head, sizeof(head));
+    mbedtls_platform_zeroize(tag, sizeof(tag));
+    return bad ? -1 : 0;
+}
+#endif
+
 int aead_seal(const unsigned char key[32], const unsigned char nonce[12], const unsigned char* aad, unsigned aadn,
               const unsigned char* in, unsigned n, unsigned char* out)
 {
     mbedtls_chachapoly_context c;
     int r;
+#if defined(CP_SIMD)
+    if (cp_simd_sse2())
+        return aead_seal_sse2(key, nonce, aad, aadn, in, n, out);
+#endif
     mbedtls_chachapoly_init(&c);
     r = mbedtls_chachapoly_setkey(&c, key);
     if (!r)
@@ -50,6 +111,10 @@ int aead_open(const unsigned char key[32], const unsigned char nonce[12], const 
     int r;
     if (n < 16)
         return -1;
+#if defined(CP_SIMD)
+    if (cp_simd_sse2())
+        return aead_open_sse2(key, nonce, aad, aadn, in, n, out);
+#endif
     mbedtls_chachapoly_init(&c);
     r = mbedtls_chachapoly_setkey(&c, key);
     if (!r)

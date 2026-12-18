@@ -191,8 +191,8 @@ static int read_all(int s, unsigned char* b, unsigned n)
 static void* screen_thread(void* arg)
 {
     unsigned char head[128];
-    unsigned char *body = 0, *plain = 0, *out = 0;
-    unsigned cap = 0;
+    unsigned char *body = 0, *out = 0;
+    unsigned cap = 0, out_cap = 0;
     unsigned long long counter = 0, bytes = 0, last_frames = 0;
     long long last = ms_now(), first = 0, last_frame = ms_now(), asked = 0, reader_asked = 0, hidden_asked = 0;
     unsigned reader_keys = 0;
@@ -228,12 +228,8 @@ static void* screen_thread(void* arg)
         if (size + 64 > cap) {
             cap = size + 65536;
             free(body);
-            free(plain);
-            free(out);
             body = (unsigned char*)malloc(cap);
-            plain = (unsigned char*)malloc(cap);
-            out = (unsigned char*)malloc(cap * 2);
-            if (!body || !plain || !out)
+            if (!body)
                 break;
         }
         if (size && read_all(c, body, size))
@@ -294,25 +290,37 @@ static void* screen_thread(void* arg)
         }
         {
             unsigned char nonce[12];
-            const unsigned char* frame = body;
+            unsigned char* annexb;
             unsigned fn = size, on;
             int key;
             if (size >= 16) {
                 nonce_counter(nonce, counter++);
-                if (aead_open(g_key, nonce, head, sizeof(head), body, size, plain)) {
+                if (aead_open(g_key, nonce, head, sizeof(head), body, size, body)) {
                     say("screen: frame %llu not authentic: stopping", counter - 1);
                     break;
                 }
-                frame = plain;
                 fn = size - 16;
             }
-            on = annexb_convert(frame, fn, g_nal_len, out, cap * 2, &key);
+            if (g_nal_len == 4) {
+                annexb = body;
+                on = annexb_convert(body, fn, 4, body, fn, &key);
+            } else {
+                if (cap * 2 > out_cap) {
+                    free(out);
+                    out_cap = cap * 2;
+                    out = (unsigned char*)malloc(out_cap);
+                    if (!out)
+                        break;
+                }
+                annexb = out;
+                on = annexb_convert(body, fn, g_nal_len, out, out_cap, &key);
+            }
             if (g_paused) {   /* a key frame for the reader alone */
                 if (key && on) {
                     fifo_write((const unsigned char*)SN_MARK, sizeof(SN_MARK) - 1);
                     if (g_params_n)
                         fifo_write(g_params, g_params_n);
-                    fifo_write(out, on);
+                    fifo_write(annexb, on);
                     fifo_write(aud, sizeof(aud));
                 }
                 continue;
@@ -326,7 +334,7 @@ static void* screen_thread(void* arg)
             if (key && g_params_n)
                 fifo_write(g_params, g_params_n);
             if (on)
-                fifo_write(out, on);
+                fifo_write(annexb, on);
             fifo_write(aud, sizeof(aud));
             ++g_frames;
             bytes += on;
@@ -350,7 +358,6 @@ static void* screen_thread(void* arg)
     say("screen: stream ended after %llu frames", g_frames);
     g_last_message = 0;
     free(body);
-    free(plain);
     free(out);
     pthread_mutex_lock(&g_m);
     g_conn = -1;

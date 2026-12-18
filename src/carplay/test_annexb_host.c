@@ -142,6 +142,46 @@ int main(void)
         check(annexb_convert(f, sizeof(f), 4, b, 6, &kb) == 6 && kb == 1, "one that just fits is written");
     }
 
+    /* 6. in-place conversion (nal_len == 4, out == in): byte-for-byte identical to out-of-place across all cases */
+    {
+        unsigned ip_same = 0, ip_total = 0;
+        for (round = 0; round < 10000; ++round) {
+            const unsigned n = make_frame(in, sizeof(in), 4);
+            const unsigned oa = old_annexb(in, n, 4, a, &ka);
+            unsigned ob;
+            memcpy(b, in, n);
+            memset(b + n, 0x5a, 16);
+            ob = annexb_convert(b, n, 4, b, n, &kb);
+            ++ip_total;
+            if (oa == ob && ka == kb && !memcmp(a, b, oa)) {
+                unsigned g;
+                for (g = 0; g < 16 && b[n + g] == 0x5a; ++g) {
+                }
+                if (g == 16)
+                    ++ip_same;
+            }
+        }
+        printf("      %u of %u 4-byte-length frames converted identically in place\n", ip_same, ip_total);
+        check(ip_same == ip_total, "in-place (nal_len == 4): well-formed, cut and zero-ended frames match out-of-place");
+    }
+    {
+        /* in-place 2^32 wraparound unit, tight cap, and short/empty frames */
+        unsigned char f1[] = {0, 0, 0, 1, 0x41, 0xff, 0xff, 0xff, 0xf7, 1, 2, 3};
+        unsigned char f2[] = {0, 0, 0, 2, 0x65, 0xaa, 0, 0, 0, 1, 0x41};
+        static const unsigned char want2[] = {0, 0, 0, 1, 0x65, 0xaa, 0, 0, 0, 1, 0x41};
+        unsigned char f3[] = {0, 0, 0, 2, 0x65, 0xaa};
+        check(annexb_convert(f1, sizeof(f1), 4, f1, sizeof(f1), &kb) == 5 && kb == 0 &&
+              !memcmp(f1, "\0\0\0\1\x41", 5),
+              "in-place: 0xfffffff7 length stops cleanly after keeping valid prefix");
+        check(annexb_convert(f2, sizeof(f2), 4, f2, sizeof(f2), &kb) == sizeof(want2) && kb == 1 &&
+              !memcmp(f2, want2, sizeof(want2)),
+              "in-place: two units with key frame slice");
+        check(annexb_convert(f3, sizeof(f3), 4, f3, 5, &kb) == 0 && kb == 0 && f3[3] == 2,
+              "in-place: unit exceeding cap leaves buffer untouched");
+        check(annexb_convert(f3, 0, 4, f3, 0, &kb) == 0 && kb == 0, "in-place: empty frame gives nothing");
+        check(annexb_convert(f3, 3, 4, f3, 3, &kb) == 0 && kb == 0, "in-place: frame shorter than 4 bytes gives nothing");
+    }
+
     printf(g_bad ? "%d FAILED\n" : "ALL OK\n", g_bad);
     return g_bad ? 1 : 0;
 }
