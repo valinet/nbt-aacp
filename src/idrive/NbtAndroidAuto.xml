@@ -148,6 +148,16 @@
       <raAction id="3201"/>
       <raAction id="3204"/>
       <raAction id="3207"/>
+      <!-- "Use Modern 3D HUD layout" (Features): off by default (Regular BMW layout), flag hud-modern-3d when ticked;
+           read live by nbt_cluster -->
+      <raAction id="3401"/>
+      <!-- "HUD top line" (Features): opens page 63, Street name / ETA + distance / ETA + time / Off,
+           file hud-top-mode ("eta-dist" / "eta-time" / "off", none = Street name); read live by nbt_cluster -->
+      <hmiAction id="3404" target="63"/>
+      <raAction id="3413"/>
+      <raAction id="3414"/>
+      <raAction id="3415"/>
+      <raAction id="3416"/>
       <!-- "Enable web server" (Advanced, user 2026-12-16): off by default, flag web-server when ticked; the plugin runs the
            slot's web-server.sh, which starts nbt_remote (iDrive in the browser) or ends it; live, and boot.sh -->
       <raAction id="3301"/>
@@ -316,6 +326,14 @@
       <raBoolModel id="3205"/>
       <raBoolModel id="3208"/>
       <raBoolModel id="3302"/>
+      <raBoolModel id="3402"/>
+      <textIdModel id="3405" textId="207" preinst="false"/>
+      <textIdModel id="3406" textId="211" preinst="false"/>
+      <textIdModel id="3408" textId="211" preinst="false"/>
+      <raBoolModel id="3417"/>
+      <raBoolModel id="3418"/>
+      <raBoolModel id="3419"/>
+      <raBoolModel id="3420"/>
       <raBoolModel id="2702"/>
       <raBoolModel id="786"/>
       <raBoolModel id="1020"/>
@@ -451,10 +469,14 @@
           <checkbox id="2012" action="2013" model="2014" text="Show navigation in the 6WB Head-Up Display *"/>
           <!-- a 6WA whose BMW navigation uses 0x04/0x05, 0x0C, 0x10, 0x0D; greyed out while the arrows are off -->
           <checkbox id="2000" action="2001" model="2002" text="6WA: layout with distance and street *"/>
+          <!-- Modern 3D perspective HUD layout (off = Regular BMW layout); live; greyed out while the arrows are off -->
+          <checkbox id="3400" action="3401" model="3402" text="Use Modern 3D HUD layout"/>
           <!-- a 6WA's lane row; greyed out while the arrows are off (plugin) -->
           <checkbox id="2003" action="2004" model="2005" text="Show lane arrows in 6WA cluster / Head-Up Display"/>
           <!-- the street line's text; greyed out while the arrows are off (plugin) -->
           <checkbox id="2006" action="2007" model="2008" text="Prefer street names to road numbers"/>
+          <!-- HUD top line (page 63): Street name / ETA + distance / ETA + time / Off; live; greyed out while arrows off -->
+          <button id="3403" action="3404" model="3405" text="HUD top line: Street name"/>
           <!-- where the speed limit sign shows (page 60), its text by the choice; greyed out while the arrows are off
                (plugin) -->
           <button id="2009" action="2010" model="2011" text="Phone map speed limit: Off"/>
@@ -547,6 +569,16 @@
           <radiobutton id="2019" action="2023" model="2027" text="Cluster and HUD"/>
           <radiobutton id="2020" action="2024" model="2028" text="Cluster only"/>
           <radiobutton id="2021" action="2025" model="2029" text="HUD only"/>
+        </components>
+      </hmiState>
+      <!-- HUD top line (Street name / ETA + distance / ETA + time / Off): radiobuttons, live -->
+      <hmiState id="63" parentId="58" textModel="3406" text="HUD top line">
+        <components>
+          <label id="3407" model="3408" text="HUD top line"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <radiobutton id="3409" action="3413" model="3417" text="Street name"/>
+          <radiobutton id="3410" action="3414" model="3418" text="ETA + distance"/>
+          <radiobutton id="3411" action="3415" model="3419" text="ETA + time"/>
+          <radiobutton id="3412" action="3416" model="3420" text="Off"/>
         </components>
       </hmiState>
       <!-- the audio source (2026-12-13): radiobuttons as the other selection pages -->

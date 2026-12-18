@@ -135,6 +135,11 @@ GERMAN = {
     204: 'Koppelnavigation',
     205: 'Koppelnavigation neu anlernen',
     206: 'Koppelnavigation neu anlernen?',
+    207: 'HUD-Kopfzeile: Strassenname',
+    208: 'HUD-Kopfzeile: Ankunft + Entfernung',
+    209: 'HUD-Kopfzeile: Ankunft + Zeit',
+    210: 'HUD-Kopfzeile: Aus',
+    211: 'HUD-Kopfzeile',
 }
 ENGLISH = {
     1: 'CarPlay / Android Auto',
@@ -252,6 +257,12 @@ ENGLISH = {
     204: 'Dead reckoning',
     205: 'Reset dead reckoning learning',
     206: 'Reset dead reckoning learning?',
+    # HUD top line (Features, page 63, live)
+    207: 'HUD top line: Street name',
+    208: 'HUD top line: ETA + distance',
+    209: 'HUD top line: ETA + time',
+    210: 'HUD top line: Off',
+    211: 'HUD top line',
 }
 # The forwarded buttons' row in Advanced (user 2026-12-06; renamed 2026-12-08): 113 + mask, mask 1 MEDIA, 2 TEL,
 # 4 NAV (aa_entry_plugin.cpp kTxtRedirectFirst); its page's header on two grey lines, 121 and 122
