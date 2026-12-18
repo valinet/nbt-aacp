@@ -25,11 +25,14 @@
 // (status=1, src=screen): none with Apple Maps or Google Maps, whose own guidance is all they get (owner 2026-12-15).
 // One drawing path (2026-12-21): every arrow is the navigation's own shape (gv_shapes.hpp), read from the head unit's
 // files or the copy built in; where neither is there, no arrow is drawn, the distance, street, bar and sign stay.
+// With cluster-arrival (Navigation "Arrival time and distance in the cluster", off by default) the on-board computer
+// also gets the arrival time and the distance to the destination while the phone guides (cluster_arrival.hpp).
 // usage: nbt_cluster [--seconds N]      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
 #include "most/client.hpp"
 #include "cluster_text.hpp"
 #include "cluster_arrows.hpp"
 #include "cluster_detect.hpp"
+#include "cluster_arrival.hpp"
 #include "gv_shapes.hpp"
 #include "cluster_scene.hpp"
 #include <ctype.h>
@@ -266,6 +269,12 @@ unsigned g_pendNext = 0;
 pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 volatile long long g_bmwUntil = 0;
 volatile unsigned g_bmwResults = 0;
+// cluster-arrival (cluster_arrival.hpp): the option as the main loop last read it, and the cluster's last clock reading
+// (its Status of E0 fkt 515, taken in onMsg only with the option on), both under g_mx
+const char* const kArrivalFlag = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-arrival";
+bool g_arrOn = false;
+int g_clkH = -1, g_clkM = 0, g_clkS = 0;
+long long g_clkAt = 0;
 
 bool g_probe = false;                                // --bmp: log every HUDTerminal answer
 void put16(std::vector<uint8_t>& b, int v) { b.push_back((uint8_t)((v >> 8) & 0xff)); b.push_back((uint8_t)(v & 0xff)); }
@@ -507,6 +516,15 @@ struct OneTerminal {
 // --bench: time from sending an ImageAddBitmap to its answer
 volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long long g_benchT = 0;
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
+    if (m.fblock == 0xE0 && m.src == kKombi && m.fkt == 0x515 && m.op == 0xC && m.len >= 5 && m.data[3] < 24 &&
+        m.data[4] < 60) {   // the cluster's clock [3] hour [4] minute [5] second, for cluster-arrival only
+        pthread_mutex_lock(&g_mx);
+        if (g_arrOn) {
+            g_clkH = m.data[3]; g_clkM = m.data[4]; g_clkS = m.len >= 6 && m.data[5] < 60 ? m.data[5] : 0;
+            g_clkAt = nowMs();
+        }
+        pthread_mutex_unlock(&g_mx);
+    }
     if (m.fblock == kFb && m.src == kKombi && m.fkt == 0x000 && m.op == 0xC && !g_probeFktDone) {
         g_probeFktHasC01 = cdetect::listsC01(m.data, m.len) ? 1 : 0;   // a 6WA lists C01 too (cluster_detect.hpp)
         g_probeFktLen = m.len < sizeof(g_probeFktRaw) ? m.len : sizeof(g_probeFktRaw);
@@ -972,13 +990,14 @@ void gvPair(unsigned a, unsigned& cur, const gv::Items& v) {
 bool isRoundabout(int type) {
     return type == 32 || type == 33 || type == 34 || type == 35 || type == 43 || type == 44 || type == 45 || type == 46;
 }
-struct Nav { int status, type, unit, type2, speedLimit, exitNo; long long angle, dist; bool hasAngle, screen, alert; long mtime; std::string distText, road, road2, lanes, exits; };
+struct Nav { int status, type, unit, type2, speedLimit, exitNo; long long angle, dist, etaSec, destM, destAt; bool hasAngle, screen, alert; long mtime; std::string distText, road, road2, lanes, exits; };
 bool readNav(Nav& n) {
     struct stat st;
     if (stat(kNav, &st) != 0) return false;
     FILE* f = fopen(kNav, "r");
     if (!f) return false;
     n = Nav(); n.status = n.type = n.unit = n.speedLimit = n.exitNo = 0; n.type2 = -1; n.angle = 0; n.dist = -1; n.hasAngle = n.screen = n.alert = false; n.mtime = (long)st.st_mtime;
+    n.etaSec = n.destM = -1; n.destAt = 0;   // for cluster-arrival; the last two only with it (aa_video_capture.cpp)
     char line[300];
     while (fgets(line, sizeof(line), f)) {
         size_t l = strlen(line);
@@ -998,9 +1017,52 @@ bool readNav(Nav& n) {
         else if (!strncmp(line, "exits=", 6)) n.exits = line + 6;
         else if (!strncmp(line, "exitno=", 7)) n.exitNo = atoi(line + 7);
         else if (!strncmp(line, "src=screen", 10)) n.screen = true;
+        else if (!strncmp(line, "eta_sec=", 8)) n.etaSec = atoll(line + 8);
+        else if (!strncmp(line, "dest_m=", 7)) n.destM = atoll(line + 7);
+        else if (!strncmp(line, "dest_at=", 8)) n.destAt = atoll(line + 8);
     }
     fclose(f);
     return true;
+}
+// ---- the on-board computer: arrival time and distance to the destination (cluster-arrival, cluster_arrival.hpp) --------
+carrival::State g_arr;
+int g_arrUnit = 0;
+// one message through the check, then to the cluster; why: the no-route form's reason, for the log
+void arrivalSend(carrival::Act a, const uint8_t* p, long long t, const char* why) {
+    nbt::most::Msg m;
+    carrival::fill(m, kKombi, p);
+    const char* bad = carrival::gate(m, kKombi);
+    if (bad) {
+        g_arr.off = true;
+        printf("[cluster] on-board computer: refused by its check (%s), nothing more sent until a restart\n", bad);
+        return;
+    }
+    if (!g_most.send(m)) { g_arr.lastMs = t; return; }   // the link is down: tried again after the gap
+    if (a == carrival::kRoute && !g_arr.shown)
+        printf("[cluster] on-board computer: arrival %02u:%02u, distance %u (unit %u)\n", (unsigned)p[5], (unsigned)p[6],
+               ((unsigned)p[0] << 24) | ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3], (unsigned)p[4]);
+    else if (a == carrival::kClear) printf("[cluster] on-board computer: cleared (%s)\n", why);
+    carrival::sent(g_arr, a, p, t);
+    usleep(15000);
+}
+// once a loop: with the option, the phone's guidance as want says, and nothing while iDrive's navigation draws
+void arrival(long long t, const Nav& n, bool want, bool bmw) {
+    carrival::Input in;
+    in.on = access(kArrivalFlag, F_OK) == 0;
+    pthread_mutex_lock(&g_mx);
+    g_arrOn = in.on;
+    in.clock = g_clkH >= 0; in.h = g_clkH; in.m = g_clkM; in.s = g_clkS; in.clockAgeMs = t - g_clkAt;
+    pthread_mutex_unlock(&g_mx);
+    if (!in.on && !g_arr.shown) return;   // option off: nothing built, nothing sent
+    in.bmw = bmw; in.guiding = want;
+    in.destM = in.etaS = in.destAgeMs = -1; in.unit = g_arrUnit;
+    if (want) {   // n is read only then (without nav.state it was never filled)
+        in.destM = n.destM; in.etaS = n.etaSec; in.destAgeMs = n.destAt > 0 ? (t > n.destAt ? t - n.destAt : 0) : -1;
+        in.unit = g_arrUnit = carrival::unitFor(n.unit, g_arrUnit);
+    }
+    uint8_t p[carrival::kLen];
+    const carrival::Act a = carrival::step(in, g_arr, t, p);
+    if (a != carrival::kNothing) arrivalSend(a, p, t, !in.on ? "option off" : !want ? "guidance ended" : "no destination");
 }
 // the speed limit sign and alert badge nbt_decoder read off the phone's picture (nbt_sli.h, Rainer Tok's, discussion
 // 56, 2026-12-14): "limit=N\nalert=0|1\n", taken while at most 12 s old, a limit only from 5 to 160
@@ -2108,7 +2170,7 @@ int main(int argc, char** argv) {
         if (g_linkChanged) { g_linkChanged = 0; linkAt = t; }
         if (want && linkAt && t - linkAt >= 3000) {
             printf("%9.3f [cluster] the MOST network was away: everything drawn again\n", t / 1000.0);
-            linkAt = 0; shown = false;
+            linkAt = 0; shown = false; g_arr.again = true;   // the on-board computer's row too (arrival())
         }
         if (g_hudProbe) {   // asked at the start, 3 s and 10 s later; an answer: the mirror on, everything drawn again
             static int asked = 0; static long long next = 0;
@@ -2533,6 +2595,7 @@ int main(int argc, char** argv) {
             } else { printf("[cluster] handing the cluster to the iDrive navigation\n"); g_guidanceSent = false; }
             shown = false;
         }
+        if (!demo) arrival(t, n, want && !liveDemo, bmw);   // the web page's demo: no phone values, as without guidance
         sceneFlush(nowMs());
         usleep(100000);   // 100 ms poll: ~75 ms less average lag between nav.state / speedlimit and cluster update
     }
@@ -2548,6 +2611,11 @@ int main(int argc, char** argv) {
             if (drawnKind != gv::kFar) { clearInst(kGvArrow); visible(kGvArrow, false); }
             visible(kBar, false);
         }
+        usleep(300000);
+    }
+    uint8_t arrEnd[carrival::kLen];
+    if (carrival::clearAtEnd(g_arr, nowMs() < g_bmwUntil, arrEnd)) {   // as above: time for it to go out before the exit
+        arrivalSend(carrival::kClear, arrEnd, nowMs(), "the end");
         usleep(300000);
     }
     printf("[cluster] end\n");

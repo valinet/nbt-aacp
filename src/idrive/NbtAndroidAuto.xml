@@ -115,6 +115,7 @@
       <raAction id="4172"/>
       <raAction id="1131"/>
       <raAction id="4404"/>
+      <raAction id="4411"/>
       <raAction id="3001"/>
       <hmiAction id="3101" target="61"/>
       <hmiAction id="4461" target="77"/>
@@ -273,6 +274,7 @@
       <textIdModel id="6068" textId="298" preinst="false"/>
       <raBoolModel id="1132"/>
       <raBoolModel id="4405"/>
+      <raBoolModel id="4412"/>
       <raBoolModel id="3002"/>
       <textIdModel id="6069" textId="299" preinst="false"/>
       <textIdModel id="6070" textId="300" preinst="false"/>
@@ -503,6 +505,10 @@
           <checkbox id="1130" action="1131" model="1132" text="Show directions in cluster / HUD"/>
           <!-- decoder.speedlimit "both": the phone map's speed limit sign; greyed out while the directions are off -->
           <checkbox id="4403" action="4404" model="4405" text="Show speed limit"/>
+          <!-- cluster-arrival, live: the Android Auto session adds the destination's metres (dest_m, dest_at) to nav.state
+               beside its eta_sec and nbt_cluster sends them with the cluster's own clock to its on-board computer
+               (cluster_arrival.hpp); greyed out while the directions are off -->
+          <checkbox id="4410" action="4411" model="4412" text="Arrival time and distance in the cluster"/>
           <checkbox id="4409" action="1115" model="1116" text="Mute audio when announcing navigation"/>
           <!-- car-gps-on, after a reboot -->
           <checkbox id="3000" action="3001" model="3002" text="Offer CarPlay / Android Auto data from vehicle's GPS"/>

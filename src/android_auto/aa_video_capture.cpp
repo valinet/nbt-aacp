@@ -62,6 +62,10 @@ namespace {
 //   0x8004 NextTurnEvent             {1 road, 2 turn_side, 3 event, 5 turn_number, 6 exit_angle}
 //   0x8005 NextTurnDistanceEvent     {1 distance_m, 3 display_distance_e3, 4 unit}
 // Maneuver type = androidx.car.app.navigation.model.Maneuver TYPE_*.
+// With cluster-arrival (knob/cluster_arrival.hpp) nav.state also has dest_m, the metres of the first destination's
+// distance (0x8007 field 2.1.1, -1 = none), and dest_at, the monotonic ms of the message that gave eta_sec, so that
+// nbt_cluster can age the seconds; a 0x8007 without field 2 keeps the last ones (nbt_cluster lets them count 2 min),
+// the guidance's end (status 2) forgets them with eta_sec.
 // nav.state is written atomically (tmp + rename) whenever something changes, and every 5 s while the phone guides
 // (nav_keep); the file is small and in RAM.
 enum NavMessage {
@@ -85,7 +89,9 @@ struct NavInfo {
     bool has_angle;
     std::string road, dist_text, road2, lanes, eta_text, dest_dist; // lanes: "4h,1o,1o" (see nav_status)
     unsigned seq;       // incremented on every write
-    NavInfo() : status(0), type(0), unit(0), type2(-1), dest_unit(0), dist_m(-1), eta_sec(-1), exit_angle(0), exit_no(0), has_angle(false), seq(0) {}
+    long long dest_m, dest_at; // cluster-arrival: the first destination's metres, when eta_sec came (monotonic ms); -1 / 0 = none
+    NavInfo() : status(0), type(0), unit(0), type2(-1), dest_unit(0), dist_m(-1), eta_sec(-1), exit_angle(0), exit_no(0), has_angle(false), seq(0),
+                dest_m(-1), dest_at(0) {}
 };
 NavInfo g_nav;
 pthread_mutex_t g_nav_mx = PTHREAD_MUTEX_INITIALIZER;   // nav_status: AASession's protocol thread; nav_keep: the main loop
@@ -261,6 +267,14 @@ void nav_write()
                      g_nav.dest_dist.substr(0, 16).c_str(), g_nav.dest_unit);
     if (n <= 0)
         return;
+    if (n < (int)sizeof(buf) && access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-arrival", F_OK) == 0) {
+        // the lines only when they fit whole (nbt_cluster reads them only with the same flag)
+        const int m = snprintf(buf + n, sizeof(buf) - n, "dest_m=%lld\ndest_at=%lld\n", g_nav.dest_m, g_nav.dest_at);
+        if (m > 0 && n + m < (int)sizeof(buf))
+            n += m;
+        else
+            buf[n] = 0;
+    }
     int fd = open("/fs/ram3/nbt-aa-native/nav.state.tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
         return;
@@ -269,6 +283,8 @@ void nav_write()
     if (w == n)
         rename("/fs/ram3/nbt-aa-native/nav.state.tmp", "/fs/ram3/nbt-aa-native/nav.state");
 }
+
+long long now_ms();
 
 // one message of the navigation status channel
 void nav_update(uint16_t id, const uint8_t* b, size_t len)
@@ -284,6 +300,8 @@ void nav_update(uint16_t id, const uint8_t* b, size_t len)
                 g_nav.dest_dist.clear();
                 g_nav.eta_sec = -1;
                 g_nav.dest_unit = 0;
+                g_nav.dest_m = -1;
+                g_nav.dest_at = 0;
             }
         }
     } else if (id == kNavState) {
@@ -363,16 +381,21 @@ void nav_update(uint16_t id, const uint8_t* b, size_t len)
         const uint8_t* dd;
         size_t ddn;
         if (pb_sub(b, len, 2, &dd, &ddn)) {
+            g_nav.dest_m = -1;   // cluster-arrival: the metres of this message only
             if (pb_sub(dd, ddn, 1, &d, &n)) {
                 g_nav.dest_dist = pb_str(d, n, 2);
                 if (pb_int(d, n, 3, &x))
                     g_nav.dest_unit = (int)x;
+                if (pb_int(d, n, 1, &x))
+                    g_nav.dest_m = x;
             }
             std::string eta = pb_str(dd, ddn, 2);
             if (!eta.empty())
                 g_nav.eta_text = eta;
-            if (pb_int(dd, ddn, 3, &x))
+            if (pb_int(dd, ddn, 3, &x)) {
                 g_nav.eta_sec = x;
+                g_nav.dest_at = now_ms();   // cluster-arrival: the seconds are counted from here
+            }
         }
     } else if (id == kNextTurnEvent) {
         // old event numbers -> maneuver type for a left / right turn: {event, type if left, type if right}

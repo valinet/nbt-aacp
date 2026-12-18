@@ -6,6 +6,11 @@ Settings > About shows it for each slot.
 
 ## 2026.12.24.150
 
+- Navigation > "Arrival time and distance in the cluster" (off by default): with Android Auto guiding, the arrival
+  time and the distance to the destination in the cluster's on-board computer, and the cluster's arrival mark beside
+  the fuel gauge, as BMW's navigation sends them (NavStd D10); the arrival is the cluster's own clock plus the phone's
+  seconds, cut to the minute: host; car on one F10 (original NBT, 6WB) on an older test/next, not tried on this
+  version. Not tried: imperial units, a cluster set to the 12-hour clock, a 6WA.
 - Wireless CarPlay on an NBT with software of 2012 (NBT_C12341I): its Bluetooth refuses the empty field the iPhone's
   service was registered with (`ERROR_INVALID_PARAM`); the car's own iAP UUID goes in there then (found by alexwafer,
   discussion 238). Newer software as before: car (alexwafer's, 2026-12-24).
