@@ -898,7 +898,7 @@ static int np_text(const unsigned char* g, unsigned len, unsigned id, char* out,
 #define NAV_STATE "/fs/ram3/nbt-aa-native/nav.state"
 #endif
 static struct {
-    int type, angle, lht;   /* lht: 5202's driving side says left-hand traffic */
+    int type, angle, has_angle, lht;   /* lht: 5202's driving side says left-hand traffic */
     char road[124];
     char exits[36];   /* the junction's other roads, as nav.state's exits= */
 } g_man[64];
@@ -944,7 +944,7 @@ static int nav_type(unsigned t, int angle, int lht)
 
 static void nav_write(void)
 {
-    char buf[512];
+    char buf[768];
     const int on = GUIDING && g_rg.cur < 64, two = on && g_rg.has_next && g_rg.next < 64;
     /* Do not clobber another source's nav.state (e.g. nbt_decoder's Waze src=screen reader) with status=0
      * when iAP2 itself was not guiding; iOS sends non-guiding 0x5201 updates while Waze runs or starts a route. */
@@ -953,16 +953,19 @@ static void nav_write(void)
     g_rg.active = on;
     const int type = on ? nav_type((unsigned)g_man[g_rg.cur].type, g_man[g_rg.cur].angle, g_man[g_rg.cur].lht) : 0;
     const int ring = type == 34 || type == 32;
+    const int raw = on ? g_man[g_rg.cur].type : 0;
+    const int exit_number = raw >= 28 && raw <= 46 ? raw - 27 : 0;
     const int m = snprintf(buf, sizeof(buf),
                            "seq=%u\nstatus=%d\ntype=%d\nangle=%d\nhas_angle=%d\ndist_m=%lld\ndist_text=%s\nunit=%u\nroad=%s\n"
-                           "type2=%d\nroad2=%s\nlanes=%s\nexits=%s\n",
+                           "type2=%d\nroad2=%s\nlanes=%s\nexits=%s\nexit_number=%d\n",
                            ++g_rg.seq, on, type,
-                           !on ? 0 : type == 32 ? 180 + g_man[g_rg.cur].angle : 180 - g_man[g_rg.cur].angle, ring, g_rg.dist,
+                           !on ? 0 : type == 32 ? 180 + g_man[g_rg.cur].angle : 180 - g_man[g_rg.cur].angle,
+                           ring && g_man[g_rg.cur].has_angle, g_rg.dist,
                            g_rg.dist_text, g_rg.unit, on ? g_man[g_rg.cur].road : "",
                            two ? nav_type((unsigned)g_man[g_rg.next].type, g_man[g_rg.next].angle, g_man[g_rg.next].lht) : -1,
                            two ? g_man[g_rg.next].road : "",
                            on && g_rg.lanes_on && g_rg.lane < 16 ? g_lanes[g_rg.lane] : "",
-                           ring ? g_man[g_rg.cur].exits : "");
+                           ring ? g_man[g_rg.cur].exits : "", exit_number);
     static int logged = -1;   /* the manoeuvre the cluster gets, when it changes (discussion 40: wrong arrows on close
                                * turns); no road names */
     if (on && (int)(g_rg.cur << 8 | (unsigned)g_man[g_rg.cur].type) != logged) {
@@ -985,7 +988,7 @@ static void manoeuvre(const unsigned char* p, unsigned n)
     const unsigned char* v = prm_find(p, n, 1, &l);
     if (!v || l < 2 || (i = get16(v)) >= 64)
         return;
-    g_man[i].angle = g_man[i].lht = 0;   /* the slot's last manoeuvre may have had them, this one may not */
+    g_man[i].angle = g_man[i].has_angle = g_man[i].lht = 0;   /* the slot's last manoeuvre may have had them, this one may not */
     while (at + 4 <= n) {   /* every parameter 10 is another road of the junction; the one we came from is left out */
         const unsigned pl = get16(p + at);
         if (pl < 4 || at + pl > n)
@@ -1001,13 +1004,21 @@ static void manoeuvre(const unsigned char* p, unsigned n)
     g_man[i].exits[len] = 0;
     if ((v = prm_find(p, n, 3, &l)) != 0 && l >= 1)
         g_man[i].type = v[0];
-    if ((v = prm_find(p, n, 11, &l)) != 0 && l >= 2)
+    if ((v = prm_find(p, n, 11, &l)) != 0 && l >= 2) {
         g_man[i].angle = (short)get16(v);
+        g_man[i].has_angle = 1;
+    }
     if ((v = prm_find(p, n, 8, &l)) != 0 && l >= 1)
         g_man[i].lht = v[0] == 1;
+    /* Yandex supplies the street in the manoeuvre title. Never reuse the previous slot's road. */
+    g_man[i].road[0] = 0;
     np_text(p, n, 4, g_man[i].road, sizeof(g_man[i].road));
+    if (!g_man[i].road[0])
+        np_text(p, n, 2, g_man[i].road, sizeof(g_man[i].road));
     const int t = nav_type((unsigned)g_man[i].type, 0, g_man[i].lht);
-    if (t == 34 || t == 32)
+    if (g_man[i].type >= 28 && g_man[i].type <= 46 && !g_man[i].has_angle)
+        say("iap2: manoeuvre %u: roundabout exit %d, no angle", i, g_man[i].type - 27);
+    else if (t == 34 || t == 32)
         say("iap2: manoeuvre %u: roundabout type %d, exit at %d degrees, others %s", i, g_man[i].type, g_man[i].angle,
             g_man[i].exits);
 }

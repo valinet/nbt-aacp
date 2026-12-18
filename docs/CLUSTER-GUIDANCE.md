@@ -4,6 +4,13 @@ What the phone's navigation shows outside the main screen, per display, as of re
 behind the 6WB is in [CLUSTER-HUDTERMINAL.md](CLUSTER-HUDTERMINAL.md) (German); the cluster's lists (calls, tracks) are
 in [CLUSTER-LISTS.md](CLUSTER-LISTS.md).
 
+## Yandex Navigator and Yandex Maps over CarPlay
+
+On a 2014 X5 F15, Yandex supplied the street in the manoeuvre title when the road field was empty. The road
+field still takes priority. At a roundabout, an exit number without an angle is shown inside the ring, without
+an arrow pointing straight ahead. When the phone supplies an angle, it still determines the direction.
+Extra sign destinations visible on the phone were missing from the guidance data in the routes tested.
+
 ## What each display shows
 
 | Display | Shows | How to get it | Driven in |

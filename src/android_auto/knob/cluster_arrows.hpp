@@ -129,7 +129,7 @@ inline void uTurn(Shapes& o, const Style& s, bool left) {
 // exitDeg: where the car leaves, 0 = straight ahead, 90 = to the right, +-180 = back. others: the roundabout's other
 // exits as nav.state has them ("90,180,270": 180 - value = their direction), drawn as short stubs so that the exit can be
 // counted. clockwise: left-hand traffic.
-inline void roundabout(Shapes& o, const Style& s, double exitDeg, const std::string& others, bool clockwise) {
+inline void roundabout(Shapes& o, const Style& s, double exitDeg, const std::string& others, bool clockwise, bool hasExit = true, int exitNumber = 0) {
     const double R = 22;
     const V c = mk(0, -(20 + R));
     while (exitDeg > 180) exitDeg -= 360;
@@ -161,6 +161,26 @@ inline void roundabout(Shapes& o, const Style& s, double exitDeg, const std::str
         o.push_back(line(mk(-in, 0), mk(-in, top)));
         o.push_back(line(mk(in, 0), mk(in, top)));
     }
+    if (exitNumber >= 1 && exitNumber <= 19) {
+        const unsigned masks[] = {0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+        const int count = exitNumber >= 10 ? 2 : 1;
+        const double seg[][4] = {{1,0,9,2},{8,1,10,9},{8,9,10,17},{1,16,9,18},
+                                 {0,9,2,17},{0,1,2,9},{1,8,9,10}};
+        for (int digit = 0; digit < count; ++digit) {
+            const unsigned mask = masks[digit == count - 1 ? exitNumber % 10 : exitNumber / 10];
+            const double x = digit * 12 - (count * 12 - 2) / 2.0;
+            for (unsigned j = 0; j < 7; ++j) {
+                if (!(mask & (1u << j))) continue;
+                const double l = x + seg[j][0], r = x + seg[j][2];
+                const double t = c.y - 9 + seg[j][1], b = c.y - 9 + seg[j][3];
+                Shape stroke; stroke.type = 3;
+                stroke.p.push_back(mk(l,t)); stroke.p.push_back(mk(r,t));
+                stroke.p.push_back(mk(r,b)); stroke.p.push_back(mk(l,b));
+                o.push_back(stroke);
+            }
+        }
+    }
+    if (!hasExit) return;
     for (size_t i = 0; i < others.size();) {
         double d = 180.0 - atof(others.c_str() + i);
         while (d > 180) d -= 360;
@@ -187,7 +207,7 @@ inline void destination(Shapes& o, const Style& s) {
 }
 
 // Android Auto's maneuver numbers (what nav.state carries; CarPlay's are mapped onto them) -> the shapes
-inline Shapes shapes(int type, bool hasAngle, long long angle, const std::string& exits, const Style& s) {
+inline Shapes shapes(int type, bool hasAngle, long long angle, const std::string& exits, const Style& s, int exitNumber = 0) {
     Shapes o;
     switch (type) {
         case 3: case 5: turn(o, s, -45); break;               // keep / slight left
@@ -204,7 +224,7 @@ inline Shapes shapes(int type, bool hasAngle, long long angle, const std::string
             // counter-clockwise (right-hand traffic): the exit angle is counted counter-clockwise from the way in
             const bool cw = type == 32 || type == 33 || type == 43 || type == 44;
             const double exitDeg = !hasAngle ? 0.0 : cw ? (double)angle - 180.0 : 180.0 - (double)angle;
-            roundabout(o, s, exitDeg, exits, cw);
+            roundabout(o, s, exitDeg, exits, cw, hasAngle || !exitNumber, exitNumber);
             break;
         }
         case 39: case 40: case 41: case 42: destination(o, s); break;
@@ -247,8 +267,8 @@ inline std::vector<Poly> place(const Shapes& in, const Style& s) {
     }
     return out;
 }
-inline std::vector<Poly> maneuver(int type, bool hasAngle, long long angle, const std::string& exits, const Style& s) {
-    return place(shapes(type, hasAngle, angle, exits, s), s);
+inline std::vector<Poly> maneuver(int type, bool hasAngle, long long angle, const std::string& exits, const Style& s, int exitNumber = 0) {
+    return place(shapes(type, hasAngle, angle, exits, s, exitNumber), s);
 }
 
 // The distance bar next to the arrow (PotentiometerSetValue, 0..255): a countdown to the maneuver. It appears full
