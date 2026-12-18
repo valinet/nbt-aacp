@@ -129,6 +129,10 @@ switched on.
   nothing comes for 15 s.
 - CarPlay starts sooner after the car wakes (its USB part runs while iDrive starts, no 3 s waits on a fresh
   plug-in): car, once (first picture 9.1 s after the head unit was ready).
+- After a failed CarPlay run the iPhone is reset over USB and tried again, later each time, 6 runs in all, instead of
+  being left alone after 3: not driven.
+- Wired CarPlay when the iPhone runs at full speed (12 Mbit/s): no more lost multiplexor and NCM data, which ended
+  sessions at the TLS or lockdown step: host.
 - Advanced > "Charge iPhone with 500 mA (if CarPlay keeps reconnecting)", for iPhones that leave USB right after
   the 1000 mA offer: car, on one F10.
 - The authentication chip's certificate is read when the iPhone asks, and a signature that BMW's iPod driver got in
@@ -154,6 +158,34 @@ switched on.
 
 ### The changes one by one, newest first
 
+- **CarPlay tries again after a failed run, with a USB reset (not driven):** after a run that failed, the next
+  nbt_carplay found the iPhone still in its CarPlay configuration; its multiplexor answered but lockdown did not (`tcp:
+  port 62078 did not answer`, all 4 second runs of 2026-12-17), and after 3 short runs in about 50 s native_service left
+  the iPhone alone until it was unplugged. Now each run that ends within 60 s is followed by a USB reset of the iPhone
+  (`oneplus_native --reset`, as for Android phones since 2026-11-12: it comes back fresh, and the car tries high speed
+  again) and a wait of 2, 4, 8, 16, then 30 s. The 6th early end in a row still leaves it alone until it is unplugged
+  (about 3 minutes in all); unplugging gives all tries again. native.log: `[native] nbt_carplay ended early (1 of 6):
+  USB reset of the iPhone (bus B device D), again in 2 s`, the reset's own output in `reset.log`
+  (`nbt_native_service.c`).
+- **The multiplexor's TCP takes only the next bytes (host-tested, not driven):** `tcp_poll()` took every payload
+  whatever its sequence number, so a piece lost on the USB link (see the entry below) or a repeated one went into the
+  lockdown / TLS stream unnoticed and the handshake only timed out. Now only what follows what came so far is taken; a
+  repeat (or the part of a segment that was had already) is dropped, a segment after a gap too, and the last
+  acknowledgement goes out again. The log says so, 3 times each per connection: `tcp 62078: N bytes that start M bytes
+  after the next one expected (lost on the way): dropped`, `tcp 62078: N bytes that had come already: dropped`
+  (`cp_lockdown.c`, `tcp_new_part` in `cp_lockdown.h`, `test_tcpseq_host.c`).
+- **Wired CarPlay on a full-speed USB link (host-tested, not driven):** in 7 captures of 2026-12-17 every session that got as
+  far as "mux: version 2" ended with `tls: handshake: -0x6800 SSL - The operation timed out` or `lockdown: answer of N
+  bytes not read`. In all of them the iPhone had failed to start at high speed (`EHCI - Error on Control Transfer`,
+  `Get device descriptor failed 5`) and ran on the full-speed companion controller (slog `bus 1 ... speed 0`, 64-byte
+  packets). There io-usb lost the start of the iPhone's next transfer after a short one (`udi__async_cbf: invalid urb
+  ... (path 1, ...)`: 327 of 328 such lines on that bus; TLS timed out 8 s and lockdown 10 s after an ep 133 line, their
+  waits; each `ncm: N bytes outside a block skipped` came in the same second as an ep 136 one). Most likely a read of
+  16384 / 18432 bytes is several OHCI transfer descriptors and those after a short packet take the next data. On a
+  full-speed link a read now asks for 4096 bytes at most (one descriptor); the multiplexor and NCM put their frames
+  together as before. The log says `usb: interface N is on a full-speed link ...`, and a transfer that does not end
+  complete is logged (`usb: pipe 85: a transfer ended with status ...`, 5 times per pipe). High speed is unchanged. Why
+  the iPhone does not get high speed there is not known (`cp_usb.c`, `cp_usb.h`, `test_usb_host.c`).
 - **Route Simulation in the web page (host):** a tab of `nbt_remote` with an OpenStreetMap map (Leaflet 1.9.4): click
   the destination, the browser asks OSRM for the route and makes the drive as `scripts/fake_drive.py` does (the same
   points: compared on one route), from the simulated position while a drive is there, else the car's. Start sends it in

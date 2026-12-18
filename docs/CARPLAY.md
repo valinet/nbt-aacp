@@ -24,7 +24,8 @@ of the car. Unplugging it ends the session; plugging it in again starts a new on
 | `carplay.media-48k` | Wired music offered at 44.1 and 48 kHz, as before 2026-12-13. Without it (the default, on `f3`) only 44.1 kHz, the amplifier's own rate, so the music arrives bit for bit (see Sound below; not car-tested) |
 | `audio-linear` | Both programs convert other rates by a straight line between two samples, as before 2026-12-13, instead of the filter (Sound below): only if the head unit's CPU struggles |
 
-If `nbt_carplay` ends early three times in a row, the iPhone is left alone until it is unplugged. Log of each session:
+If `nbt_carplay` ends within 60 s, native_service resets the iPhone over USB and starts it again after 2, 4, 8, 16, then
+30 s; after the 6th early end in a row the iPhone is left alone until it is unplugged. Log of each session:
 `/fs/ram3/nbt-aa-native/carplay-<session>.log`.
 
 ## Sound
@@ -436,6 +437,9 @@ than the data, references that expand without end); the build line is in its hea
 timing, dead reckoning on simulated drives. `src/carplay/test_iap2_location_host.c` plays the iPhone on each kind of iAP2
 link: with the setting off every byte as before the feature, with it on the identification, requests, stops, one link
 apart from the other, rejected identifications. `src/carplay/test_loc_feed_host.c` drives the files with a simulated car and counts the writes to the storage.
+`src/carplay/test_usb_host.c` runs `cp_usb.c`'s transfers against a pretend usbdi (`test_usb_stub/`): the reads of a
+full-speed link, a read that times out staying with the stack, odd completion statuses logged, `usb_close()`.
+`src/carplay/test_tcpseq_host.c` checks which part of a multiplexor TCP segment is new (repeats, overlaps, gaps, wrap).
 `src/idrive/test_dr_page_host.cpp` checks the page's lines. `src/idrive/test_vehicle_feed_host.cpp` and
 `src/android_auto/knob/test_motion_feed_host.cpp` check the two files' writers.
 
@@ -446,6 +450,12 @@ apart from the other, rejected identifications. `src/carplay/test_loc_feed_host.
   once in the background, in about 11 s (car 2026-12-17; 59 s with Mbed TLS as it is, `scripts/mbedtls_fast_primes.py`).
   An iPhone plugged in sooner waits, not opened yet (`nbt_carplay`: `keys: waited ...`). Without `nbt_keygen`, or if it
   fails, `nbt_carplay` makes them while pairing, as before. Log: `/fs/ram3/nbt-keygen.log`.
+- Full speed: when the iPhone does not start at high speed on the car's USB (slog: `EHCI - Error on Control Transfer`,
+  `Get device descriptor failed 5`, then `CLASS_EnumerateDevice: bus 1, ... speed 0`), it runs at 12 Mbit/s on the
+  companion controller. `nbt_carplay` says so (`usb: interface 1 is on a full-speed link ...`) and reads at most 4096
+  bytes at a time there (see `usb_fs_read` in `cp_usb.h`). Whether the picture and sound keep up at that speed was not
+  seen yet; high speed is what the iPhone should get. A cause outside the software (cable, the car's USB socket and
+  its wiring, a hub) is the first thing to check when it keeps happening.
 - The iPhone 15 Pro Max offers 4 USB configurations normally and 6 after the vendor request; 5 and 6 are the CarPlay
   ones.
 - No AAC is offered to the iPhone (audio type 102 is left out): the sound comes as LPCM.
