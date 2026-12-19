@@ -1184,7 +1184,8 @@ bool telModeOn() { return g_telMode; }
 // request. Not car-tested.
 const char* const kTelToCp = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/tel-to-carplay";
 // "Redirect these buttons to CarPlay / Android Auto" (Advanced > its page: MEDIA, TEL, NAV; media-to-phone,
-// tel-to-carplay, nav-to-phone; user 2026-12-06; TEL and NAV were Advanced rows of their own before). With a session,
+// tel-to-carplay, nav-to-phone; plus optional radio-to-home for RADIO -> HOME/Dashboard; user 2026-12-06; TEL and NAV
+// were Advanced rows of their own before). With a session,
 // the key opens the phone's own app at once, as OrpheeGT's build does:
 //   - Android Auto: its keys MEDIA 65537, TEL 65540, NAV 65538 (declared in the DHU template's keycodes_supported,
 //     aa_video_capture lets them through): its media app, dialer, navigation;
@@ -2965,6 +2966,8 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
         }
         if (!strcmp(ev.what, "NAV") && access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/nav-to-phone", F_OK) == 0 &&
             redirectKey("NAV", nbt::AAK_NAVIGATION)) return;
+        if (!strcmp(ev.what, "COM") && access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/radio-to-home", F_OK) == 0 &&
+            redirectKey("RADIO", nbt::AAK_HOME)) return;
     }
     // a hard key that stays with iDrive (MENU, OPTION, COM, MEDIA, NAV, MAP: keycode 0) while Android Auto is on
     // screen: tell the HMI page (aa_entry_plugin) that the driver wants iDrive, so it does not pull the page back
