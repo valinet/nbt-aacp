@@ -276,6 +276,8 @@ permission below. They contain no code from NBT-AAD or the rest of this project:
   and `src/android_auto/decoder/ffmpeg/sources.txt`, and the FFmpeg build scripts `scripts/ffmpeg_qnx.py` and
   `scripts/build_qnx.py`
 - its hardware decoding path: `src/android_auto/decoder/nbt_hwdec.h`
+- its camera rules: `src/android_auto/decoder/nbt_camera_side.h` and their host test
+  `src/android_auto/decoder/test_camera_side_host.c`
 - its trip computer box: the icons in `src/android_auto/decoder/nbt_panel_font.h` (the glyph bitmaps rendered from
   DejaVu Sans stay under the DejaVu / Bitstream Vera font license, see [DejaVu fonts](#dejavu-fonts)) and their
   generator `scripts/gen_panel_font.py`

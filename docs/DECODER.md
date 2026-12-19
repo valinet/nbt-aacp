@@ -93,6 +93,74 @@ reverse.
 
 `nbt_decoder --bench FILE` decodes a recorded stream as fast as possible and prints the rate, without the display.
 
+**Cameras and our stream** (`nbt_camera_side.h`, host test `test_camera_side_host.c`; not car-tested on this branch).
+iDrive turns on the window server's frame watchdog for a camera's window (`setWatchdog ... window=1052 ...
+enabled=1`): while a stream of ours exists, even hidden, theirs is not the driving stream (`drivingStream 0`), the
+watchdog counts errors (`checkWatchdog ... ERROR`, `WatchdogInfo::nextError`) and the camera's picture goes black. Car
+logs show it for the side cameras in the front bumper (F10 / F11, valinet/nbt-aacp discussion 120 and
+JayJay3071/nbt-android-auto issue 168; F34, issue 204) and for the rear camera of a 2013 F15 with Surround View in
+reverse (issue 174); stopping nbt_decoder made the side cameras work again. The rear camera of an F11 without
+Surround View worked with our stream kept (the reverse fix above). Closing our stream, or starting a new one, while
+another camera's stream is live stops the window server at `WalServerInterface_NVIDIA.cpp(1526)` and the unit resets
+(discussion 120, car).
+
+So nbt_decoder hands its stream back (`car_hand_back`: the display thread paused, the car's surfaces dropped,
+`VideoStreamFlush` (method 18), the buffers, `VideoStreamDestroy`, `VideoClose`, FFmpeg freed), drops the phone's
+pictures, and sets up a new stream with the next key frame once our page is back:
+
+- **Side cameras and night vision:** when the plugin's `/fs/ram3/nbt-aa-camera` appears. Its
+  `activateMacroApplication` hook writes it as iDrive opens a side camera or night vision (the two macro applications
+  after the park display, `oe_probe.hpp`; 11 and 12 on newer NBT builds), from any page, and removes it at their close
+  or when our page gets the focus. Over a live camera (not in reverse) ours goes 400 to 550 ms after the opening, in
+  the gap between the two cameras' streams.
+- **Parking display** (rear camera, PDC, 360 / Top View): the hook writes `/fs/ram3/nbt-aa-release` before it lets
+  iDrive open it, waits for the answer in `/fs/ram3/nbt-aa-released` (at most 600 ms, only while
+  `/fs/ram3/nbt-aa-decoder-up` names a running nbt_decoder) and goes on. No camera's stream has started then, and
+  none of ours exists when the 360 view closes for the side cameras (iDrive's video application starts them only when
+  no other stream exists at that moment, discussion 120). Not when the parking assistant is already on, and in reverse
+  only as below. The display can open before the car says R (0.37 s, car 2026-12-13): ours then goes too. Until the
+  display shows up (our page left or its camera live, 3 s at most) no new stream starts: the plugin hides our page only
+  after the answer.
+- **Reverse, with `decoder.reverserelease`** (an empty file in `NbtAndroidAutoRT`; for cars such as the F15, issue
+  174): in the first 250 ms after the car says R, and never later, as the rear camera's stream starts about half a
+  second after R. Without the file ours stays, hidden, as before.
+- **The phone's session ends** with nothing needing the stream.
+
+Back on our page, no new stream while a camera is live (reverse, `PDCStatus` 1 from the plugin or from the car, which
+the plugin also writes to `/fs/ram3/nbt-aa-pdc-car`) and until 700 ms after the last one ended; with the parking
+assistant still on by the car, at most 30 s after our page came back (a `PDCStatus` 2 that never came, car
+2026-12-13). `VideoOpen` leaves `CVideo + 0x5c` (a camera stream's capture object) as the heap had it and `VideoClose`
+destroys it, so it is cleared after `VideoOpen`; a new stream starts at buffer 0.
+
+Which cameras, by car (sourced: BMW's X5 owner's manual, Top View and Panorama Side View pages; the F01 training
+document on TRSVC; a Bimmerpost F30 Surround View retrofit thread; inferred where said):
+
+- F30 / F31 / F34 with Surround View (5DL): side view cameras at the front bumper's corners, two mirror cameras for
+  Top View; the camera button on the centre console shows the side view, reverse or the PDC button the Top View.
+  Side view: the camera file. Top View: the parking display.
+- F15 with Surround View: Top View is built from the two mirror cameras, the rear camera and the camera at the front
+  of the car; Panorama Side View shows the side traffic from a front and a rear camera, with its own button. Its rear
+  camera in reverse has the watchdog (issue 174): `decoder.reverserelease`. Which of the three macro applications the
+  front camera's button opens is not known (inferred: the side view, 11, as Panorama Side View, or the parking display,
+  10); either is covered. A button that opens neither goes through nothing here: the plugin log shows each
+  `oe hook: activateMacroApplication(app=N, open=1)`.
+- TRSVC (Top Rear Side View Camera) takes every camera over LVDS and gives the head unit one video signal, so all
+  these views reach iDrive through the same video input (F01 training document; that the F-series NBT works the same
+  is inferred).
+- Night vision has a control unit of its own; on NBT it is the third macro application (`oe_probe.hpp`). That it has
+  the watchdog too is inferred.
+- On NBT EVO (Sq00ky/Supra-iDrive6-Android-Auto, NBT-AAD) the picture is drawn through mm-renderer and LayerManager,
+  not a stream in this window server, so it has nothing to hand back: it only steps aside. It notes that the
+  button-opened 360 / Top View of an F-series NBT EVO sends neither reverse nor `PDCStatus`, only its iDrive context
+  (1023; night vision 835).
+
+Log lines: nbt_decoder `camera: stream handed back in N ms (...)`, `camera: our page is back and no camera is live`,
+`camera: iDrive opens its parking display, ...`, `video: stream closed (flush 0x..., ...)`, at start
+`decoder.reverserelease: our stream goes within 250 ms of reverse`; plugin `parking display (app N): our stream handed
+back after N ms`, `camera: a side camera or night vision opens, nbt_decoder hands its stream back, app N`. System log:
+the camera's `NEW STREAM` after our stream closed, with `drivingStream` 1, no `checkWatchdog ... ERROR`, no
+`WalServerInterface_NVIDIA.cpp(1526)`.
+
 ## The car's video interface
 
 From `/lib/libnmsdk.so`, `/lib/libKD.so` and `/opt/sys/lib/libwal_nvidia.so` (2014). libnmsdk exports

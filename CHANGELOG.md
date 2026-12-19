@@ -13,6 +13,17 @@ working in a car, **host** = tested on a PC only, **simulated** = drawn by the c
 photos of an F10's 6WB and HUD; neither was driven. Everything marked "off by default" changes nothing until it is
 switched on.
 
+**Cameras over CarPlay / Android Auto** (branch fix/camera-reboot-carplay, [docs](docs/DECODER.md) "Cameras and our
+stream"; valinet/nbt-aacp discussion 120, JayJay3071/nbt-android-auto issues 168 and 174)
+
+- Side cameras and night vision: our video stream is handed back while they are open, so their picture stays and the
+  head unit does not reset; a new stream when our page is back: host.
+- Parking display (rear camera, 360 / Top View, the F15's front camera in it): our stream goes before iDrive opens it,
+  so the 360 view hands over to the side cameras: host.
+- `decoder.reverserelease` (an empty file, off by default): our stream also goes in the first 250 ms of reverse, for
+  the F15's rear camera that went dead in reverse: host.
+- The stream is closed in the car's own order (flush first) and set up again in the same program: host.
+
 **Wireless CarPlay without a bridge board** ([docs](docs/WIRELESS-LOCAL-WIFI.md); the head unit must be coded `BTAS_IAP`)
 
 - With a USB Wi-Fi stick in the car's USB port. TP-Link Archer T2U (RTL8821AU): car. Archer T3U and Mercusys MA30N

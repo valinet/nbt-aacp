@@ -86,6 +86,7 @@
 #include "nbt_picture_stale.h"
 #include "nbt_screen_nav.h"
 #include "nbt_sn_readback.h"
+#include "nbt_camera_side.h"
 
 #define RT_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
 #define HIDDEN_FILE "/fs/ram3/nbt-aa-hidden"
@@ -140,7 +141,8 @@ typedef void (*wal_viewport_fn)(void*, unsigned long, unsigned long, unsigned lo
 typedef void (*wal_unview_fn)(void*, unsigned long);
 
 enum { NV_INIT = 0, NV_OPEN = 2, NV_CLOSE = 3, NV_CONFIGURE = 4, NV_FRAME = 5, NV_DECODE = 6, NV_SOURCE = 12,
-       NV_DEST = 13, NV_BUFFER = 14, NV_BUFFER_DESTROY = 15, NV_RENDER = 16, NV_STREAM = 17, NV_STREAM_DESTROY = 20 };
+       NV_DEST = 13, NV_BUFFER = 14, NV_BUFFER_DESTROY = 15, NV_RENDER = 16, NV_STREAM = 17, NV_STREAM_FLUSH = 18,
+       NV_STREAM_DESTROY = 20 };
 enum { FORMAT_NV12 = 1, PICTURE_FRAME = 3, BUFFERS = 3, SURFACES = 4 };
 /* hardware decoding: CConfVideo decoder type 3 = H.264 (NVVADecoderCreate with 16 reference frames), the library's
  * most surfaces (1-20); our handles 1..HW_HANDLES stand for them in FFmpeg's VDPAU frames */
@@ -406,6 +408,11 @@ static void display_sync(void);
  * source = the part of the picture shown, destination = where it goes in the stream's buffers (both 0 = the whole
  * picture); out_h = the height of those buffers (the window shows a whole buffer), h for the whole picture */
 static void car_release(int streamed);
+static unsigned long g_turn;   /* the buffer the next picture goes into: a new stream starts at buffer 0 */
+/* CVideo + 0x5c: the capture object, which only a camera stream has. VideoOpen leaves it as the heap had it and
+ * VideoClose destroys what it points to: closing a second stream in one program ended it with SIGSEGV in
+ * nvvaDeviceObjectDestroy (valinet/nbt-aacp discussion 120, car). */
+enum { CVIDEO_CAPTURE_OFFSET = 0x5c };
 
 static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, const struct rect* source,
                            const struct rect* destination, int out_h)
@@ -421,6 +428,8 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
         say("video: VideoOpen failed 0x%08x", r);
         return -1;
     }
+    memset((uint8_t*)g_car.stream + CVIDEO_CAPTURE_OFFSET, 0, sizeof(void*));
+    g_turn = 0;
     const struct conf_video conf = {(uint32_t)w, (uint32_t)h, 1.0f, (float)g_opt.fps, 0, decoder, 0, 0, 0, 50000000u, 0,
                                     surfaces, STREAM_ID};
     nvl = nv_lock();
@@ -493,14 +502,18 @@ static void window_set(int show)
 /* the stream, its buffers and the decoder handed back (2026-11-24). The stream lives in the window server
  * (kdCreateStreamNV, buffers in our memory) and, as it looks, does not end with the process: car, unplug the iPhone,
  * restart the service, plug it in: the next nbt_decoder's stream (same id) showed garbage and the head unit went
- * down. streamed: VideoStreamCreate worked. */
+ * down. streamed: VideoStreamCreate worked.
+ * The order is the car's own dev-nvideocapture's (valinet/nbt-aacp discussion 120, read in libnmsdk.so): VideoStreamFlush
+ * (method 18: the window server gives every buffer back), the buffers, VideoStreamDestroy, VideoClose. Without the
+ * flush a second stream in the same program stalled the car's decoder after a few pictures (VideoDecode 0x80110053
+ * after 3 s, car); the side cameras hand the stream back while the program goes on (car_hand_back). */
 static void car_release(int streamed)
 {
     void* nv = g_car.nv;
-    int r1 = 0, r2 = 0, r3 = 0;
+    int r0 = 0, r1 = 0, r2 = 0, r3 = 0;
     const int nvl = nv_lock();
     if (streamed)
-        r1 = ((nv_handle_fn)nv_method(nv, NV_STREAM_DESTROY))(nv, g_car.stream);
+        r0 = ((nv_handle_fn)nv_method(nv, NV_STREAM_FLUSH))(nv, g_car.stream);
     for (int i = 0; i < BUFFERS; ++i)
         if (g_car.buffers[i]) {
             const int r = ((nv_handle_fn)nv_method(nv, NV_BUFFER_DESTROY))(nv, g_car.buffers[i]);
@@ -508,12 +521,14 @@ static void car_release(int streamed)
                 r2 = r;
             g_car.buffers[i] = 0;
         }
+    if (streamed)
+        r1 = ((nv_handle_fn)nv_method(nv, NV_STREAM_DESTROY))(nv, g_car.stream);
     if (g_car.stream)
         r3 = ((nv_handle_fn)nv_method(nv, NV_CLOSE))(nv, g_car.stream);
     nv_unlock(nvl);
     g_car.stream = 0;
     g_car.ready = 0;
-    say("video: stream closed (stream 0x%08x, buffers 0x%08x, close 0x%08x)", r1, r2, r3);
+    say("video: stream closed (flush 0x%08x, buffers 0x%08x, stream 0x%08x, close 0x%08x)", r0, r2, r1, r3);
 }
 
 /* the trip computer box is in the stream's mixer (panel code), and a VideoRenderFrame failed while it was */
@@ -551,7 +566,50 @@ static void car_close(void)
     car_release(1);
 }
 
-static unsigned long g_turn;
+/* the side cameras and night vision (nbt_camera_side.h): the stream handed back while the program goes on. The display
+ * thread paused, the car's surfaces and the pictures that hold them dropped, the box's subpicture forgotten, the
+ * window hidden, the stream closed and FFmpeg's decoder freed (decoder_reset): the next SPS and key frame set up a new
+ * stream as at the first picture (CarPlay asks the iPhone for one when our page is back, cp_screen.c; Android Auto
+ * gets the video focus back, aa_video_capture.cpp). The caller holds ui_lock. */
+static void decoder_reset(void);
+
+/* the car's decoded surfaces forgotten before the stream changes (car_reconfigure_hw) or goes (car_hand_back): the
+ * reader's readback drained, the pictures that hold a surface let go, the reference table emptied. The display thread
+ * is paused by the caller. */
+static void hw_forget_surfaces(void)
+{
+    sn_hw_drain();
+    g_nv_lock_on = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (g_box.pic[i].hw)
+            av_frame_unref(g_box.pic[i].hw);
+        g_box.pic[i].surface = 0;
+    }
+    memset(g_hw.surf, 0, sizeof(g_hw.surf));
+    memset(g_hw.table, 0, sizeof(g_hw.table));
+    g_hw.in_a_row = 0;
+}
+
+static void car_hand_back(const char* why)
+{
+    if (!g_car.ready)
+        return;
+    const long long t0 = now_ms();
+    display_pause();
+    hw_forget_surfaces();
+    panel_reset_for_reconfigure();
+    window_set(0);
+    car_release(1);
+    g_hw.active = 0;
+    g_win.shown = 0;
+    g_win.refresh_at = 0;
+    g_win.last_picture = 0;
+    g_win.stale_said = 0;
+    display_resume();
+    decoder_reset();
+    say("camera: stream handed back in %lld ms (%s), the phone's pictures dropped until our page is back", now_ms() - t0,
+        why);
+}
 
 /* --hw: show a surface the car decoded (no copy) */
 static void car_present_surface(const struct picture* p, int repeat)
@@ -3337,26 +3395,115 @@ static int debug_interaction(long long now)
     return on;
 }
 
-/* 2: reverse just engaged (for 1 s), 1: parking assistant on, 0: neither.
+/* the cameras as camera_coming last read them (nbt_camera_side.h) */
+static struct {
+    int gear, pdc, pdc_car, side;
+    long long reverse_until;   /* reverse engaged less than 1 s before */
+    long long reverse_at;      /* when the car last said R (0: not yet) */
+    int reverse_release;       /* RT_DIR/decoder.reverserelease: our stream goes as reverse is engaged */
+} g_cams = {-1, -1, -1, 0, 0, 0, 0};
+static struct cam_side g_cam;
+
+/* 2: reverse just engaged (for 1 s), or a side camera or night vision open; 1: parking assistant on; 0: none.
  * Our picture has to stop at once: the window server needs about 0.25 s of silence from our stream before the
- * camera's stream starts, otherwise it asserts when the camera closes and the head unit resets (DECODER.md). */
+ * camera's stream starts, otherwise it asserts when the camera closes and the head unit resets (DECODER.md). The
+ * side cameras and night vision change neither the gear nor PDCStatus: the plugin's file says they are open. */
 static int camera_coming(long long now)
 {
-    static long long read_at, reverse_until;
-    static int gear = -1, pdc = -1;
+    static long long read_at;
     if (now >= read_at) {
         read_at = now + 20;
         /* the plugin empties the file before writing: no number keeps the last value */
-        const int g = car_value(GEAR_FILE), p = car_value(PDC_FILE);
+        const int g = car_value(GEAR_FILE), p = car_value(PDC_FILE), c = car_value(PDC_CAR_FILE);
         if (g >= 0) {
-            if (g == GEAR_REVERSE && gear != GEAR_REVERSE)
-                reverse_until = now + 1000;
-            gear = g;
+            if (g == GEAR_REVERSE && g_cams.gear != GEAR_REVERSE) {
+                g_cams.reverse_until = now + 1000;
+                g_cams.reverse_at = now;
+            }
+            g_cams.gear = g;
         }
         if (p >= 0)
-            pdc = p;
+            g_cams.pdc = p;
+        if (c >= 0)
+            g_cams.pdc_car = c;
+        g_cams.side = access(CAMERA_FILE, F_OK) == 0;
     }
-    return now < reverse_until ? 2 : pdc == PDC_ON;
+    return now < g_cams.reverse_until || g_cams.side ? 2 : g_cams.pdc == PDC_ON;
+}
+
+/* the parking assistant on as the plugin or the car says: its camera may be live */
+static int camera_parking(void) { return g_cams.pdc == PDC_ON || g_cams.pdc_car == PDC_ON; }
+
+/* reverse, or the parking assistant: a camera may be live */
+static int camera_live(void) { return g_cams.gear == GEAR_REVERSE || camera_parking(); }
+
+/* ms since the car said R, -1: not in reverse (nbt_camera_side.h CAM_REVERSE_RELEASE_MS) */
+static long long reverse_ms(long long now)
+{
+    return g_cams.gear == GEAR_REVERSE && g_cams.reverse_at ? now - g_cams.reverse_at : -1;
+}
+
+/* the plugin's hook asks for our stream before iDrive opens its parking display (nbt_camera_side.h cam_side_park):
+ * answered at once, the hook waits for it */
+static void camera_park_request(long long now)
+{
+    if (access(RELEASE_REQUEST_FILE, F_OK) != 0)
+        return;
+    camera_coming(now);
+    const int reverse = g_cams.gear == GEAR_REVERSE || now < g_cams.reverse_until;
+    const int go = cam_side_park(&g_cam, now, camera_parking(), reverse, reverse_ms(now), g_cams.reverse_release,
+                                 g_notice_started);
+    if (go && g_car.ready) {
+        const int ui = ui_lock();
+        car_hand_back(reverse ? "iDrive opens its parking display, reverse just engaged (decoder.reverserelease)"
+                              : "iDrive opens its parking display, no camera live yet");
+        ui_unlock(ui);
+    } else if (go)
+        say("camera: iDrive opens its parking display, no stream of ours to hand back");
+    else
+        say("camera: iDrive opens its parking display, our stream stays hidden (gear %d, pdc %d, car pdc %d, notice %d)",
+            g_cams.gear, g_cams.pdc, g_cams.pdc_car, g_notice_started ? 1 : 0);
+    unlink(RELEASE_REQUEST_FILE);
+    const int fd = open(RELEASED_FILE ".new", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        if (write(fd, go ? "1\n" : "0\n", 2) != 2) {
+        }
+        close(fd);
+        rename(RELEASED_FILE ".new", RELEASED_FILE);
+    }
+}
+
+/* every round of the read loop: our stream handed back for a side camera or night vision, and our page back without
+ * it (nbt_camera_side.h) */
+static void camera_side_policy(void)
+{
+    const long long now = now_ms();
+    camera_coming(now);
+    camera_park_request(now);
+    if (g_cams.reverse_release &&
+        cam_side_reverse(&g_cam, reverse_ms(now), camera_parking(), g_car.ready, g_notice_started)) {
+        const int ui = ui_lock();
+        car_hand_back("reverse just engaged (decoder.reverserelease), before the rear camera's stream");
+        ui_unlock(ui);
+    }
+    const long long over = g_cam.over_at;
+    const int act = cam_side_step(&g_cam, now, g_cams.side, camera_live(), g_cams.gear == GEAR_REVERSE, g_car.ready,
+                                  access(HIDDEN_FILE, F_OK) != 0);
+    if (!over && g_cam.over_at)
+        say("camera: side camera or night vision over a live camera (gear %d, pdc %d, car pdc %d): our stream goes "
+            "%d to %d ms after it opened, not in reverse",
+            g_cams.gear, g_cams.pdc, g_cams.pdc_car, CAM_GAP_FROM_MS, CAM_GAP_TO_MS);
+    if (act == CAM_HAND_BACK) {
+        const int ui = ui_lock();
+        car_hand_back(g_cam.over_at ? "side camera or night vision, in the gap after the other camera"
+                                    : "side camera or night vision opened");
+        ui_unlock(ui);
+    } else if (act == CAM_RELEASE)
+        say("camera: our page is back and no camera is live: a new stream with the next key frame");
+    else if (act == CAM_RELEASE_LATE)
+        say("camera: our page on screen for %d s with the parking assistant still on (gear %d, pdc %d, car pdc %d): a new "
+            "stream with the next key frame anyway",
+            CAM_LIVE_WAIT_MAX_MS / 1000, g_cams.gear, g_cams.pdc, g_cams.pdc_car);
 }
 
 static void window_policy_locked(void);
@@ -3370,7 +3517,7 @@ static void window_policy(void)
 static void window_policy_locked(void)
 {
     const long long now = now_ms();
-    const int camera = camera_coming(now);   /* 2: reverse just engaged, 1: parking assistant on */
+    const int camera = camera_coming(now);   /* 2: reverse just engaged or a side camera, 1: parking assistant on */
     /* a picture of this session first: the stream still holds the previous session's last one */
     const int page = access(HIDDEN_FILE, F_OK) != 0;
     int show = g_win.last_picture && page && session_running(now) && !debug_interaction(now) && camera != 2;
@@ -3396,7 +3543,7 @@ static void window_policy_locked(void)
     }
     if (show != g_win.shown)
         say("window: %s%s", show ? "shown" : "hidden",
-            show || !camera ? "" : camera == 2 ? " at once (reverse)" : " at once (parking assistant)");
+            show || !camera ? "" : camera == 2 ? " at once (reverse, side camera or night vision)" : " at once (parking assistant)");
     if (!g_notice_started)
         window_set(show);
     else {
@@ -3580,16 +3727,7 @@ static int car_reconfigure_hw(int w, int h, int pic_w, int pic_h)
 
     const int ui = ui_lock();   /* the notice thread keeps off the subpicture and the window meanwhile */
     display_pause();
-    sn_hw_drain();
-    g_nv_lock_on = 0;
-    for (int i = 0; i < 3; ++i) {
-        if (g_box.pic[i].hw)
-            av_frame_unref(g_box.pic[i].hw);
-        g_box.pic[i].surface = 0;
-    }
-    memset(g_hw.surf, 0, sizeof(g_hw.surf));
-    memset(g_hw.table, 0, sizeof(g_hw.table));
-    g_hw.in_a_row = 0;
+    hw_forget_surfaces();
     {
         int busy = 0;
         for (int i = 1; i <= HW_HANDLES; ++i)
@@ -3748,6 +3886,13 @@ static void picture_out(const AVFrame* f);
 
 static void decode(uint8_t* data, size_t size)
 {
+    /* no stream of ours now (a side camera, night vision, or our page not back yet), and none set up while a camera
+     * comes or may still be live: the phone sends a key frame when our page is back (nbt_camera_side.h) */
+    if (!g_opt.bench) {
+        const long long now = now_ms();
+        if (cam_side_drop(&g_cam, now, g_car.ready, camera_coming(now) == 2))
+            return;
+    }
     if (!g_dec && decoder_open() < 0) {
         say("decoder: FFmpeg H.264 not available");
         g_quit = 1;
@@ -3823,6 +3968,10 @@ static void picture_out(const AVFrame* f)
             return;
         }
         for (int i = 0; i < 3; ++i) {
+            /* a stream set up again after car_hand_back: its pictures may be of another size; the display thread
+             * holds none of them (display_pause emptied it, nothing fresh since) */
+            free(g_box.pic[i].y);
+            free(g_box.pic[i].uv);
             g_box.pic[i].y = (uint8_t*)malloc((size_t)g_car.w * g_car.h);
             g_box.pic[i].uv = (uint8_t*)malloc((size_t)g_car.w * g_car.h / 2);
             if (!g_box.pic[i].y || !g_box.pic[i].uv) {
@@ -3922,6 +4071,7 @@ static int read_session(int fd)
     while (!g_quit) {
         if (!g_opt.bench) {
             window_policy();
+            camera_side_policy();
             fd_set in;
             FD_ZERO(&in);
             FD_SET(fd, &in);
@@ -4103,7 +4253,19 @@ static int run(void)
             }
         }
         const long long t0 = now_ms();
+        if (!g_opt.bench) {   /* the plugin's hook may ask for our stream now (camera_park_request) */
+            const int up = open(DECODER_UP_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (up >= 0) {
+                char pid[24];
+                const int n = snprintf(pid, sizeof(pid), "%d\n", (int)getpid());
+                if (write(up, pid, (size_t)n) != n) {
+                }
+                close(up);
+            }
+        }
         const int end = read_session(fd);
+        if (!g_opt.bench)
+            unlink(DECODER_UP_FILE);
         close(fd);
         if (g_opt.bench) {
             const double secs = (now_ms() - t0) / 1000.0;
@@ -4124,6 +4286,10 @@ static int run(void)
                 window_set(0);
         } else if (g_car.ready)
             window_set(0);
+        /* the session ended: the stream goes too unless something needs it, so a side camera opened without a phone
+         * finds none (nbt_camera_side.h) */
+        if (cam_side_session_end(&g_cam, g_car.ready, g_notice_started))
+            car_hand_back("the session ended");
         ui_unlock(ui);
         decoder_reset();
     }
@@ -4197,6 +4363,7 @@ int main(int argc, char** argv)
         }
     }
     g_opt.stale_ms = read_number("decoder.stale", 5000);
+    g_cams.reverse_release = access(RT_DIR "/decoder.reverserelease", F_OK) == 0;
     g_opt.repeat_ms = read_number(RT_DIR "/decoder.repeat", 50);
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
@@ -4207,6 +4374,9 @@ int main(int argc, char** argv)
     say("nbt_decoder: %s %s, window %dx%d, %d fps, stale %ld ms, repeat after %ld ms%s%s", g_opt.bench ? "bench" : "input",
         g_opt.input, g_opt.width, g_opt.height, g_opt.fps, g_opt.stale_ms, g_opt.repeat_ms,
         g_opt.rows ? ", top rows only" : "", g_opt.hw ? ", hardware decoding (test)" : "");
+    if (g_cams.reverse_release)
+        say("nbt_decoder: decoder.reverserelease: our stream goes within %d ms of reverse (nbt_camera_side.h)",
+            CAM_REVERSE_RELEASE_MS);
     if (g_opt.bench)
         _exit(run());
     /* the video calls need libKD's thread setup: run inside NvKdLaunch */
