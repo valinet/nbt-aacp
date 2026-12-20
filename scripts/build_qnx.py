@@ -515,7 +515,13 @@ def compile_all(b, work, out, hmi_libs):
 
     b.section("nbt_knob, nbt_hwvideo, nbt_cluster (MOST/DSI)")
     knob = a / "knob"
-    ref = ["ref/dsi_client.cpp", "ref/most/client.cpp"]
+    # the shared clients compiled once: the Linux qcc puts a source's .o next to it (ref/dsi_client.o), so four
+    # parallel links of ref/*.cpp delete each other's objects
+    refobj = w / "knob-ref"
+    refobj.mkdir(exist_ok=True)
+    ref = [(refobj / "dsi_client.o").as_posix(), (refobj / "most_client.o").as_posix()]
+    b.must_all([(b.cxx("-Iref", "-c", source, "-o", obj), knob)
+                for source, obj in zip(("ref/dsi_client.cpp", "ref/most/client.cpp"), ref)])
     b.must_all([(b.cxx("-Iref", "nbt_knob.cpp", *ref, "ref/car/ccs_input.cpp", "-o", o("nbt_knob")), knob),
                 (b.cxx("-Iref", "nbt_hwvideo.cpp", *ref, "-o", o("nbt_hwvideo")), knob),
                 (b.cxx("-Iref", "nbt_cluster.cpp", *ref, "-o", o("nbt_cluster"), "-lm"), knob),
