@@ -401,6 +401,7 @@ head unit kept of the restart on its own storage (its watchdog's report, the gra
 | [docs/CLUSTER-GUIDANCE.md](docs/CLUSTER-GUIDANCE.md) | Turn-by-turn in the instrument cluster and the head-up display: what each one shows, options |
 | [docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md) | The instrument cluster's lists: calls, track, overlay menu |
 | [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md) | Controller, steering wheel, audio sources, microphone, iDrive page |
+| [docs/LOCALIZATION.md](docs/LOCALIZATION.md) | On-screen menus following the iDrive language, and how to add a language |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
 
 **Working on it**
