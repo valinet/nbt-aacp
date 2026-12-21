@@ -3,6 +3,7 @@
 // Copyright (C) 2026 Valentin Radu
 #ifndef NBT_REMOTE_CONF_HPP
 #define NBT_REMOTE_CONF_HPP
+#include <algorithm>
 #include "web.hpp"
 
 namespace conf {
@@ -13,7 +14,7 @@ struct Conf {
     double fps, maxFps;
     unsigned statsMs;
     bool fast;
-    Conf() : bind("0.0.0.0"), user("admin"), password("admin"), language("en-US"), stream("idrive"), port(8000), fps(1), maxFps(30), statsMs(1000), fast(false) {}
+    Conf() : bind("0.0.0.0"), user("admin"), password("admin"), language("auto"), stream("idrive"), port(8000), fps(1), maxFps(30), statsMs(1000), fast(false) {}
 };
 
 inline bool number(const std::string& v, double lo, double hi, double* out) {
@@ -35,7 +36,7 @@ inline std::string set(Conf* c, const std::string& k, const std::string& v) {
     else if (k == "bind") { unsigned a[4]; char x; if (sscanf(v.c_str(), "%u.%u.%u.%u%c", a, a + 1, a + 2, a + 3, &x) != 4 || a[0] > 255 || a[1] > 255 || a[2] > 255 || a[3] > 255) return "bind: an IPv4 address (0.0.0.0: all)"; c->bind = v; }
     else if (k == "user") { if (!plain(v, ":")) return "user: 1 to 64 printable characters, no ':'"; c->user = v; }
     else if (k == "password") { if (!plain(v, "")) return "password: 1 to 64 printable characters"; c->password = v; }
-    else if (k == "language") { if (!plain(v, "/\\. ")) return "language: a folder of lang/ (en-US, ro-RO)"; c->language = v; }
+    else if (k == "language") { if (!plain(v, "/\\. ")) return "language: auto or a folder of lang/ (en-US, ro-RO, pt-PT, fr-FR, et-EE)"; c->language = v; }
     else if (k == "stream") { if (!plain(v, "/\\?#%& ")) return "stream: the picture's name after /stream/"; c->stream = v; }
     else if (k == "fps") { if (!number(v, 0.1, 30, &d)) return "fps: 0.1 to 30"; c->fps = d; }
     else if (k == "max_fps") { if (!number(v, 0.1, 30, &d)) return "max_fps: 0.1 to 30"; c->maxFps = d; }
@@ -83,6 +84,17 @@ inline std::string change(const std::string& text, const std::string& key, const
         else out += l + "\n";
     }
     return done ? out : out + key + "=" + value + "\n";
+}
+// the language the page is shown in: the setting; for "auto" iDrive's, from the plugin's /fs/ram3/nbt-aa-language
+// ("pt-PT 17"): that folder of lang/, else one of the same language (fr-CA: fr-FR), else English
+inline std::string language(const std::string& setting, const std::string& car, std::vector<std::string> folders) {
+    if (setting != "auto") return setting;
+    const std::string tag = web::trim(car).substr(0, web::trim(car).find(' '));
+    std::sort(folders.begin(), folders.end());
+    for (size_t i = 0; i < folders.size(); ++i) if (!tag.empty() && folders[i] == tag) return tag;
+    const std::string first = tag.substr(0, tag.find('-')) + "-";
+    for (size_t i = 0; i < folders.size(); ++i) if (first.size() > 1 && folders[i].compare(0, first.size(), first) == 0) return folders[i];
+    return "en-US";
 }
 
 }   // namespace conf

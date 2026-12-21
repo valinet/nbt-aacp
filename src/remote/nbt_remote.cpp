@@ -80,6 +80,7 @@
 const char* const kFeatures[] = { "idrive_4C1B7E52A9D3", "stats_8A2F51C07E64", "terminal_B37D90E4126F", "files_05E9C8A1D73B", "menu_7C2E90B5D416", "route_6D2A94F17C3B", "cluster_9E3B6A51C2D8", 0 };
 #define WEBUI "webui_EEA35724E237"
 #define RT_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
+#define CAR_LANGUAGE "/fs/ram3/nbt-aa-language"   // iDrive's language, from the plugin: "pt-PT 17"
 #define APP_NAME "iDrive"
 #define VENDOR_NAME "BMW"
 
@@ -218,19 +219,6 @@ bool unpack(const Str& exe) {
 struct Language { Str stem, name, nativeName; };
 Map g_texts;
 
-void loadLanguage() {
-    g_texts.clear();
-    std::vector<Str> files(1, WEBUI);
-    for (const char* const* f = kFeatures; *f; ++f) files.push_back(*f);
-    for (size_t i = 0; i < files.size(); ++i) {
-        Str s;
-        Map m;
-        const Str path = g_root + "/lang/" + g_conf.language + "/" + files[i] + ".json";
-        if (!readFile(path, &s)) continue;   // English: the texts are their own keys
-        if (!web::Json::parse(s, &m)) { say("language: %s is no valid JSON", path.c_str()); continue; }
-        for (Map::const_iterator t = m.begin(); t != m.end(); ++t) g_texts[t->first] = t->second;
-    }
-}
 Str tr(const Str& key, const char* dflt = 0) {
     Map::const_iterator i = g_texts.find(key);
     return i != g_texts.end() ? i->second : dflt ? Str(dflt) : key;
@@ -255,6 +243,36 @@ bool knownLanguage(const Str& stem) {
     const std::vector<Language> l = languages();
     for (size_t i = 0; i < l.size(); ++i) if (l[i].stem == stem) return true;
     return false;
+}
+Str g_language;   // the one in g_texts
+Str shownLanguage() {   // remote.conf's; with "auto" iDrive's (conf::language)
+    Str car;
+    std::vector<Str> folders;
+    if (g_conf.language == "auto") {
+        readFile(settings::g_top + Str(CAR_LANGUAGE), &car);
+        const std::vector<Language> l = languages();
+        for (size_t i = 0; i < l.size(); ++i) folders.push_back(l[i].stem);
+    }
+    return conf::language(g_conf.language, car, folders);
+}
+void loadLanguage() {
+    g_texts.clear();
+    g_language = shownLanguage();
+    std::vector<Str> files(1, WEBUI);
+    for (const char* const* f = kFeatures; *f; ++f) files.push_back(*f);
+    for (size_t i = 0; i < files.size(); ++i) {
+        Str s;
+        Map m;
+        const Str path = g_root + "/lang/" + g_language + "/" + files[i] + ".json";
+        if (!readFile(path, &s)) continue;   // English: the texts are their own keys
+        if (!web::Json::parse(s, &m)) { say("language: %s is no valid JSON", path.c_str()); continue; }
+        for (Map::const_iterator t = m.begin(); t != m.end(); ++t) g_texts[t->first] = t->second;
+    }
+}
+void followCar() {   // with "auto": iDrive's changed
+    if (g_conf.language != "auto" || shownLanguage() == g_language) return;
+    loadLanguage();
+    say("language: iDrive's, now %s", g_language.c_str());
 }
 
 // ---- the picture -----------------------------------------------------------------------------------------------------
@@ -1468,6 +1486,7 @@ Str uptime() {
     return b;
 }
 Str pageHtml() {
+    followCar();
     const Str www = g_root + "/wwwroot/";
     Str html, navs, tabs, s;
     addFile(www + "default.html", &html);
@@ -1490,13 +1509,17 @@ Str pageHtml() {
     t["_streamAddress"] = g_conf.stream;
     t["_additionalStylesheets"] = "<link rel=\"stylesheet\" href=\"/static/joystick.css\" />\n    <link rel=\"stylesheet\" href=\"/static/xterm.css\" />\n    <link rel=\"stylesheet\" href=\"/static/leaflet/leaflet.css\" />";
     t["_additionalScripts"] = "<script type=\"text/javascript\" src=\"/static/xterm.js\"></script>\n    <script type=\"text/javascript\" src=\"/static/addon-fit.js\"></script>\n    <script type=\"text/javascript\" src=\"/static/leaflet/leaflet.js\"></script>";
-    Str options;
+    Str options, shown = g_language;
     const std::vector<Language> l = languages();
-    for (int sel = 1; sel >= 0; --sel)   // the one in use first
+    for (size_t i = 0; i < l.size(); ++i) if (l[i].stem == g_language) shown = l[i].nativeName;
+    for (int sel = 1; sel >= 0; --sel) {   // the one in use first
+        if (sel == (g_conf.language == "auto"))
+            options += Str("<option value=\"auto\"") + (sel ? " selected" : "") + ">" + tr("iDrive's language") + " - " + shown + "</option>";
         for (size_t i = 0; i < l.size(); ++i)
             if ((l[i].stem == g_conf.language) == (sel == 1))
                 options += "<option value=\"" + l[i].stem + "\"" + (sel ? " selected" : "") + ">" + l[i].nativeName + " - " +
                            l[i].name + "</option>";
+    }
     t["_languageOptions"] = options;
     addKeys(&t);
     addTexts(&t);
@@ -1505,6 +1528,7 @@ Str pageHtml() {
     return web::replaceTokens(html, t);
 }
 Str pageScript() {
+    followCar();
     const Str www = g_root + "/wwwroot/static/";
     Str js, code;
     addFile(www + "index.js", &js);
@@ -1565,7 +1589,7 @@ void post(Conn* c, const web::Request& r) {
         else { g_conf.password = now; say("web: %s changed the password", c->peer.c_str()); }
         redirect(c, back("password", msg));
     } else if (r.path == "/language") {
-        if (!knownLanguage(f["language"]) || !saveSetting("language", f["language"])) {
+        if ((f["language"] != "auto" && !knownLanguage(f["language"])) || !saveSetting("language", f["language"])) {
             redirect(c, back("language", "An error has occured while saving your changes. Please try again later."));
             return;
         }

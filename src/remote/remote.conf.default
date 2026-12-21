@@ -6,7 +6,7 @@
 # port      1 to 65535; on the diagnostic (ENET) network the car lets in only 80 and 8000 of the usual web ports
 # bind      the address it listens on (0.0.0.0: all of the car's)
 # user      the login; password  its password
-# language  a folder of lang/ (en-US, ro-RO)
+# language  auto: iDrive's language when lang/ has it, else English; or a folder of lang/ (en-US, ro-RO, pt-PT, fr-FR, et-EE)
 # stream    the picture's name: http://<car>:<port>/stream/<stream>
 # fps       pictures a second while a page is open (0.1 to 30); max_fps  the most a page may choose, and after a key
 # stats_ms  how often the Statistics page is refreshed (250 to 60000 ms)
@@ -16,7 +16,7 @@ port=8000
 bind=0.0.0.0
 user=admin
 password=admin
-language=en-US
+language=auto
 stream=idrive
 fps=1
 max_fps=30

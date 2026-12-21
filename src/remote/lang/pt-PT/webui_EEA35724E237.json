@@ -17,6 +17,7 @@
 	"New Password": "Nova palavra-passe",
 	"Confirm New Password": "Confirmar nova palavra-passe",
 	"Display the user interface in the following language:": "Mostrar a interface no seguinte idioma:",
+	"iDrive's language": "Idioma do iDrive",
 	"The supplied current password does not match the current password of the system. Double check your input and try again.": "A palavra-passe atual indicada não corresponde à palavra-passe atual do sistema. Verifique os dados e tente novamente.",
 	"The supplied new password and confirmation password do not match. Double check your input and try again.": "A nova palavra-passe e a confirmação não coincidem. Verifique os dados e tente novamente.",
 	"The new password needs 1 to 64 printable characters.": "A nova palavra-passe precisa de 1 a 64 caracteres imprimíveis.",
