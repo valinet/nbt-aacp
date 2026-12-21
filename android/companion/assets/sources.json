@@ -1,0 +1,18 @@
+[
+  {
+    "repo": "valinet/nbt-aacp",
+    "preview": false,
+    "en": "Official AACP",
+    "de": "Offizielles AACP"
+  },
+  {
+    "repo": "JayJay3071/nbt-android-auto",
+    "preview": true,
+    "en": "JayJay's fork",
+    "de": "JayJays Fork",
+    "subtitle": {
+      "en": "Community fork · tested on F07 / 6WB",
+      "de": "Community-Fork · getestet auf F07 / 6WB"
+    }
+  }
+]

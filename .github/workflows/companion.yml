@@ -1,0 +1,62 @@
+# Builds a test APK only. A maintainer signs release builds separately.
+name: companion
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android/companion/**'
+      - '.github/workflows/companion.yml'
+      - 'installer/*.py'
+  pull_request:
+    paths:
+      - 'android/companion/**'
+      - '.github/workflows/companion.yml'
+      - 'installer/*.py'
+
+permissions:
+  contents: read
+
+jobs:
+  companion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: android/companion
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android build tools and Java dependencies
+        run: |
+          # yes exits on SIGPIPE once sdkmanager has all the answers it needs.
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar" >> "$GITHUB_ENV"
+          echo "BT=$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_ENV"
+          echo "SDK=$RUNNER_TEMP/companion" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/companion"
+          cd "$RUNNER_TEMP/companion"
+          base=https://repo.maven.apache.org/maven2
+          curl --fail --silent --show-error "$base/com/github/mwiede/jsch/2.28.9/jsch-2.28.9.jar" -o jsch.jar
+          curl --fail --silent --show-error "$base/org/json/json/20250517/json-20250517.jar" -o json.jar
+          echo 'c474d2eaebc8b7d9ff019d9bec37ede5d8d9a102ceae5fcec39b79cee0402c98  jsch.jar' | sha256sum -c -
+      - name: Test installer and interface
+        run: |
+          ./build-host.sh
+          npm install --prefix "$SDK" --no-save playwright-core@1.56.1
+          chrome="$(command -v google-chrome || command -v chromium)"
+          NODE_PATH="$SDK/node_modules" CHROMIUM="$chrome" ./test-ui.sh
+      - name: Build and verify a locally signed APK
+        run: ./build-apk.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: AACP-Companion-test
+          path: android/companion/build/AACP-Companion-test.apk
+          if-no-files-found: error
