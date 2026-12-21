@@ -1950,23 +1950,69 @@ static void vol_draw(int level, int max, int muted, int type)
     }
 }
 
+static uint8_t g_fps_px[FPS_W * FPS_H];
+static int fps_x(void);
+static int fps_y(void);
+static void notice_on_top(void);
+
+/* Repaint only the part of a lower layer touched by the previous volume rectangle. */
+static void vol_restore(int x, int y, int w, int h, const uint8_t* src)
+{
+    const int left = x > g_vol.drawn_x ? x : g_vol.drawn_x;
+    const int top = y > g_vol.drawn_y ? y : g_vol.drawn_y;
+    const int right = x + w < g_vol.drawn_x + g_vol.drawn_w ? x + w : g_vol.drawn_x + g_vol.drawn_w;
+    const int bottom = y + h < g_vol.drawn_y + g_vol.drawn_h ? y + h : g_vol.drawn_y + g_vol.drawn_h;
+    for (int row = top; right > left && row < bottom; ++row)
+        sub_put(left, row, right - left, 1, src + (row - y) * w + (left - x));
+}
+
+static void vol_wipe(void)
+{
+    if (!g_sub.vol_in)
+        return;
+    sub_put(g_vol.drawn_x, g_vol.drawn_y, g_vol.drawn_w, g_vol.drawn_h, 0);
+    if (g_sub.box_in)
+        vol_restore(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.last);
+    if (g_sub.fps_in)
+        vol_restore(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    g_sub.vol_in = 0;
+}
+
+/* Lay non-zero volume pixels over whatever lower layers already occupy the rectangle. */
+static void vol_blit(int x, int y, int w, int h, const uint8_t* src)
+{
+    for (int row = 0; row < h; ++row) {
+        const int fy = y + row;
+        if (fy < 0 || fy >= g_sub.fh)
+            continue;
+        for (int col = 0; col < w; ++col) {
+            const int fx = x + col;
+            const uint8_t p = src[row * w + col];
+            if (p && fx >= 0 && fx < g_sub.fw)
+                g_sub.frame[(size_t)fy * g_sub.fw + fx] = p;
+        }
+    }
+    g_sub.upload = 1;
+}
+
 static void vol_clear(void)
 {
-    if (g_sub.vol_in) {
-        sub_put(g_vol.drawn_x, g_vol.drawn_y, g_vol.drawn_w, g_vol.drawn_h, 0);
-        g_sub.vol_in = 0;
-    }
+    const int was = g_sub.vol_in;
+    vol_wipe();
     g_vol.fade = 0;
     g_vol.last_alpha = 0;
+    if (was)
+        notice_on_top();
 }
 
 static void vol_put_rect(int x, int y, int w, int h, const uint8_t* src, int alpha15)
 {
-    if (g_sub.vol_in)
-        sub_put(g_vol.drawn_x, g_vol.drawn_y, g_vol.drawn_w, g_vol.drawn_h, 0);
+    const int was = g_sub.vol_in;
+    vol_wipe();
     if (alpha15 <= 0) {
-        g_sub.vol_in = 0;
         g_vol.last_alpha = 0;
+        if (was)
+            notice_on_top();
         return;
     }
     const uint8_t* ptr = src;
@@ -1978,7 +2024,7 @@ static void vol_put_rect(int x, int y, int w, int h, const uint8_t* src, int alp
         }
         ptr = g_vol_faded;
     }
-    sub_put(x, y, w, h, ptr);
+    vol_blit(x, y, w, h, ptr);
     g_vol.drawn_x = x;
     g_vol.drawn_y = y;
     g_vol.drawn_w = w;
@@ -2152,7 +2198,9 @@ static void vol_policy(long long now)
                 const int a = (g_vol_px[i] >> 4) * keep / VOL_FADE_STEPS;
                 g_vol_faded[i] = a ? (uint8_t)(a << 4 | (g_vol_px[i] & 15)) : 0;
             }
-            sub_put(g_vol.drawn_x, g_vol.drawn_y, VOL_W, VOL_H, g_vol_faded);
+            vol_wipe();
+            vol_blit(g_vol.drawn_x, g_vol.drawn_y, VOL_W, VOL_H, g_vol_faded);
+            g_sub.vol_in = 1;
             g_vol.last_alpha = 15 * keep / VOL_FADE_STEPS;
             if (g_notice_started)
                 notice_on_top();
@@ -2166,7 +2214,6 @@ static void vol_policy(long long now)
  * (repeats of the last picture not counted), updated every second. Off: nothing is drawn or uploaded, only the flag is
  * looked at once a second (settings_poll). Same subpicture as the box (full width only): opaque black (user 2026-11-27: readable over any picture), the
  * volume popup's outline and text colours. */
-static uint8_t g_fps_px[FPS_W * FPS_H];
 
 /* coverage (of 16, 4 x 4 samples) of a w x h rectangle with corners of radius r, inset px inside it */
 static int round_cover(int col, int row, int w, int h, double r0, double inset)
