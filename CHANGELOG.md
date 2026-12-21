@@ -6,7 +6,7 @@ Settings > About shows it for each slot.
 
 ## Unreleased (fork valinet/nbt-android-auto)
 
-- Android Auto per-frame receive lines and hex dumps require persistent session logging. Normal session diagnostics stay in the RAM log: host.
+- Android Auto per-frame receive lines and hex dumps are also throttled on channels 0, 8 and 10 after the first 30 frames per channel (every 300th frame thereafter; `NBT_VERBOSE=1` logs all), cutting both RAM and persistent session logs while keeping handshake frames: host.
 
 ### In short: what test/next has that the release 2026.12.14.48 does not
 

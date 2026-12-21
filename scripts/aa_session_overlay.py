@@ -19,18 +19,9 @@ def harden_session(source):
     cryptor_.cleanup();
     enum Phase { AwaitVersion, Handshaking, Ready };
     Phase phase = AwaitVersion;''')
-    # boot.sh exports this only when persistent session logging is enabled.
-    if '#include <cstdlib>' not in source:
-        source = '#include <cstdlib>\n' + source
-    replace('    Phase phase = AwaitVersion;', """    Phase phase = AwaitVersion;
-    const char* logDir = std::getenv("NBT_AA_LOG_DIR");
-    const bool sessionLogs = logDir && *logDir;""")
-    for line in ('[AASession] Frame RX (EXTENDED FIRST):', '[AASession] Frame RX:'):
-        old = 'if (logit) printf("' + line
-        replace(old, old.replace('if (logit)', 'if (sessionLogs && logit)'))
-    replace('if (logit) {\n                printf("            Data: ");',
-            'if (sessionLogs && logit && phase == Ready && (channel == 1 || channel == 6 || channel == 7 || channel == 14)) {\n'
-            '                printf("            Data: ");')
+    replace('''            if (!verbose && (channel == 6 || channel == 9 || channel == 12 || channel == 14 ||
+                             channel == AA_CH_SYSTEM_AUDIO)) {''', '''            if (!verbose && (channel == 0 || channel == 6 || channel == 8 || channel == 9 || channel == 10 ||
+                             channel == 12 || channel == 14 || channel == AA_CH_SYSTEM_AUDIO)) {''')
     replace('        noteRx(channel, flags, length);', '''        if (channel >= 32 || length == 0 || ((flags & 0x08) && phase != Ready)) {
             printf("[AASession] Invalid channel, empty frame or premature encryption.\\n");
             break;
