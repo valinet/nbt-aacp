@@ -25,5 +25,6 @@
 	"Reboot the head unit?": "Reiniciar a unidade principal?",
 	"The system is now rebooting. Refresh the page after approximately 1 minute.": "O sistema está a reiniciar. Atualize a página daqui a cerca de 1 minuto.",
 	"The head unit could not be rebooted.": "Não foi possível reiniciar a unidade principal.",
-	"The connection ended before the head unit answered. If it does not restart now, try again.": "A ligação terminou antes de a unidade principal responder. Se não reiniciar agora, tente novamente."
+	"The connection ended before the head unit answered. If it does not restart now, try again.": "A ligação terminou antes de a unidade principal responder. Se não reiniciar agora, tente novamente.",
+	"Cancel": "Cancelar"
 }

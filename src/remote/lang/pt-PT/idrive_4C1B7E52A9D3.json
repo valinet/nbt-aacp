@@ -35,5 +35,12 @@
 	"The car's volume down": "Baixar o volume do carro",
 	"The car's volume up": "Subir o volume do carro",
 	"Phone": "Telemóvel",
-	"muted": "sem som"
+	"muted": "sem som",
+	"The instrument cluster as nbt_cluster and nbt_knob draw it (simulated: the car's own gauges and signs are not known)": "O quadrante de instrumentos tal como o nbt_cluster e o nbt_knob o desenham (simulado: os mostradores e sinais do próprio carro não são conhecidos)",
+	"Nothing from us in the cluster": "Nada nosso no quadrante",
+	"The steering wheel's roller": "O rolo do volante",
+	"Roller up": "Rolo para cima",
+	"Roller down": "Rolo para baixo",
+	"Roller push (hold: long push)": "Premir o rolo (manter: pressão longa)",
+	"The steering wheel's PHONE: our phone list (CarPlay, Bluetooth off), or answer / end the iPhone's call": "O botão PHONE do volante: a nossa lista do telemóvel (CarPlay, Bluetooth desligado), ou atender / terminar a chamada do iPhone"
 }
