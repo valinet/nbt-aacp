@@ -28,6 +28,7 @@
 #include "pdc_state.hpp"
 #include "vehicle_feed.hpp"
 #include "night_lights.hpp"
+#include "lang_map.hpp"
 #include "dr_page.hpp"
 #include "oe_probe.hpp"
 #include "oe_audio_probe.hpp"
@@ -942,6 +943,29 @@ template<int I> bool onGps(void*,const bmw::BasicString<unsigned short>& v){
     return true;
 }
 bool (*const kGpsFns[2])(void*,const bmw::BasicString<unsigned short>&)={&onGps<0>,&onGps<1>};
+// CDS vehicle.language (id 83, BimmerGestalt IDriveConnectKit): value '{"language":<n>}', the iDrive-selected language.
+// HmiMain3D already picks the plugin's TextDB file by this language on its own (make_aa_entry_resources.py, manifest
+// TextDBFile), so the menus follow iDrive with no code here; this handler only exposes the value to the plugin's other
+// parts (the web remote, the native overlays) in /fs/ram3/nbt-aa-language as "<tag> <n>". Some NBTs lack a property
+// (vehicle.dayNightChangeOver answers '{"error":400}' here, aa_entry_plugin.cpp): then the value has no "language"
+// number, nothing is written and the consumers keep their default (en-US). Event-driven: the first value comes on
+// subscribe and any change in iDrive fires it again, so no polling.
+// the value -> BCP-47 tag map is lang_map.hpp (shared, host-tested)
+bool onLanguage(void*,const bmw::BasicString<unsigned short>& v){
+    static int last=-1;
+    char text[160];cdsText(v,text,sizeof(text));
+    double n;
+    if(!cdsNum(text,"language",&n)){plog("CDS vehicle.language: no language number in the value (property may be absent on this NBT)",0);return true;}
+    const int value=(int)n;
+    if(value==last)return true;
+    last=value;
+    const char* tag=langmap::tag(value);
+    char line[160];snprintf(line,sizeof(line),"CDS vehicle.language = %d (%s)",value,tag?tag:"unmapped");plog(line,0);
+    if(!tag)return true;   // an unknown number: keep the consumers' default rather than write a wrong tag
+    const int fd=open("/fs/ram3/nbt-aa-language.new",O_WRONLY|O_CREAT|O_TRUNC,0644);
+    if(fd>=0){char b[32];const int l=snprintf(b,sizeof(b),"%s %d\n",tag,value);write(fd,b,(size_t)l);close(fd);rename("/fs/ram3/nbt-aa-language.new","/fs/ram3/nbt-aa-language");}
+    return true;
+}
 // once, 30 s after the subscription: which of the car data the location uses answered (names only, never a position)
 class CdsGpsReport : public bmw::Runnable {
 public:
@@ -970,6 +994,8 @@ public:
         bmw::CdsDelegate dv={app,&onVin};
         bmw::BasicString<char> dm("driving.mode");
         bmw::CdsDelegate ddm={app,&onDriveMode};
+        bmw::BasicString<char> lg("vehicle.language");
+        bmw::CdsDelegate dl={app,&onLanguage};
         g_gpsOn=flagSet(kFlagCarGps);   // before the handlers: the first values may come at once
         g_parkLightsOn=choiceGet(kChoices[kSchemeChoice])==kSchemeParking;   // once: unsubscribe() follows it
         nightlights::clear(g_lights);
@@ -981,6 +1007,7 @@ public:
         app->cdsAddPropertyChangedEventHandler(hd,0,dh);
         app->cdsAddPropertyChangedEventHandler(vn,0,dv);
         app->cdsAddPropertyChangedEventHandler(dm,0,ddm);
+        app->cdsAddPropertyChangedEventHandler(lg,0,dl);
         for(int i=0;i<kTrips;++i){
             bmw::BasicString<char> t(kTripNames[i]);
             bmw::CdsDelegate dt={app,kTripFns[i]};
@@ -998,7 +1025,7 @@ public:
         }
         registered=true;
         if(g_gpsOn)app->post(&g_gpsReport,30000);
-        plog("CDS handlers for driving.gear, sensors.PDCStatus, controls.headlights, communication.currentCallInfo, driving.keyPosition, hmi.display, vehicle.VIN and the trip computer registered",0);
+        plog("CDS handlers for driving.gear, sensors.PDCStatus, controls.headlights, communication.currentCallInfo, driving.keyPosition, hmi.display, vehicle.VIN, vehicle.language and the trip computer registered",0);
         if(g_gpsOn)plog("CDS handlers for the car's GPS registered (car-gps-on)",0);
         if(g_parkLightsOn)plog("CDS handler for controls.lights registered (color-scheme auto-parking)",0);
     }
@@ -1014,6 +1041,7 @@ public:
         app->cdsRemovePropertyChangedEventHandler(kp);
         app->cdsRemovePropertyChangedEventHandler(hd);
         bmw::BasicString<char> vn("vehicle.VIN");app->cdsRemovePropertyChangedEventHandler(vn);
+        bmw::BasicString<char> lg("vehicle.language");app->cdsRemovePropertyChangedEventHandler(lg);
         for(int i=0;i<kTrips;++i){
             bmw::BasicString<char> t(kTripNames[i]);
             app->cdsRemovePropertyChangedEventHandler(t);
