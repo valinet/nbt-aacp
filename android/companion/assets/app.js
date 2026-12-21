@@ -81,6 +81,7 @@ function home() {
     <div class="stack slotGroup"><h2 class="homeTitle">${t('AACP slots','AACP-Slots')}</h2><div class="slots">${card('a')}${card('b')}</div></div>
     <div class="call">
     ${issue?.code==='changed'||issue?.code==='login'?problem():''}
+    ${!unit&&issue?.portBusy?`<p class="warn" role="alert">${t('Another app, such as Kern, is using the USB link. Close it, then tap Retry.','Eine andere App wie Kern nutzt die USB-Verbindung. Schließe sie und tippe auf „Erneut versuchen“.')}</p>`:''}
     ${!unit&&!busy?button('connect',labels().retry,'secondary','refresh')+button('help',t('Why can’t I connect?','Warum klappt die Verbindung nicht?'),'text'):''}
     ${expected && unit ? tracking():''}
     ${update()}

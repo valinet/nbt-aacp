@@ -30,14 +30,26 @@ public final class Integration {
                 return saved;
             }
         };
-        try (CompanionApi api = new CompanionApi(Path.of(args[1]), pins)) {
+        CompanionApi client;
+        try (UsbLink owner = new UsbLink(UsbLink.PORT)) {
+            assert owner.port() == UsbLink.PORT;
+            client = new CompanionApi(Path.of(args[1]), pins);
+            assert client.usbState() == CompanionApi.UsbState.PORT_BUSY;
+        }
+        try (CompanionApi api = client) {
             for (int i=2; i<4; i++) {
                 CompanionApi.Transport via = api.connect("127.0.0.1", Integer.parseInt(args[i]),
                         "fixture".toCharArray(), (h,p,f) -> true, null);
+                assert api.usbState() != CompanionApi.UsbState.PORT_BUSY;
                 assert via == (i==2 ? CompanionApi.Transport.NETWORK : CompanionApi.Transport.USB);
                 assert api.slots().target.equals("b");
                 System.out.println("SSH race and slot reads passed via " + via);
             }
         }
+        assert client.usbState() == CompanionApi.UsbState.OFF;
+        try (UsbLink next = new UsbLink(UsbLink.PORT)) {
+            assert next.port() == UsbLink.PORT;
+        }
+        System.out.println("Busy USB port, retry and listener cleanup passed");
     }
 }

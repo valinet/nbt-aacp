@@ -40,8 +40,11 @@ final class Releases {
             JSONArray assets = json.getJSONArray("assets");
             for (int i=0; i<assets.length(); i++) {
                 JSONObject file = assets.getJSONObject(i);
-                String leaf = file.getString("name");
-                if (leaf.endsWith("-python.zip")) zip = file;
+                String leaf = file.getString("name"), low = leaf.toLowerCase(java.util.Locale.ROOT);
+                // Upstream: NBT-AndroidAuto-Installer-<v>-python.zip. Forks vary (e.g. NBT-AndroidAuto-Python-<v>.zip).
+                if (low.endsWith(".zip") && low.contains("python") &&
+                        (zip == null || (low.endsWith("-python.zip") && !zip.getString("name").toLowerCase(java.util.Locale.ROOT).endsWith("-python.zip"))))
+                    zip = file;
                 if (leaf.equals("SHA256SUMS.txt")) sha = file;
             }
             if (zip == null || sha == null) throw new IOException("Missing release assets.");
@@ -60,7 +63,13 @@ final class Releases {
         JSONObject previous = path.equals(cache.optString("path")) ? cache.optJSONObject("release") : null;
         if (waitUntil() > now) throw new IOException("GitHub rate limit.");
         if (!force && previous != null && cache.optLong("next") > now) return new Release(previous);
-        HttpURLConnection http = open(new URL(path), true, previous == null ? "" : cache.optString("etag"));
+        HttpURLConnection http;
+        try { http = open(new URL(path), true, previous == null ? "" : cache.optString("etag")); }
+        catch (IOException e) {
+            if (!preview && "GitHub HTTP 404".equals(e.getMessage()))
+                throw new IOException("No stable release found. If this source only publishes pre-releases, turn on Include pre-releases.");
+            throw e;
+        }
         try {
             JSONObject item = previous;
             if (http.getResponseCode() != 304) {

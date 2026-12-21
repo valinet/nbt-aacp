@@ -52,6 +52,22 @@ final class ReleaseTests {
         responses.add(new Fake(new URL("https://api.github.com/repos/user/repo/releases"),200,
                 Installer.ascii("[{'draft':true}," + release.replace("v2","v3-beta") + "]")));
         assert client.check("user/repo",true,true).version.equals("3-beta");
+        // Fork naming (JayJay3071-style) and an .exe beside it: the Python ZIP is picked.
+        String fork = "{'tag_name':'2026.12.14','prerelease':true,'assets':[" +
+                "{'name':'NBT-AndroidAuto-Windows-2026.12.14.exe','size':5,'browser_download_url':'https://github.com/exe'}," +
+                "{'name':'NBT-AndroidAuto-Python-2026.12.14.zip','size':" + zip.length + ",'browser_download_url':'https://github.com/fork'}," +
+                "{'name':'SHA256SUMS.txt','browser_download_url':'https://github.com/sums'}]}";
+        Releases.Release forked = new Releases.Release(new JSONObject(fork));
+        assert forked.name.equals("NBT-AndroidAuto-Python-2026.12.14.zip") && forked.url.endsWith("/fork") : forked.name;
+        // Upstream naming wins when both kinds exist.
+        Releases.Release both = new Releases.Release(new JSONObject(fork.replace("'assets':[",
+                "'assets':[{'name':'x-python.zip','size':1,'browser_download_url':'https://github.com/up'},")));
+        assert both.name.equals("x-python.zip");
+        // Pre-release-only source with pre-releases off: /latest is 404, the message says what to do.
+        responses.add(new Fake(new URL("https://api.github.com/repos/fork/only-pre/releases/latest"),404,Exec.EMPTY));
+        reject(() -> client.check("fork/only-pre",false,true),"turn on Include pre-releases");
+        responses.add(new Fake(new URL("https://api.github.com/repos/fork/only-pre/releases"),200,Installer.ascii("[" + fork + "]")));
+        assert client.check("fork/only-pre",true,true).version.equals("2026.12.14");
         reject(() -> client.check(Releases.DEFAULT,false,true),"Offline");
         Path temp = Files.createDirectory(root.resolve("downloads"));
         try (CompanionApi api = new CompanionApi(temp,new CompanionApi.PinStore() {

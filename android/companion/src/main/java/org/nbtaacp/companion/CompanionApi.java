@@ -58,8 +58,7 @@ public final class CompanionApi implements AutoCloseable {
 
     private final Path cache;
     private final PinStore pins;
-    private final UsbLink usb;
-    private final UsbState offState;
+    private UsbLink usb;
     private Operation active;
     private boolean closed;
     private ReleaseZip release;
@@ -70,19 +69,24 @@ public final class CompanionApi implements AutoCloseable {
     public CompanionApi(Path cache, PinStore pins) throws IOException {
         this.cache = Files.createDirectories(cache);
         this.pins = Objects.requireNonNull(pins);
-        UsbLink listener;
-        try {
-            listener = new UsbLink(UsbLink.PORT);
-        } catch (IOException e) {
-            listener = null;
+        listener();
+    }
+
+    // Another app may own the loopback port at launch. Retry the bind on each connection attempt.
+    private synchronized UsbLink listener() {
+        if (!closed && usb == null) {
+            try {
+                usb = new UsbLink(UsbLink.PORT);
+            } catch (IOException busy) {
+                return null;
+            }
         }
-        usb = listener;
-        offState = listener == null ? UsbState.PORT_BUSY : UsbState.OFF;
+        return usb;
     }
 
     public synchronized UsbState usbState() {
         if (closed) return UsbState.OFF;
-        return usb == null ? offState : usb.state();
+        return usb == null ? UsbState.PORT_BUSY : usb.state();
     }
 
     /** Takes ownership of the input streams. Optionally select SHA256SUMS.txt beside the original ZIP. */
@@ -141,7 +145,7 @@ public final class CompanionApi implements AutoCloseable {
         try {
             return perform(progress, op -> {
                 closeSession();
-                ConnectionRace winner = new ConnectionRace(networkOnly ? null : usb, endpoint, port, copy,
+                ConnectionRace winner = new ConnectionRace(networkOnly ? null : listener(), endpoint, port, copy,
                         pins, trust, routes, op);
                 ssh = winner.session;
                 route = winner.route;

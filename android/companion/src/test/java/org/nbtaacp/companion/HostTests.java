@@ -260,7 +260,7 @@ public final class HostTests {
             }
             try (Socket bad = dial(link); Socket standby = dial(link)) {
                 bad.getOutputStream().write(Installer.ascii("USBLINK1 old\n"));
-                standby.getOutputStream().write(Installer.ascii("USBLINK1 host\n"));
+                standby.getOutputStream().write(Installer.ascii("KERNLINK1 kern-helper\n")); // Refined/Kern helper
                 bad.setSoTimeout(3000);
                 standby.setSoTimeout(3000);
                 FutureTask<Void> fake = start(() -> {
@@ -308,7 +308,7 @@ public final class HostTests {
             cancelled.cancel();
             waiting.get(1, TimeUnit.SECONDS);
         }
-        System.out.println("USB loopback checks passed (greeting, standby, reconnect, raw stream, timeout, cancel)");
+        System.out.println("USB loopback checks passed (greeting, KERNLINK1, standby, reconnect, raw stream, timeout, cancel)");
     }
 
     private void keys() throws Exception {

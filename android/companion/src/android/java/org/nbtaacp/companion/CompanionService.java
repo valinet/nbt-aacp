@@ -163,7 +163,8 @@ public final class CompanionService extends Service implements CompanionApi.PinS
                 if (!Set.of("download","zip","sums").contains(action) && api != null) {
                     try { api.disconnect(null); } catch (IOException ignored) {}
                 }
-                send(object("type","error","action",action,"code",code,"detail",detail,"commit",committed));
+                send(object("type","error","action",action,"code",code,"detail",detail,"commit",committed,
+                        "portBusy",api != null && api.usbState() == CompanionApi.UsbState.PORT_BUSY));
             } finally {
                 if (job) main.post(() -> {
                     writing = false;

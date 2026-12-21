@@ -19,6 +19,8 @@ final class UsbLink implements AutoCloseable {
     private static final int MAX_IDLE = 2;
     private static final long RECONNECT_MS = 15_000;
     private static final String GREETING = "USBLINK1 ";
+    /** Builds that carry Kern's helper (e.g. the Refined fork) greet with KERNLINK1; the claim protocol is identical. */
+    private static final String KERN_GREETING = "KERNLINK1 ";
 
     private final Object lock = new Object();
     private final Deque<Socket> idle = new ArrayDeque<>();
@@ -135,7 +137,7 @@ final class UsbLink implements AutoCloseable {
             try {
                 socket.setTcpNoDelay(true);
                 String line = greeting(socket);
-                if (line == null || !line.startsWith(GREETING)) continue;
+                if (line == null || !(line.startsWith(GREETING) || line.startsWith(KERN_GREETING))) continue;
                 synchronized (lock) {
                     if (closed) return;
                     pending.remove(socket);

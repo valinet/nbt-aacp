@@ -42,7 +42,11 @@ async function run(){
     }
     await emit({type:'error',action:'refresh',code:'refresh',detail:'Timeout'})
     await has('Not connected');await click('help');await has('USB debugging');await click('close')
+    await emit({type:'error',action:'connect',code:'connect',portBusy:true,detail:'Port in use'})
+    await has('Kern, is using the USB link')
     await click('connect');await sent('connect');await emit(state)
+    assert.ok(!(await page.locator('body').innerText()).includes('Kern, is using the USB link'))
+    console.log('Busy USB port, retry and recovery passed')
     for(const [health,label] of Object.entries({EMPTY:'Empty',TESTING:'Testing',BROKEN:'Broken',READY:'Ready',PROVEN:'Proven'})){
       await emit({...state,b:{health,version:health==='EMPTY'?'':'2026.12.10.32'}})
       await has(label)
@@ -92,6 +96,9 @@ async function run(){
     await shot('german-light')
     await page.setViewportSize({width:844,height:390});await fits();await shot('landscape')
     await page.setViewportSize({width:320,height:650});await fits()
+    await emit({type:'error',action:'connect',code:'connect',portBusy:true})
+    await has('Kern nutzt die USB-Verbindung');await has('tippe auf „Erneut versuchen“')
+    await emit(state)
     await click('settings');await page.selectOption('#lang','en');await page.selectOption('#theme','dark')
     await click('home');await emit({...state,route:'Wi-Fi'});await click('more')
     await click('switch');await click('yes-switch');await sent('switch','b')
