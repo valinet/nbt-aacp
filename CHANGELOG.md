@@ -13,6 +13,14 @@ working in a car, **host** = tested on a PC only, **simulated** = drawn by the c
 photos of an F10's 6WB and HUD; neither was driven. Everything marked "off by default" changes nothing until it is
 switched on.
 
+**Side cameras and night vision over CarPlay / Android Auto** (branch fix/camera-reboot-carplay,
+[docs](docs/DECODER.md) "Side cameras, night vision and our stream"; valinet/nbt-aacp discussion 120,
+JayJay3071/nbt-android-auto issues 168 and 204)
+
+- Our video stream is handed back while a side camera or night vision is open, so their picture stays and the head
+  unit does not reset; a new stream 1 s after our page is back, in R too: host.
+- The stream is closed in the car's own order (flush first) and set up again in the same program: host.
+
 **Wireless CarPlay without a bridge board** ([docs](docs/WIRELESS-LOCAL-WIFI.md); the head unit must be coded `BTAS_IAP`)
 
 - With a USB Wi-Fi stick in the car's USB port. TP-Link Archer T2U (RTL8821AU): car. Archer T3U and Mercusys MA30N

@@ -30,6 +30,10 @@ static inline int sn_readback_on(void) { return access(SN_READBACK_OFF, F_OK) !=
 #define PDC_FILE "/fs/ram3/nbt-aa-pdc"
 #define GEAR_REVERSE 2
 #define PDC_ON 1
+/* written by the HMI plugin: a side camera or night vision is open (exists while it is: nbt_camera_side.h) */
+#define CAMERA_FILE "/fs/ram3/nbt-aa-camera"
+/* written by the HMI plugin: CDS sensors.PDCStatus as the car sent it (PDC_FILE also gets the plugin's own 1 and 2) */
+#define PDC_CAR_FILE "/fs/ram3/nbt-aa-pdc-car"
 /* cp_screen -> nbt_decoder's FIFO, before a key frame read while the CarPlay page is hidden: that access unit goes to
  * the reader alone (sn_post), never to the hardware decoder. A NAL unit of type 31 with nothing after its header: the
  * type is unspecified in H.264 and unused by RTP (RFC 6184), so no encoder writes it; FFmpeg would skip it. */
@@ -61,7 +65,7 @@ static inline int car_value(const char* path)
 static inline int sn_cp_camera(void)
 {
     const int g = car_value(GEAR_FILE), p = car_value(PDC_FILE);
-    return g < 0 || p < 0 || g == GEAR_REVERSE || p == PDC_ON;
+    return g < 0 || p < 0 || g == GEAR_REVERSE || p == PDC_ON || access(CAMERA_FILE, F_OK) == 0;
 }
 
 /* nav.state is another source's guidance, at most 15 s old (as nbt_cluster counts) */

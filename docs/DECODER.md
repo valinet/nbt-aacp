@@ -95,6 +95,53 @@ reverse.
 
 `nbt_decoder --bench FILE` decodes a recorded stream as fast as possible and prints the rate, without the display.
 
+**Side cameras, night vision and our stream** (`nbt_camera_side.h`, host test `test_camera_side_host.c`; not
+car-tested on this branch). iDrive turns on the window server's frame watchdog for a camera's window (`setWatchdog ...
+window=1052 ... enabled=1`): while a stream of ours exists, even hidden, theirs is not the driving stream
+(`drivingStream 0`), the watchdog counts errors (`checkWatchdog ... ERROR`, `WatchdogInfo::nextError`) and the camera's
+picture goes black. Car logs show it for the side cameras in the front bumper (F10 / F11, valinet/nbt-aacp discussion
+120 and JayJay3071/nbt-android-auto issue 168; F34, issue 204); stopping nbt_decoder made the side cameras work again.
+Closing our stream, or starting a new one, while another camera's stream is live stops the window server at
+`WalServerInterface_NVIDIA.cpp(1526)` and the unit resets (discussion 120, car).
+
+So nbt_decoder hands its stream back (`car_hand_back`: the display thread paused, the car's surfaces dropped,
+`VideoStreamFlush` (method 18), the buffers, `VideoStreamDestroy`, `VideoClose`, FFmpeg freed) and drops the phone's
+pictures:
+
+- **Side cameras and night vision:** when the plugin's `/fs/ram3/nbt-aa-camera` appears. Its
+  `activateMacroApplication` hook writes it as iDrive opens a side camera or night vision (the two macro applications
+  after the park display, `oe_probe.hpp`; 11 and 12 on newer NBT builds), from any page, and removes it at their close
+  or when our page gets the focus. Over a live camera (reverse, or `PDCStatus` 1 from the plugin or from the car, which
+  the plugin also writes to `/fs/ram3/nbt-aa-pdc-car`) ours goes 400 to 550 ms after the opening, in the gap between
+  the two cameras' streams, and never in reverse.
+- **The phone's session ends** with nothing needing the stream and no camera live, so a side camera opened without a
+  phone finds none.
+
+A new stream is set up with the next key frame once our page has been on screen for 1 s with no side camera or night
+vision open: BMW's camera stream ends within a second of BACK (car 2026-12-16, `pdc_state.hpp`). Neither the gear nor
+`PDCStatus` holds it back longer, so BACK in R brings the picture back there too (85cc8d2). The parking display, the
+rear camera and reverse are as before: our stream stays, hidden. `VideoOpen` leaves `CVideo + 0x5c` (a camera stream's
+capture object) as the heap had it and `VideoClose` destroys it, so it is cleared after `VideoOpen`; a new stream
+starts at buffer 0.
+
+Which cameras open the camera file (sourced: BMW's X5 owner's manual, Top View and Panorama Side View pages; a
+Bimmerpost F30 Surround View retrofit thread; inferred where said):
+
+- F10 / F11 / F30 / F31 / F34 with Surround View: the side view cameras at the front bumper's corners, from the camera
+  button on the centre console.
+- F15 with Surround View: the camera in the middle of the front bumper. Inferred (not in a car log yet): its camera
+  button opens it as the same macro application as the F30's side view, through the same video input. A button that
+  opens another application goes through nothing here: the plugin log shows each
+  `oe hook: activateMacroApplication(app=N, open=1)`.
+- Night vision has a control unit of its own; on NBT it is the third macro application (`oe_probe.hpp`). That it has
+  the watchdog too is inferred.
+
+Log lines: nbt_decoder `camera: stream handed back in N ms (...)`, `camera: our page back for 1000 ms with no side
+camera or night vision open`, `video: stream closed (flush 0x..., ...)`; plugin `camera: a side camera or night vision
+opens, nbt_decoder hands its stream back, app N`. System log, with the side camera open: the camera's `NEW STREAM`
+after our stream closed, with `drivingStream` 1, no `checkWatchdog ... ERROR`, no
+`WalServerInterface_NVIDIA.cpp(1526)`.
+
 ## The car's video interface
 
 From `/lib/libnmsdk.so`, `/lib/libKD.so` and `/opt/sys/lib/libwal_nvidia.so` (2014). libnmsdk exports

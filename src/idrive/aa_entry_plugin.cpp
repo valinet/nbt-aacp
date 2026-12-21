@@ -761,12 +761,25 @@ void pdcOn(const char* why){
     g_pdcActive=true;
     touch(kHidden);
 }
-// the value nbt_decoder sees, ahead of the car's (1 = on: the picture goes at once; 2 = off)
-void pdcFile(int st){
-    const int fd=open(kPdcFile,O_WRONLY|O_CREAT|O_TRUNC,0644);
+// a PDCStatus value as CDS words it, into a file nbt_decoder reads
+static void pdcStatusTo(const char* path,int st){
+    const int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644);
     if(fd<0)return;
     char t[32];const int n=snprintf(t,sizeof t,"{\"PDCStatus\":%d}\n",st);
     write(fd,t,(size_t)n);close(fd);
+}
+// the value nbt_decoder sees, ahead of the car's (1 = on: the picture goes at once; 2 = off)
+void pdcFile(int st){pdcStatusTo(kPdcFile,st);}
+// The side cameras and night vision and our stream (nbt_decoder, src/android_auto/decoder/nbt_camera_side.h;
+// valinet/nbt-aacp discussion 120, JayJay3071/nbt-android-auto issues 168 and 204): the window server's frame watchdog
+// blanks a camera's picture while a stream of ours exists, even hidden. nbt_decoder hands its stream back while one of
+// them is open and sets up a new one once our page is back. The file names are nbt_sn_readback.h's.
+const char* const kCameraFile="/fs/ram3/nbt-aa-camera";    // exists while a side camera / night vision is open
+const char* const kPdcCarFile="/fs/ram3/nbt-aa-pdc-car";   // CDS PDCStatus as the car sent it (kPdcFile: ours too)
+// a side camera or night vision opened or closed (the macro applications after the park display, oe_probe.hpp)
+void cameraFile(bool open,int app,const char* why){
+    if(open){if(access(kCameraFile,F_OK)!=0){touch(kCameraFile);plog(why,app);}}
+    else if(unlink(kCameraFile)==0)plog(why,app);
 }
 // still "on" although our page is in front (pdcOverOnOurFocus / pdcOverInFront): over
 void pdcTakenOff(){
@@ -778,6 +791,9 @@ bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
     cdsLog("sensors.PDCStatus",kPdcFile,v);
     char text[160];cdsText(v,text,sizeof(text));
     const int st=carNumber(text);
+    // the car's own value: no new stream of ours while its camera may run (nbt_decoder). Only a number: nbt_decoder's
+    // reader skips everything before the first digit, so "-1" would read as 1
+    if(st>=0)pdcStatusTo(kPdcCarFile,st);
     if(st==1)pdcOn("parking assistant on, Android Auto was on screen");
     else if(st==2){
         g_pdcActive=false;
@@ -1554,6 +1570,9 @@ public:
             // the parking assistant still "on" although iDrive shows our page (car 2026-12-13: R, N, P and no off
             // came; the picture and the keys stayed blocked until the engine went off; 2026-12-18: BACK in R): over
             if(pdcOverOnOurFocus(g_pdcActive,now_ms()-g_pdcOnMs))pdcTakenOff();
+            // the side cameras' button pressed again can take them off without a close of their macro application
+            // (discussion 120): our page in front means they are gone
+            cameraFile(false,0,"camera: our page has the focus, the side camera / night vision flag is cleared");
             if(access(kLastOnAa,F_OK)!=0)touch(kLastOnAa);   // on screen: MENU at the next start if still so then
             // switched off (car 2026-12-17): ~10 s after the MENU iDrive put our page back in front by itself (twice,
             // 183.5 s and 194.4 s; no request of ours), so it stayed its last screen. While the key is off, for 2
@@ -2926,6 +2945,10 @@ static void oeHookActivateMacroApplication(void* self,int macroApp,bool open){
         }
     }
     if(open){
+        // the side cameras and night vision flagged for nbt_decoder (cameraFile); it hands its stream back
+        if(!isPark&&oeIsMacroApp(macroApp,g_oeMacroApps))
+            cameraFile(true,macroApp,
+                       "camera: a side camera or night vision opens, nbt_decoder hands its stream back, app");
         if(parkOpenCounts(inMacro,entry.holdFocused())){
             if(preserveParkReturn(macroApp,g_oeMacroApps[0],g_pdcActive,g_oeMacroSavedHold!=0))
                 plog("oe hook: repeated PDC open, preserving original hold",macroApp);
@@ -2941,13 +2964,15 @@ static void oeHookActivateMacroApplication(void* self,int macroApp,bool open){
         // reset"); PDCStatus 1 from the car follows and changes nothing more. The side view and night vision over our
         // page count the same (pdc_state.hpp); no PDCStatus ends those: the close below or our page's focus does
         if(cameraDisplayOpening(macroApp,open,g_oeMacroApps,g_oeMacroSavedHold!=0)){
-            if(!g_pdcActive)pdcFile(1);
+            if(isPark&&!g_pdcActive)pdcFile(1);   // not for a side camera or night vision: kCameraFile above says it
             pdcOn("parking assistant: iDrive opens its display, picture hidden at once, Android Auto was on screen");
         }
         if(g_oeOrigActivateMacroApp)
             ((void(*)(void*,int,bool))g_oeOrigActivateMacroApp)(self,macroApp,open);
         return;
     }
+    if(!isPark&&oeIsMacroApp(macroApp,g_oeMacroApps))
+        cameraFile(false,macroApp,"camera: a side camera or night vision closed, app");
     const bool returnToHold=(g_oeMacroSavedHold!=0);
     g_oeMacroSavedHold=0;
     {
@@ -3723,6 +3748,7 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     g_stopping=0;
     g_startTime=time(0);
     unlink(kHmiDown);
+    unlink(kCameraFile);   // from an HMI that went down (ram3 stays)
     slotFind();
     keysStart();   // before the 20 s below: on a new installation most of the work is done in them
     bool serviceStarted=false;
