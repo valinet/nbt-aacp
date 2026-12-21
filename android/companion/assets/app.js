@@ -94,7 +94,7 @@ function compare(version,old) {
   if(!a||!b) return '—'
   for(let i=0;i<Math.max(a.length,b.length);i++){
     const delta=Number(a[i]||0)-Number(b[i]||0)
-    if(delta) return delta>0?t('Newer','Neuer'):t('Older','Älter')
+    if(delta) return delta>0?t('Update is newer','Update ist neuer'):t('Update is older','Update ist älter')
   }
   return t('Same version','Gleiche Version')
 }
@@ -129,7 +129,7 @@ function progressView() {
 let available, remoteIssue, checking=true, download, pollId, busyLabel=''
 const pickInstead = () => t('Choose a ZIP instead','Stattdessen ZIP wählen')
 function hasUpdate() {
-  return available&&unit&&!zip&&['a','b'].every(id=>!unit[id].version||compare(available.version,unit[id].version)===t('Newer','Neuer'))
+  return available&&unit&&!zip&&['a','b'].every(id=>!unit[id].version||compare(available.version,unit[id].version)===t('Update is newer','Update ist neuer'))
 }
 function update() {
   if(remoteIssue) {

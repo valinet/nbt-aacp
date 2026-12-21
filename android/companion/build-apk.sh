@@ -23,7 +23,7 @@ mkdir "$stage/classes" "$stage/dex"
 "$BT/aapt2" link --manifest src/android/AndroidManifest.xml -I "$ANDROID_JAR" -A assets -o "$stage/base.apk" "$stage/res.zip"
 javac --release 11 -cp "$ANDROID_JAR:$JSCH_JAR" -d "$stage/classes" src/{main,android}/java/org/nbtaacp/companion/*.java
 jar cf "$stage/app.jar" -C "$stage/classes" .
-"$BT/d8" --min-api 35 --lib "$ANDROID_JAR" --output "$stage/dex" "$stage/app.jar" "$JSCH_JAR"
+"$BT/d8" --min-api 33 --lib "$ANDROID_JAR" --output "$stage/dex" "$stage/app.jar" "$JSCH_JAR"
 zip -qj "$stage/base.apk" "$stage"/dex/classes*.dex NOTICE
 "$BT/zipalign" -f -P 16 4 "$stage/base.apk" "$stage/aligned.apk"
 if [[ ! -f build/test.p12 ]]; then

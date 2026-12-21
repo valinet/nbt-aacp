@@ -11,6 +11,11 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** Public releases only. No credentials, cookies or redirects across the API/download boundary. */
 final class Releases {
+    /** Release assets: github.com redirects to release-assets.githubusercontent.com (seen 2026-12); older paths used
+     *  objects.githubusercontent.com. Nothing else is followed. The SHA256SUMS.txt check still applies to every file. */
+    static final java.util.Set<String> DOWNLOAD_HOSTS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"));
+
     static final String DEFAULT = "valinet/nbt-aacp";
     interface Server { HttpURLConnection open(URL url) throws IOException; }
     private final Server server;
@@ -107,7 +112,7 @@ final class Releases {
             String host = url.getHost();
             if (!url.getProtocol().equals("https") || url.getUserInfo()!=null ||
                     (url.getPort()!=-1 && url.getPort()!=443) ||
-                    !(api ? host.equals("api.github.com") : host.equals("github.com") || host.equals("objects.githubusercontent.com")))
+                    !(api ? host.equals("api.github.com") : DOWNLOAD_HOSTS.contains(host)))
                 throw new IOException("Untrusted download destination.");
             HttpURLConnection c = server.open(url);
             boolean keep = false;

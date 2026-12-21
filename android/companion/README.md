@@ -1,6 +1,6 @@
 # AACP Companion
 
-Android 15 or newer. The Java service connects to the original NBT and the local WebView shows both AACP slots.
+Android 13 or newer. The Java service connects to the original NBT and the local WebView shows both AACP slots.
 The USB route requires the helper and the per-car key from #186. Keep the car parked and powered during an update.
 
 1. Install a USB-capable release with the PC installer first. Enable USB debugging, start wired Android Auto and

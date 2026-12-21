@@ -50,7 +50,7 @@ async function run(){
     await emit(state)
     console.log('First launch, USB / Wi-Fi / Ethernet / offline, help and all slot states passed')
     await click('pick');await sent('pick','zip');await emit(zip)
-    await has('Installing 2026.12.14.48 into Slot B.');await has('stays as your fallback');await has('Newer')
+    await has('Installing 2026.12.14.48 into Slot B.');await has('stays as your fallback');await has('Update is newer')
     await page.locator('main summary').last().click();await click('change');await has('overwrites the running slot')
     await page.locator('main summary').last().click();await click('change');await click('sums');await sent('pick','sums');await emit({...zip,checked:true})
     await has('ZIP checksum matched');await shot('review')

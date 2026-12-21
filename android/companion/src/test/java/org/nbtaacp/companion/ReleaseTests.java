@@ -70,9 +70,9 @@ final class ReleaseTests {
             String hash = ReleaseZip.hex(ReleaseZip.sha256().digest(zip));
             responses.add(new Fake(new URL(item.sums),200,Installer.ascii(hash+suffix)));
             Fake asset = new Fake(new URL(item.url),302,Exec.EMPTY);
-            asset.headers.put("Location","https://objects.githubusercontent.com/file");
+            asset.headers.put("Location","https://release-assets.githubusercontent.com/github-production-release-asset/1/file");
             responses.add(asset);
-            responses.add(new Fake(new URL("https://objects.githubusercontent.com/file"),200,zip));
+            responses.add(new Fake(new URL("https://release-assets.githubusercontent.com/github-production-release-asset/1/file"),200,zip));
             assert client.download(item,api,(a,b)->{}).fileCount==26;
         }
         Fake limited = new Fake(latest,429,Exec.EMPTY);
