@@ -31,6 +31,7 @@ class StandIn(m.Nbt):
         self.dry_run = dry_run
         self.files = {m.RT_DIR + '/slot-a/old_program': b'x'}
         self.sent = []
+        self.no_links = False
 
     def execute(self, command, stdin, timeout, check):
         self.sent.append(command)
@@ -51,6 +52,21 @@ class StandIn(m.Nbt):
             return 0, ('\n'.join(['.', '..'] + names) + '\n').encode(), b''
         if command.startswith('uname -s'):
             return 0, b'QNX\nx86pc\n6.5.0\n', b''
+        if command.startswith("test -f '") and ('/usblink.key' in command or '/usblink-on' in command):
+            return (0 if words[-1].strip("'") in self.files else 1), b'', b''
+        if words and words[0] == 'ln':
+            source, target = (word.strip("'") for word in words[1:])
+            if target in self.files or self.no_links:
+                return 1, b'', b''
+            self.files[target] = self.files[source]
+            return 0, b'', b''
+        if words and words[0] == 'mv' and len(words) == 3:
+            source, target = (word.strip("'") for word in words[1:])
+            self.files[target] = self.files.pop(source)
+            return 0, b'', b''
+        if words and words[0] == 'rm' and words[1] == '-f' and len(words) == 3:
+            self.files.pop(words[2].strip("'"), None)
+            return 0, b'', b''
         if command.startswith('test -d /opt/hmi/ID5') or command.startswith('test -e'):   # no NbtAad; removed
             return 1, b'', b''
         return 0, b'', b''
@@ -78,6 +94,45 @@ for name, call in (('uninstall', lambda u: m.uninstall(u, lambda t: None)),
         check(True, '%s: every command passed the check (%d sent)' % (name, len(unit.sent)))
     except m.InstallError as exc:
         check(False, '%s: %s' % (name, exc))
+
+# A real generated key is private to this installation. Reinstalling and
+# disabling the marker preserve it. No payload or physical head unit is used.
+key_path, marker = m.RT_DIR + '/usblink.key', m.RT_DIR + '/usblink-on'
+first, second = StandIn(), StandIn()
+m.install_usblink(first, lambda text: None, m.RT_DIR)
+m.install_usblink(second, lambda text: None, m.RT_DIR)
+key = first.files[key_path]
+check(key.startswith(b'USBLINK-KEY 1\n') and key != second.files[key_path], 'USB link creates a unique key')
+check(marker in first.files and any(c.startswith('chmod 600 ') for c in first.sent), 'USB link is enabled with a private key')
+del first.files[marker]
+first.sent.clear()
+m.install_usblink(first, lambda text: None, m.RT_DIR)
+check(first.files[key_path] == key and marker not in first.files and len(first.sent) == 1,
+      'USB link preserves the existing key and removed marker')
+trial = StandIn(dry_run=True)
+m.install_usblink(trial, lambda text: None, m.RT_DIR)
+check(key_path not in trial.files and marker not in trial.files, 'USB link dry run creates no files')
+
+# A filesystem without hard links still gets the key (rename fallback), and no temporary file is left.
+nolink = StandIn()
+nolink.no_links = True
+m.install_usblink(nolink, lambda text: None, m.RT_DIR)
+check(nolink.files.get(key_path, b'').startswith(b'USBLINK-KEY 1\n') and marker in nolink.files
+      and not any('.usblink.key.' in p or '/usblink.key.' in p for p in nolink.files), 'USB link falls back to rename without hard links')
+
+# The USB link is optional: a failure to create the key is logged and never fails the installation.
+broken, notes = StandIn(), []
+real_put_once = m.put_once
+def failing_put_once(*args):
+    raise OSError('write failed')
+m.put_once = failing_put_once
+try:
+    m.install_usblink(broken, notes.append, m.RT_DIR)
+    check(any('USB link not set up' in n for n in notes) and key_path not in broken.files, 'USB link failure does not stop the install')
+except Exception as exc:   # noqa: BLE001
+    check(False, 'USB link failure does not stop the install: %s' % exc)
+finally:
+    m.put_once = real_put_once
 
 # --- the dry run sends only what reads
 unit = StandIn(dry_run=True)

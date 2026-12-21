@@ -36,6 +36,7 @@ FILES = [
     (ENTRY / 'nbt_hwvideo', 'slot/nbt_hwvideo', SLOT + '/nbt_hwvideo', '700'),
     (ENTRY / 'decode_runner', 'slot/decode_runner', SLOT + '/decode_runner', '700'),
     (ENTRY / 'nbt_cluster', 'slot/nbt_cluster', SLOT + '/nbt_cluster', '700'),
+    (ENTRY / 'nbt_usblink', 'slot/nbt_usblink', SLOT + '/nbt_usblink', '700'),
     (ENTRY / 'nbt_remote', 'slot/nbt_remote', SLOT + '/nbt_remote', '700'),
     (PROTO / 'accessory_window', 'slot/accessory_window', SLOT + '/accessory_window', '700'),
     (PROTO / 'fifo_http', 'slot/fifo_http', SLOT + '/fifo_http', '700'),

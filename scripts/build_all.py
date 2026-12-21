@@ -64,7 +64,7 @@ MBEDTLS_URL = ("https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-%s
 MBEDTLS_DISABLED = ["MBEDTLS_AESNI_C", "MBEDTLS_HAVE_ASM", "MBEDTLS_PADLOCK_C"]
 # payload binaries built here (installer/payload/<name>)
 PROGRAMS = {"oneplus_native": "slot", "native_service": "slot", "decode_runner": "slot", "fifo_http": "slot",
-            "accessory_window": "slot", "nbt_knob": "slot", "nbt_hwvideo": "slot", "nbt_cluster": "slot",
+            "accessory_window": "slot", "nbt_knob": "slot", "nbt_hwvideo": "slot", "nbt_cluster": "slot", "nbt_usblink": "slot",
             "libNbtAndroidAuto.so": "plugin", "libNbtAndroidAutoMain.so": "slot", "nbt_reset": "slot", "nbt_key": "test",
             "nbt_remote": "slot",
             "nbt_a2i_beep": "test", "nbt_decoder": "slot", "nbt_carplay_probe": "test",
@@ -172,7 +172,7 @@ def add_nbt_aad(archive, checkout):
 
 
 def add_repo_sources(archive):
-    for folder in ("src/android_auto", "src/idrive", "src/carplay", "src/wifi", "src/remote"):
+    for folder in ("src/android_auto", "src/idrive", "src/carplay", "src/wifi", "src/remote", "src/usblink"):
         for path in sorted((ROOT / folder).rglob("*")):
             if path.is_file() and path.suffix in (".c", ".cpp", ".h", ".hpp"):
                 archive.add(path.relative_to(ROOT).as_posix(), text(path))
