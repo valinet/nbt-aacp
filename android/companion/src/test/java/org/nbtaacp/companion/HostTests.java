@@ -41,6 +41,7 @@ public final class HostTests {
         HostTests tests = new HostTests(Path.of(args[0]), args[1]);
         tests.slots();
         tests.zipIntake();
+        ReleaseTests.run(tests.root);
         tests.installAndUninstall();
         tests.writeFailures();
         tests.logsAndReboot();
