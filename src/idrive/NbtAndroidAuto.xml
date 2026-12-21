@@ -222,7 +222,8 @@
       <hmiAction id="1053" target="34"/>
       <raAction id="1055"/>
       <!-- Logging (Advanced, page 56, user 2026-12-07): the row opens the page; its checkbox (raAction 1092) writes
-           session-logs in the package (persistent logging, read by boot.sh at the next start; plugin) -->
+           session-logs in the package (persistent logging, read by boot.sh at the next start; plugin); "Turn off all
+           logs" (raAction 3801, 2026-12-21) writes logs-off the same way -->
       <hmiAction id="1089" target="56"/>
       <!-- Dead reckoning (Advanced, page 61, user 2026-12-15): what CarPlay's location learned of the wheels and the yaw
            rate, or the steps of the learning; "Reset dead reckoning learning" asks on page 62, its Yes (raAction 3136)
@@ -232,6 +233,7 @@
       <raAction id="3136"/>
       <raAction id="3138"/>
       <raAction id="1092"/>
+      <raAction id="3801"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -324,6 +326,7 @@
            the note on the * -->
       <textIdModel id="1090" textId="162" preinst="false"/>
       <raBoolModel id="1093"/>
+      <raBoolModel id="3802"/>
       <raDataModel id="1098"/>
       <raDataModel id="1099"/>
       <raDataModel id="1100"/>
@@ -700,6 +703,7 @@
       <hmiState id="56" parentId="42" textModel="1090" text="Logging">
         <components>
           <checkbox id="1091" action="1092" model="1093" text="Enable persistent logging *"/>
+          <checkbox id="3800" action="3801" model="3802" text="Turn off all logs *"/>
           <label id="1094" model="1098" text="Logging since the last start"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
           <label id="1095" model="1099" text="Sessions logged: 0"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
           <label id="1096" model="1100" text="Space used: 0.0 MB of 20 MB"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>

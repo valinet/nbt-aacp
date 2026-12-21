@@ -264,6 +264,9 @@ switched on.
 
 **Logs and installer**
 
+- The logs in RAM can no longer fill it: each is cut back past 256 KB, only the newest 3 session logs of a kind stay,
+  the two lines per MOST message in `nbt-cluster.log` and repeated decoder and FFmpeg errors are gone. `logs-off` in
+  the package (Advanced > Logging > "Turn off all logs") turns every log off: host.
 - Save logs also takes `wifi.log`, `iapgate.log`, the watchdog report and the newest freeze snapshots, and its ZIP
   appears under its name only when it is complete.
 - The current offered to the iPhone and its power updates are in the log; times on the cluster's arrow lines.
@@ -280,6 +283,21 @@ switched on.
   (PR 192, Metsavend).
 
 ### The changes one by one, newest first
+
+- **Logs in RAM capped, and one switch to turn them off (2026-12-21, host-tested, not car-tested):** the logs live in
+  `/fs/ram3`, which is RAM, and several had no limit. native_service now cuts any log in its runtime directory and
+  `/fs/ram3/nbt-cluster.log` back to its first line once it passes 256 KB (looked at every 5 s; the writers append,
+  spawn and boot.sh open them with O_APPEND), and keeps only the newest 3 RAM session logs of each kind (before, one per
+  session stayed until the service ended). `boot.log` starts over past 64 KB, natp's audio shim log past 64 KB. The
+  shared MOST client prints its TX lines and DsiClient its TX lines only with the raw log (`NBT_MOST_RAW` in the
+  environment), as RX already was: nbt_cluster sends one message per drawing command, which was about 0.5 to 6 MB an
+  hour while guiding. nbt_decoder logs a run of VideoFrame / VideoRenderFrame failures as its first 3 and every 500th
+  (the 5 s stats line counts them all), and FFmpeg's own messages as errors only, the first 50 and every 1000th.
+  **Advanced > Logging > "Turn off all logs \*"** (`logs-off` in the package, read at the next start of the service;
+  "Enable persistent logging" is greyed out while it is ticked): native_service sends every program's log to /dev/null except `switch.log` (it reads it), boot.sh
+  sends native.log and nbt-cluster.log there too and starts neither persistent logging, gpu-watch nor the copies into
+  `logs/`, and the plugin's and the audio shim's logs stop (`/fs/ram3/nbt-aa-logs-off`). `nbt-aa-boot.log` stays: the
+  installer reads the version from it. With it, "Save diagnostic logs" has almost nothing to save.
 
 - **Wireless Android Auto starts over Bluetooth (PR 181, BainHAMMER, car-tested by him on a 2014 F34 NBT with a
   Pixel 8):** with `wifi-aa` ticked, oneplus_native registers the Wireless Android Auto service with the car's

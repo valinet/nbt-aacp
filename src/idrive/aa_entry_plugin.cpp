@@ -299,6 +299,8 @@ const unsigned kSlotNo=1055;
 // reboot", "stops after a reboot"), the sessions logged (CarPlay's and Android Auto's session logs in logs and
 // logs.prev), the space the two folders take of the 20 MB, and the free and whole size of the storage they are on.
 // Free text, English only. Read at each focus of the page and after each tick, nothing in the background.
+// [ ] Turn off all logs * (logs-off in the package, off by default, 2026-12-21; boot.sh reads it at the next start of
+// the service: every program's log to /dev/null, persistent logging greyed out and not started, kGreyed).
 const unsigned kLogState=56, kLogLine[4]={1094,1095,1096,1097};
 
 // Advanced > Dead reckoning (page 61, user 2026-12-15): what CarPlay's location learned of the car's wheels and yaw rate,
@@ -418,6 +420,7 @@ long long now_ms() { struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); retur
 void plog(const char* what,int a=0) {
     const char* const path="/fs/ram3/nbt-aa-plugin.log";
     struct stat st;
+    if(stat("/fs/ram3/nbt-aa-logs-off",&st)==0)return;   // logs-off in the package (boot.sh, 2026-12-21): neither log
     int flags=O_WRONLY|O_CREAT|O_APPEND;
     if(stat(path,&st)==0&&st.st_size>65536)flags=O_WRONLY|O_CREAT|O_TRUNC;
     int fd=open(path,flags,0644);

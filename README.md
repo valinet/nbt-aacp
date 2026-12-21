@@ -282,6 +282,7 @@ Options marked **\*** only take effect after the NBT reboots (**Advanced** > **R
 |---|---|---|
 | Dead reckoning | What CarPlay learned of your car's wheels and turns for tunnels, where there is no GPS: the steps of the learning, when it was learned, changed and last confirmed, and how far off it is. **Reset dead reckoning learning** starts again. Greyed out without "Use the car's GPS ..." ([details](docs/CARPLAY.md#the-cars-gps)). | |
 | Logging > Enable persistent logging \* | Keeps the logs after a restart, for bug reports (up to 20 MB). | Off |
+| Logging > Turn off all logs \* | Writes no logs at all (persistent logging is greyed out while it is ticked). Without it the logs in RAM are capped. | Off |
 | Enable web server | iDrive in a laptop's browser over the ENET cable, for parked use ([docs/REMOTE.md](docs/REMOTE.md)). | Off |
 | Show frame rate overlay | Shows the picture's size and frame rate on screen. | Off |
 | Hide the phone's picture (debug) | For developers: hides the picture while everything else keeps running. | Off |
