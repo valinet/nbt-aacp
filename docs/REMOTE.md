@@ -218,9 +218,9 @@ kind of list: the page says that it cannot read the file.
 nbt_cluster's demo and a 6WA's layout, tried parked (`static/cluster_9E3B6A51C2D8.js`, `cluster_*` messages in
 `nbt_remote.cpp`): the phone's guidance, Demo (our scenes), Manual (exactly the turn, exit number and angle, distance,
 street, lanes, speed limit and alert set on the page, sent as they change) or Colours (the palette numbers 0x00..0x1F as
-squares in the picture's area, 8 a row from the top left, as `nbt_cluster --palette`), in `/fs/ram3/nbt-cluster-demo`,
-gone after a restart;
-the layout's sliders, kept in `cluster-6wa-tune` when let go, "Revert to defaults" removes it. The page shows the values
+squares in the picture's area, 8 a row from the top left). The mode is stored in `/fs/ram3/nbt-cluster-demo` until
+restart. The separate command `nbt_cluster --palette [--page 0-7]` labels each swatch and can show the other pages.
+The layout's sliders, kept in `cluster-6wa-tune` when let go, "Revert to defaults" removes it. The page shows the values
 nbt_cluster says it uses (`/fs/ram3/nbt-cluster-layout`). Details: [CLUSTER-GUIDANCE.md](CLUSTER-GUIDANCE.md).
 
 ## Route

@@ -1579,6 +1579,46 @@ void paletteSquares(unsigned inst) {
         polyline(r, 3);
     }
 }
+// A small vector label under each swatch. The light index is visible even when the swatch is absent.
+void palettePage(unsigned inst, unsigned page) {
+    // Each glyph is five rows of three bits, most significant row first.
+    static const unsigned glyphs[16] = {
+        0x7b6f, 0x2492, 0x73e7, 0x73cf, 0x5bc9, 0x79cf, 0x79ef, 0x7249,
+        0x7bef, 0x7bcf, 0x2bed, 0x6bae, 0x7927, 0x6b6e, 0x79e7, 0x79e4
+    };
+    lineWidth(inst, 0);
+    g_inst = inst; g_item = 0;
+    for (unsigned c = 0; c < 32; ++c) {
+        const int x = (c % 8) * 28, y = (c / 8) * 40;
+        const unsigned index = page * 32 + c;
+        colour(inst, (uint8_t)index);
+        std::vector<Pt> square;
+        square.push_back(P(x, y)); square.push_back(P(x + 25, y));
+        square.push_back(P(x + 25, y + 25)); square.push_back(P(x, y + 25));
+        polyline(square, 3);
+        colour(inst, 0x04);
+        for (unsigned digit = 0; digit < 2; ++digit) {
+            const unsigned mask = glyphs[digit == 0 ? index >> 4 : index & 15];
+            for (unsigned row = 0; row < 5; ++row) {
+                const unsigned bits = (mask >> (12 - row * 3)) & 7;
+                unsigned col = 0;
+                while (col < 3) {
+                    if (!(bits & (4u >> col))) { ++col; continue; }
+                    const int left = x + 6 + digit * 8 + col * 2;
+                    do { ++col; } while (col < 3 && (bits & (4u >> col)));
+                    const int right = x + 6 + digit * 8 + col * 2;
+                    const int top = y + 28 + row * 2;
+                    std::vector<Pt> stroke;
+                    stroke.push_back(P(left, top));
+                    stroke.push_back(P(right, top));
+                    stroke.push_back(P(right, top + 2));
+                    stroke.push_back(P(left, top + 2));
+                    polyline(stroke, 3);
+                }
+            }
+        }
+    }
+}
 const int kColourTest = -2;   // nav.type for the colour test: no manoeuvre, paletteSquares instead
 
 // both beside a 6WA's arrow: the 6WA's top-right (r = 26, 52 px diameter, smooth 2-half ring and mitered ribbons
@@ -1968,6 +2008,7 @@ int main(int argc, char** argv) {
     int fillColour = -1;             // --colour HEX: the fill's palette number (else BMW's white)
     std::string textOut;             // --text STRING (with --inst): a text area tried out (below)
     bool sizes = false;              // --sizes: every area's size asked (below)
+    int palettePageNumber = -1;
     bool palette = false;            // --palette: 32 colours in a grid (below)
     int gvView = 0, gvProg = -1; unsigned gvOut = 0x40;   // --gvprog VIEW,PROGRAM,OUTDIR: one of BMW's programs (below)
     std::vector<unsigned> hideList;  // --hide 02-08,0A-30: areas switched off first (with --fill / --palette / --text)
@@ -1996,6 +2037,14 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--text") && i + 1 < argc) textOut = argv[++i];
         else if (!strcmp(argv[i], "--sizes")) sizes = true;
         else if (!strcmp(argv[i], "--palette")) palette = true;
+        else if (!strcmp(argv[i], "--page") && i + 1 < argc) {
+            const char* page = argv[++i];
+            if (page[0] < '0' || page[0] > '7' || page[1]) {
+                fprintf(stderr, "--page requires one digit from 0 to 7\n");
+                return 2;
+            }
+            palettePageNumber = page[0] - '0';
+        }
         else if (!strcmp(argv[i], "--gvprog") && i + 1 < argc) sscanf(argv[++i], "%d,%d,%x", &gvView, &gvProg, &gvOut);
         else if (!strcmp(argv[i], "--hide") && i + 1 < argc) {   // hex numbers and ranges, comma separated
             for (char* t = strtok(argv[++i], ","); t; t = strtok(0, ",")) {
@@ -2008,9 +2057,13 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--bmp") && i + 3 < argc) {   // --bmp VARIANT INST(hex) ROAD   e.g. --bmp 1 18 A66
             bmpVariant = atoi(argv[++i]); bmpInst = (unsigned)strtoul(argv[++i], 0, 16); bmpRoad = argv[++i];
         }
-        else { fprintf(stderr, "usage: %s [--6wa | --6wb] [--f15-hud] [--seconds N] | --bmp VARIANT INST ROAD | --fill X,Y,W,H [--inst HEX] [--colour HEX] | --text STRING --inst HEX | --sizes | --palette | --gvprog VIEW,PROG,OUT | [--6wb] --boxes; --hide 02-08,0A-30 before a test\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--6wa | --6wb] [--f15-hud] [--seconds N] | --bmp VARIANT INST ROAD | --fill X,Y,W,H [--inst HEX] [--colour HEX] | --text STRING --inst HEX | --sizes | --palette [--page 0-7] | --gvprog VIEW,PROG,OUT | [--6wb] --boxes; --hide 02-08,0A-30 before a test\n", argv[0]); return 2; }
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (palettePageNumber >= 0 && !palette) {
+        fprintf(stderr, "--page requires --palette\n");
+        return 2;
+    }
     signal(SIGTERM, onSignal); signal(SIGINT, onSignal); signal(SIGPIPE, SIG_IGN);
     if (!g_most.setTap(&onMsg, NULL) || !g_most.start("NBTPROJ_CLUSTER")) return 3;
     for (int w = 0; w < 50 && g_most.state() != nbt::most::kUp && !g_stop; ++w) usleep(100000);
@@ -2101,17 +2154,18 @@ int main(int argc, char** argv) {
         visible(layout.area, false);
         printf("[gvprog] done\n"); fflush(stdout); _exit(0);
     }
-    // --palette [--inst HEX] [--seconds N]: the palette numbers 0x00..0x1F as 32 squares in a 6WA's big area 0x09 (or
-    // --inst), 8 a row from the top left, 26 x 36 each with 2 px between: one photo shows every colour
+    // --palette [--page 0-7] [--inst HEX] [--seconds N]: 32 labelled swatches in the 6WA wide area or --inst.
     if (palette) {
         const unsigned inst = fillInst ? fillInst : 0x09;
         g_probe = true;
         visible(layout.area, true);
         clearInst(inst);
         lineWidth(inst, 0);
-        paletteSquares(inst);
+        const unsigned page = palettePageNumber < 0 ? 0 : palettePageNumber;
+        palettePage(inst, page);
         visible(inst, true);
-        printf("[palette] area 0x%02X: 0x00..0x1F, 8 a row from the top left, holding %ld s\n", inst, seconds ? seconds : 60);
+        printf("[palette] area 0x%02X: 0x%02X..0x%02X, 8 a row from the top left, holding %ld s\n",
+               inst, page * 32, page * 32 + 31, seconds ? seconds : 60);
         for (long i = 0; i < (seconds ? seconds : 60) * 10 && !g_stop; ++i) usleep(100000);
         clearInst(inst); visible(inst, false);
         visible(layout.area, false);
