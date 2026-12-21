@@ -6,6 +6,8 @@ Settings > About shows it for each slot.
 
 ## Unreleased (fork valinet/nbt-android-auto)
 
+- Android Auto car model and year can be set with `car-model` and `car-year` in the package directory. The defaults remain F07 and 2014: host.
+
 ### In short: what test/next has that the release 2026.12.14.48 does not
 
 For testers. One line per change; the entries below this list have the details. After each line: **car** = seen

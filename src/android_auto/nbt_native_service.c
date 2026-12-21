@@ -1056,6 +1056,47 @@ static int local_source(int type)
     return 1;
 }
 
+/* Package identity is sent in Android Auto's service discovery response. */
+#define CAR_ID_PKG "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
+
+static int read_car_id(const char* path, char out[33], int year)
+{
+    FILE* f = fopen(path, "r");
+    size_t n = 0;
+    int c;
+    if (!f)
+        return 0;
+    while ((c = fgetc(f)) >= 0x20 && c <= 0x7e && n < 32 &&
+           (!year || (c >= '0' && c <= '9')))
+        out[n++] = (char)c;
+    if (c == '\r') {
+        c = fgetc(f);
+        if (c != '\n') {
+            fclose(f);
+            return 0;
+        }
+    }
+    if (c == '\n')
+        c = fgetc(f);
+    if (c != EOF || ferror(f) || !n || (year && n != 4)) {
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    out[n] = 0;
+    return 1;
+}
+
+static void car_identity(void)
+{
+    char model[33], year[33];
+    const char* m = read_car_id(CAR_ID_PKG "/car-model", model, 0) ? model : "F07";
+    const char* y = read_car_id(CAR_ID_PKG "/car-year", year, 1) ? year : "2014";
+    setenv("NBT_CAR_MODEL", m, 1);
+    setenv("NBT_CAR_YEAR", y, 1);
+    printf("[native] Android Auto car identity: model %s, year %s\n", m, y);
+}
+
 /* ---- main ------------------------------------------------------------------------------------------------------------ */
 
 int main(int argc, char** argv)
@@ -1151,14 +1192,13 @@ int main(int argc, char** argv)
     /* identity the head unit reports to the phone in the service discovery response */
     setenv("NBT_SDR_IDENTITY", "1", 1);
     setenv("NBT_CAR_MAKE", "BMW", 1);
-    setenv("NBT_CAR_MODEL", "F07", 1);
+    car_identity();
     /* Phone canvas 800x480 (NBT_VID_RES=1 in capture). The reference default insets 0,240,0,0 are meant for a 1280x720 canvas
      * and left the phone only the top 240 rows (vehicle 2026-11-06: picture in the upper half only). 0,180,0,0 leaves
      * 800x300 = the 8:3 shape of the 1280x480 display, stretched 1.6x both ways. Not overwritten when the caller sets it. */
     setenv("NBT_VID_INSETS", "0,180,0,0", 0);
     /* pad each H.264 access unit to 8 KB with a filler NAL so the decoder's byte buffers fill quickly (input lag) */
     setenv("NBT_AA_PAD", "8192", 0);
-    setenv("NBT_CAR_YEAR", "2014", 1);
     setenv("NBT_HU_MODEL", "HU_NBT", 1);
     g_side_env = side_word(getenv("NBT_DRIVE_SIDE"));
     drive_side();
