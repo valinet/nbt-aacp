@@ -3,7 +3,9 @@ package org.nbtaacp.companion;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
-import java.io.OutputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import org.json.JSONArray;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -31,6 +33,8 @@ public final class HostTests {
     private static final String TARGET = SLOT_B + "/native_service";
     private final Path root;
     private final String python;
+    private Process fixture;
+    private BufferedReader replies;
 
     private HostTests(Path root, String python) {
         this.root = root;
@@ -39,19 +43,29 @@ public final class HostTests {
 
     public static void main(String[] args) throws Exception {
         HostTests tests = new HostTests(Path.of(args[0]), args[1]);
-        tests.slots();
+        tests.fixture=new ProcessBuilder(args[1],"-B","tests/fixture.py","serve",args[0])
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        try (BufferedReader replies=new BufferedReader(new InputStreamReader(tests.fixture.getInputStream(),StandardCharsets.UTF_8))) {
+            tests.replies=replies;
+            tests.run();
+        } finally { tests.fixture.destroy(); }
+    }
+
+    private void run() throws Exception {
+        slots();
         Operation locked = operation(); locked.commit(); locked.cancel(); locked.check();
         System.out.println("Commit point ignores late cancellation");
-        tests.zipIntake();
-        ReleaseTests.run(tests.root);
-        tests.installAndUninstall();
-        tests.writeFailures();
-        tests.logsAndReboot();
-        tests.guard();
-        tests.dryRun();
-        tests.usb();
-        tests.keys();
-        if (System.getenv("LOCAL_RELEASE_ZIP") != null) tests.localRelease(Path.of(System.getenv("LOCAL_RELEASE_ZIP")));
+        zipIntake();
+        ReleaseTests.run(root);
+        installAndUninstall();
+        writeFailures();
+        recovery();
+        logsAndReboot();
+        guard();
+        dryRun();
+        usb();
+        keys();
+        if (System.getenv("LOCAL_RELEASE_ZIP") != null) localRelease(Path.of(System.getenv("LOCAL_RELEASE_ZIP")));
         System.out.println("Host tests passed");
     }
 
@@ -215,6 +229,76 @@ public final class HostTests {
         System.out.println("Interrupted write, cancellation, retry and read-back mismatch checks passed");
     }
 
+    private void recovery() throws Exception {
+        Unit u = unit("recovery");
+        Installer engine = new Installer(u,operation(),false);
+        Path store = root.resolve("recovery-test");
+        Snapshot snaps = new Snapshot(store,"first",Snapshot.CAP,null);
+        Slots state = new Slots(engine);
+        expect(GuidedFlow.allowed(state,"a",false,false) && !GuidedFlow.allowed(state,"a",true,true)
+                && !GuidedFlow.allowed(state,"b",true,false),"guided gate");
+        Files.writeString(u.path(SLOT_B+"/version"),"spare\n");
+        Files.writeString(u.path(SLOT_B+"/libNbtAndroidAutoMain.so"),"spare");
+        state = new Slots(engine);
+        expect(!GuidedFlow.allowed(state,"a",false,false) && GuidedFlow.allowed(state,"a",true,false),"explicit guided");
+        Slots before=state;
+        fails(() -> GuidedFlow.requireReady(before,"a","spare","zip","zip"),"proven");
+        Files.writeString(u.path(Installer.SLOT_INFO),"running=b\n");
+        Files.writeString(u.path(Installer.SLOT_FILE),"b\n");
+        Files.writeString(u.path("/fs/ram3/nbt-aa-boot.log"),"version spare (slot-b)\n");
+        Slots booted=new Slots(engine);
+        GuidedFlow.requireReady(booted,"a","spare","zip","zip");
+        fails(() -> GuidedFlow.requireReady(booted,"a","spare","zip","other"),"proven");
+        Files.writeString(u.path(Installer.SLOT_INFO),"running=a\n");
+        Files.writeString(u.path(Installer.SLOT_FILE),"a\n");
+        Files.writeString(u.path(RT_DIR+"/usblink.key"),"never-export");
+        Files.writeString(u.path(TARGET),"original");
+        u.path(TARGET).toFile().setExecutable(true,true);
+        String id=snaps.capture(engine,List.of(RT_DIR,PLUGIN_DIR),History.event("install","b",state),null);
+        expect(snaps.list().length()==1 && new Snapshot(store,"second",Snapshot.CAP,null).list().length()==0,"host binding");
+        try (java.util.stream.Stream<Path> files=Files.list(store.resolve(id))) {
+            for (Path path : files.toArray(Path[]::new))
+                expect(!Files.readString(path).contains("never-export"),"no keys in snapshot");
+        }
+        try {
+            new Snapshot(store,"first",4,null).capture(engine,List.of(TARGET),History.event("switch","a",state),null);
+            throw new AssertionError("oversize snapshot");
+        } catch (IOException e) { expect(e.getMessage().contains("limit"),"cap"); }
+        expect(snaps.list().length()==1,"failed capture preserved snapshot");
+        Files.writeString(u.path(TARGET),"changed");
+        Files.delete(u.path(SLOT_B+"/obsolete"));
+        Files.writeString(u.path(Installer.SLOT_FILE),"b\n");
+        u.interruptWrite=true;
+        try { snaps.restore(engine,id,state); throw new AssertionError("restore interruption"); }
+        catch (IOException e) { expect(e.getMessage().contains("Interrupted"),"interrupted restore"); }
+        expect(u.exists(SLOT_B+"/unproven") && u.text(Installer.SLOT_FILE).equals("b\n"),"mark and pointer protected");
+        snaps.restore(engine,id,state);
+        expect(u.text(TARGET).equals("original") && Files.isExecutable(u.path(TARGET)) &&
+                u.text(SLOT_B+"/obsolete").equals("old\n") && !u.exists(SLOT_B+"/unproven") &&
+                u.text(Installer.SLOT_FILE).equals("a\n"),"restore after partial write");
+        Unit partial=unit("partial");
+        Installer writer=new Installer(partial,operation(),false);
+        try (ReleaseZip release=open("release.zip")) {
+            Slots initial=new Slots(writer);
+            String first=snaps.capture(writer,Snapshot.installPaths(release,"b"),History.event("install","b",initial),null);
+            partial.interruptWrite=true;
+            fails(() -> writer.install(release,CompanionApi.Slot.B,false),"Interrupted fixture write");
+            expect(partial.exists(TARGET+".tmp") && partial.exists(SLOT_B+"/unproven"),"interrupted install");
+            snaps.restore(writer,first,initial);
+            expect(!partial.exists(TARGET+".tmp") && !partial.exists(TARGET) && !partial.exists(SLOT_B+"/unproven")
+                    && partial.exists(SLOT_B+"/proven") && partial.exists(SLOT_B+"/obsolete"),"pre-install state restored");
+        }
+        for (int i=0;i<Snapshot.KEEP;i++)
+            snaps.capture(engine,List.of(Installer.SLOT_FILE),History.event("switch","a",state),null);
+        expect(snaps.list().length()==Snapshot.KEEP && !Files.exists(store.resolve(id)),"oldest snapshots pruned");
+        History history=new History(store);
+        for (String action : List.of("install","switch","uninstall","restore"))
+            history.append(History.event(action,"b","v1",BuildSource.local("app.zip")),id,true);
+        expect(history.recent().length()==4 && history.recent().getJSONObject(0).getString("action").equals("restore")
+                && history.recent().getJSONObject(3).getString("name").equals("Local ZIP"),"history oldest and newest");
+        System.out.println("Snapshot, interruption, restore, cap, history and guided boot proof passed");
+    }
+
     private void logsAndReboot() throws Exception {
         Unit unit = unit("logs");
         List<String> progress = new ArrayList<>();
@@ -223,14 +307,36 @@ public final class HostTests {
         Installer engine = new Installer(unit, op, false);
         try (ReleaseZip release = open("release.zip")) {
             engine.install(release, CompanionApi.Slot.B, false);
+            Files.createDirectories(unit.path(RT_DIR+"/logs"));
+            Files.writeString(unit.path(RT_DIR+"/logs/usblink.key"),"never-export");
+            Files.writeString(unit.path(RT_DIR+"/logs/debug.log"),"password=never-export");
+            for (String file : List.of("/fs/ram3/nbt-aa-plugin.log","/fs/ram3/nbt-aa-state","/fs/ram3/nbt-cluster.log",
+                    "/fs/ram3/nbt-keygen.log","/fs/ram3/nbt-reboot.log","/var/dump/watch.log","/var/dump/save/watch.log",
+                    RT_DIR+"/logs.prev/previous",RT_DIR+"/snapshots/saved",RT_DIR+"/freeze-2/1/start",
+                    RT_DIR+"/freeze-2/2/middle",RT_DIR+"/freeze-2/3/end",RT_DIR+"/freeze-1/1/ignored")) {
+                Files.createDirectories(unit.path(file).getParent());
+                Files.writeString(unit.path(file),"data");
+            }
+            Files.createDirectories(unit.path(Installer.NATIVE_DIR));
+            for (String file : List.of("native.log","knob.log","wifi.log","wifi.log.1","iapgate.log","carplay-1.log",
+                    "carplay-9.log","carplay-10.log","nbt_decoder-4.log","capture-6.log"))
+                Files.writeString(unit.path(Installer.NATIVE_DIR+"/"+file),"data");
             LogDownload.save(engine, logs, op);
             try (ZipFile zip = new ZipFile(logs.toFile())) {
                 String overview = new String(zip.getInputStream(zip.getEntry("overview.txt")).readAllBytes(),
                         StandardCharsets.UTF_8);
                 expect(overview.startsWith("installed, not running yet: " + release.version), "pending version in logs");
+                expect(zip.getEntry("companion.log")!=null && zip.getEntry((RT_DIR+"/logs/usblink.key").substring(1))==null,
+                        "Companion log without private key");
+                expect(!new String(zip.getInputStream(zip.getEntry((RT_DIR+"/logs/debug.log").substring(1))).readAllBytes(),
+                        StandardCharsets.UTF_8).contains("never-export"),"log redaction");
                 expect(zip.getEntry("slog.txt") != null && zip.getEntry("fs/ram3/nbt-aa-boot.log") != null, "log sources");
             }
         }
+        String reset=Installer.REBOOT_COMMAND;
+        expect(reset.indexOf(Installer.SLOT_LINK)>0 && reset.indexOf(Installer.SLOT_LINK)<reset.indexOf("S=$R/slot-")
+                && reset.indexOf("S=$R/slot-")<reset.indexOf("S=$R;") && reset.indexOf("S=$R;")<reset.indexOf("exit 127"),
+                "running slot, selected slot, legacy reset, then manual");
         unit.resetCode = 127;
         expect(!engine.reboot() && progress.get(progress.size() - 1).contains("power button"), "missing reboot helper");
         unit.resetCode = 0;
@@ -444,18 +550,15 @@ public final class HostTests {
                     stdin[0] ^= 1;
                 }
             }
-            Process proc = new ProcessBuilder(python, "-B", "tests/fixture.py", "exec", dir.toString(), command).start();
-            try (OutputStream input = proc.getOutputStream()) { input.write(stdin); }
-            byte[] out = proc.getInputStream().readAllBytes();
-            byte[] err = proc.getErrorStream().readAllBytes();
-            try {
-                return new Result(proc.waitFor(), out, err);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new InterruptedIOException();
-            } finally {
-                proc.destroy();
-            }
+            JSONArray request=new JSONArray().put(dir.getFileName().toString()).put(command)
+                    .put(Base64.getEncoder().encodeToString(stdin));
+            fixture.getOutputStream().write((request+"\n").getBytes(StandardCharsets.UTF_8));
+            fixture.getOutputStream().flush();
+            String line=replies.readLine();
+            if (line==null) throw new IOException("Fixture stopped.");
+            JSONArray result=new JSONArray(line);
+            return new Result(result.getInt(0),Base64.getDecoder().decode(result.getString(1)),
+                    Base64.getDecoder().decode(result.getString(2)));
         }
 
         @Override public void close() {}

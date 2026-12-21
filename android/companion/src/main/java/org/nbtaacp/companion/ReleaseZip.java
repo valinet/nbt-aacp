@@ -60,11 +60,12 @@ final class ReleaseZip implements Closeable {
 
     private final Path staged;
     private final ZipFile zip;
-    final String version;
+    final String version, hash;
     final BuildSource source;
     final List<FileEntry> files;
 
-    private ReleaseZip(Path staged, ZipFile zip, String version, List<FileEntry> files, String filename) {
+    private ReleaseZip(Path staged, ZipFile zip, String version, List<FileEntry> files, String filename, String hash) {
+        this.hash=hash;
         this.staged = staged;
         this.zip = zip;
         this.version = version;
@@ -83,7 +84,8 @@ final class ReleaseZip implements Closeable {
             try (OutputStream out = Files.newOutputStream(staged)) {
                 copy(archive, out, digest, MAX_ZIP, op);
             }
-            if (expected != null && !hex(digest.digest()).equals(expected)) throw new InstallException("Release ZIP SHA-256 does not match.");
+            String hash=hex(digest.digest());
+            if (expected != null && !hash.equals(expected)) throw new InstallException("Release ZIP SHA-256 does not match.");
             checkZipMetadata(staged, op);
             zip = new ZipFile(staged.toFile(), StandardCharsets.UTF_8);
             Map<String, ZipEntry> entries = index(zip, op);
@@ -100,7 +102,7 @@ final class ReleaseZip implements Closeable {
             }
             List<FileEntry> files = manifestFiles(zip, entries, prefix, manifest.getJSONArray("files"), op);
             accepted = true;
-            return new ReleaseZip(staged, zip, version, files, filename);
+            return new ReleaseZip(staged, zip, version, files, filename, hash);
         } catch (JSONException | IllegalArgumentException e) {
             throw new InstallException("Invalid release manifest.", e);
         } finally {

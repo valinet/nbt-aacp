@@ -37,7 +37,10 @@ final class SshExec implements Exec {
     private final Session session;
     private final Socket socket;
 
-    private SshExec(Session session, Socket socket) {
+    final String fingerprint;
+
+    private SshExec(Session session, Socket socket, String fingerprint) {
+        this.fingerprint=fingerprint;
         this.session = session;
         this.socket = socket;
     }
@@ -85,7 +88,7 @@ final class SshExec implements Exec {
             }
             op.log("SSH root@" + host + ":" + port + "  host key ssh-rsa " + pins.fingerprint);
             op.check();
-            SshExec result = new SshExec(session, socket);
+            SshExec result = new SshExec(session, socket, pins.fingerprint);
             connected = true;
             return result;
         } catch (JSchException e) {

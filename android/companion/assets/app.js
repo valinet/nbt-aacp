@@ -33,6 +33,8 @@ const other = id => id==='a'?'b':'a'
 const labels = () => ({home:t('Home','Start'),more:t('More','Mehr'),settings:t('Settings','Einstellungen'),
   READY:t('Ready','Bereit'),PROVEN:t('Proven','Bewährt'),TESTING:t('Testing','Testlauf'),
   BROKEN:t('Broken · won’t start','Defekt · startet nicht'),EMPTY:t('Empty','Leer'),
+  snapshots:t('Snapshots','Sicherungen'),history:t('Change history','Änderungsverlauf'),
+  guided:t('Replace the running build','Laufende Version ersetzen'),
   switch:t('Change startup slot','Startslot wechseln'),logs:t('Download & share logs','Protokolle teilen'),
   repair:t('Repair USB link','USB-Verbindung reparieren'),disable:t('Disable USB & remove key','USB aus und Schlüssel löschen'),
   uninstall:t('Uninstall AACP','AACP deinstallieren'),forget:t('Forget host key','Hostschlüssel vergessen'),
@@ -93,7 +95,7 @@ function home() {
     ${issue?.code==='changed'||issue?.code==='login'?problem():''}
     ${!unit&&issue?.portBusy?`<p class="warn" role="alert">${t('Another app, such as Kern, is using the USB link. Close it, then tap Retry.','Eine andere App wie Kern nutzt die USB-Verbindung. Schließe sie und tippe auf „Erneut versuchen“.')}</p>`:''}
     ${!unit&&!busy?button('connect',labels().retry,'secondary','refresh')+button('help',t('Why can’t I connect?','Warum klappt die Verbindung nicht?'),'text'):''}
-    ${expected && unit ? tracking():''}
+    ${expected && (unit||expected.restoreId) ? tracking():''}
     <div id="appStatus">${appCard()}</div>
     ${update()}
     ${button(zip?'review':'pick',zip?t('Review ','Prüfen · ')+ver(zip.version):offer||remoteIssue?pickInstead():labels().pick,offer?'text':'primary','zip',!!zip&&!unit)}
@@ -127,12 +129,14 @@ function review() {
   <small>${t('Releases are unsigned. Only install ZIPs from sources you trust.','Releases sind unsigniert. Installiere nur ZIPs aus vertrauenswürdigen Quellen.')}</small>
   ${zip.checked?'':button('sums',t('Check SHA256SUMS.txt · optional','SHA256SUMS.txt prüfen · optional'),'secondary')}
   <details><summary>${t('Full version','Vollständige Version')}</summary><p>${escape(zip.version)}</p></details></div>
-  ${button('install',action+slot(target),'primary','download',busy||target===unit.running)}
+  ${expected?.guide?button('home',t('Back to guided install','Zur geführten Installation'),'primary'):
+    button('install',action+slot(target),'primary','download',busy||target===unit.running)}
+  ${canGuide()&&(fromMore||!usableSlot(other(unit.running)))?button('guided',labels().guided,'secondary warn','alert'):''}
   ${button('home',labels().cancel,'text')}</section>`
 }
 function progressView() {
   const p=progress
-  const steps={check:t('Checking head unit','Headunit prüfen'),mark:t('Marking slot','Slot markieren'),files:t('Verifying files','Dateien prüfen'),commit:t('Activating slot','Slot aktivieren'),loader:t('Updating loader','Loader aktualisieren'),finish:t('Finishing…','Abschließen…')}
+  const steps={snapshot:t('Saving snapshot','Sicherung wird erstellt'),check:t('Checking head unit','Headunit prüfen'),mark:t('Marking slot','Slot markieren'),files:t('Verifying files','Dateien prüfen'),commit:t('Activating slot','Slot aktivieren'),loader:t('Updating loader','Loader aktualisieren'),finish:t('Finishing…','Abschließen…')}
   const n=Math.min(p.step==='finish'?99:96,Math.round(100*p.bytes/Math.max(p.size,1)))
   return `<section class="progress"><svg class="ring" viewBox="0 0 180 180" role="progressbar" aria-label="${steps[p.step]}" aria-valuenow="${n}">
   <circle cx="90" cy="90" r="80"/><circle cx="90" cy="90" r="80" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100-n}" transform="rotate(-90 90 90)"/>
@@ -177,6 +181,7 @@ function showVersions(msg) {
 }
 function startDownload(item) {
   zip=null
+  selectedVersion=item.version
   download={count:0,total:item.size}
   go('downloading')
   send('download',item.id||item.version)
@@ -202,11 +207,51 @@ function sourcePicker() {
   ${button('source',t('Check now','Jetzt prüfen'),'secondary','refresh',checking)}
   ${checking?t('Checking…','Prüfe…'):remoteIssue?unavailable(remoteIssue)+details(remoteIssue.detail):available?`<small>${escape(available.version)}</small>`:''}</div>`
 }
+let rows=[], restoreId='', fromMore=false, guidedTarget='', selectedVersion=''
+const usableSlot=id=>!['EMPTY','BROKEN'].includes(unit[id].health)
+const canGuide=()=>!busy&&['a','b'].includes(unit?.running)&&!expected?.guide
+const restoreLabel=()=>t('Restore snapshot','Sicherung wiederherstellen')
+const recoveryButton=id=>id?button('recover',restoreLabel(),'secondary','clock',!unit||busy):''
+function records() {
+  const snapshots=page==='snapshots'
+  const actions={install:t('Installation','Installation'),switch:t('Startup slot change','Startslot gewechselt'),
+    restore:t('Restore','Wiederherstellung'),uninstall:t('Uninstall','Deinstallation')}
+  return `<section><h1>${labels()[page]}</h1>
+    ${snapshots?`<p>${t('Saved on this phone before each change. Passwords and keys are excluded.','Vor jeder Änderung auf diesem Telefon gespeichert. Passwörter und Schlüssel sind ausgeschlossen.')}</p>`:''}
+    ${rows.map((row,i)=>{
+      const time=new Date(row.at).toLocaleString(language,{dateStyle:'medium',timeStyle:'short'})
+      const title=actions[row.action]||'—'
+      const description=snapshots?t('Before '+title.toLowerCase(),'Vorher · '+title):title
+      const build=row.name==='Local ZIP'?t('Local ZIP','Lokale ZIP'):presets().find(p=>p.en===row.name)?.[language]||row.name
+      return `<div class="card stack"><small>${time}${snapshots?' · '+(row.bytes<1024?row.bytes+' B':size(row.bytes)):''}</small>
+      <h2>${description}</h2>
+      <div>${slot(row.slot)} · ${ver(row.version)}<small class="build">${escape(build)||t('Source unknown','Quelle unbekannt')}</small></div>
+      ${row.success===false?`<strong class="warn">${t('Interrupted','Unterbrochen')}</strong>`:''}
+      ${snapshots?button('restore-'+i,t('Restore','Wiederherstellen'),'secondary','clock',!unit):''}</div>`
+    }).join('')||`<p>${t('No entries yet.','Noch keine Einträge.')}</p>`}
+    ${button('more',labels().back,'text')}</section>`
+}
+function askRestore(id) {
+  restoreId=id
+  confirmAction('restore',t('Restore the saved files and startup slot? Keep the car powered and connected.',
+    'Gesicherte Dateien und Startslot wiederherstellen? Stromversorgung und Verbindung aufrechterhalten.'),restoreLabel())
+}
+function askGuided() {
+  guidedTarget=unit.running
+  const spare=other(guidedTarget)
+  const first=usableSlot(spare)?t('First start ','Zuerst starten mit ')+slot(spare)+'.':
+    t(`First install this build in ${slot(spare)} and start it. Both slots will have the same build.`,
+      `Zuerst diese Version in ${slot(spare)} installieren und starten. Danach haben beide Slots dieselbe Version.`)
+  confirmAction('guided',first+' '+t(`Once it is proven, replace the running build in ${slot(guidedTarget)}. Each step starts with a snapshot.`,
+    `Sobald sie sich bewährt hat, wird die aktuell laufende Version in ${slot(guidedTarget)} ersetzt. Vor jedem Schritt wird eine Sicherung angelegt.`),labels().guided)
+}
 function more() {
   const network=unit&&unit.route!=='USB'
   const item=(id,symbol,ok=true)=>button(id,labels()[id]+icon('arrow'),'item',symbol,!unit||!ok)
   return `<section><h1>${labels().more}</h1>
   <div class="badge">${connected()}</div><div class="card list">${item('switch','switch',unit&&!['EMPTY','BROKEN'].includes(unit[other(unit.selected)].health))}${item('logs','download')}</div>
+  <div class="card list">${button('snapshots',labels().snapshots+icon('arrow'),'item','shield')}${button('history',labels().history+icon('arrow'),'item','clock')}</div>
+  ${canGuide()?button('guidedMore',labels().guided,'secondary warn','alert'):''}
   <h2>${t('USB link','USB-Verbindung')}</h2><div class="card stack">
   <p>${unit?.route==='USB'?t('USB active','USB aktiv'):escape(unit?.usb)||t('No status reported','Kein Status gemeldet')}</p>
   <small>${t('Enable USB debugging and start Android Auto. Approve only your own head unit. Repair and removal require Wi-Fi or Ethernet.','USB-Debugging aktivieren, Android Auto starten und nur die eigene Headunit erlauben. Reparatur und Entfernen erfordern WLAN oder Ethernet.')}</small>
@@ -263,16 +308,20 @@ function settings() {
 function tracking() {
   const id=expected.target
   const active=unit?.running===id && unit.bootVersion===expected.version && unit[id].version===expected.version
-  const proven=active&&unit[id].health==='PROVEN'
-  if(restart&&unit&&!active&&unit[id].health==='BROKEN')return `<div class="card stack"><h2 class="bad">${slot(id)} · ${labels().BROKEN}</h2><p>${t('Startup failed. Check the running slot and download logs.','Start fehlgeschlagen. Laufenden Slot prüfen und Protokolle laden.')}</p>${button('confirmed',t('Dismiss','Schließen'))}</div>`
-  const line=active?t(`${slot(id)} is running`,`${slot(id)} läuft`):restart?t('Waiting for ','Warte auf ')+slot(id):t('Restart to use ','Neustart für ')+slot(id)
-  return `<div class="card stack"><h2 class="row good">${icon(active?'check':'clock')}${line}</h2>
+  const proven=active&&unit[id].health==='PROVEN'&&unit.selected===id
+  const failed=restart&&unit&&!active&&unit[id].health==='BROKEN'
+  const line=failed?t('Startup failed','Start fehlgeschlagen'):active?t(`${slot(id)} is running`,`${slot(id)} läuft`):restart?t('Waiting for ','Warte auf ')+slot(id):t('Restart to use ','Neustart für ')+slot(id)
+  return `<div class="card stack"><h2 class="row ${failed?'bad':'good'}">${icon(active?'check':'clock')}${line}</h2>
     <p>${proven?labels().PROVEN:active?t('Testing · Proven after about two minutes.','Testlauf · Nach etwa zwei Minuten bewährt.'):manual?t('Hold the power button for about 30 seconds.','Ein/Aus etwa 30 Sekunden gedrückt halten.'):t('Keep your phone connected.','Telefon verbunden lassen.')}</p>
     ${!active&&!restart?button('restart',t('Restart head unit now','Headunit jetzt neu starten'),'primary','refresh'):''}
-    ${proven?button('confirmed',t('Done','Fertig'),'primary'):''}</div>`
+    ${!proven?recoveryButton(expected.restoreId):''}
+    ${!unit&&expected.restoreId?`<small>${t('Reconnect to restore. Try Wi-Fi or Ethernet if USB is unavailable.','Zum Wiederherstellen erneut verbinden. Falls USB ausfällt, WLAN oder Ethernet nutzen.')}</small>`:''}
+    ${proven&&expected.guide?(config.staged?button('resume',t('Continue with ','Weiter mit ')+slot(expected.guide),'primary','download',busy):
+      `<p>${t('Choose the same ZIP again to continue.','Zum Fortfahren dieselbe ZIP erneut wählen.')}</p>`):''}
+    ${proven||failed||expected.guide?button('confirmed',expected.guide||failed?t('End tracking','Überwachung beenden'):t('Done','Fertig'),expected.guide?'text':'primary'):''}</div>`
 }
 function done() {
-  return `<section><h1>${restart?t('Reconnecting…','Erneut verbinden…'):t('Update installed','Update installiert')}</h1>
+  return `<section><h1>${restart?t('Reconnecting…','Erneut verbinden…'):expected.guide?labels().guided:t('Update installed','Update installiert')}</h1>
     <p>${ver(expected.version)} · ${slot(expected.target)}</p>${tracking()}
     ${button('home',restart?labels().home:t('Later','Später'),'text')}</section>`
 }
@@ -295,7 +344,7 @@ function errorView() {
 }
 function downloading() {
   return `<section><h1>${t('Downloading release','Release wird geladen')}</h1><div class="card stack">
-  <h2>${escape(available.version)}</h2><progress aria-label="Download" value="${download.count}" max="${download.total}"></progress>
+  <h2>${escape(selectedVersion)}</h2><progress aria-label="Download" value="${download.count}" max="${download.total}"></progress>
   <p>${size(download.count)} / ${size(download.total)}</p><small>${t('Checking ZIP and payload hashes before review.','ZIP und Datei-Prüfsummen werden vor der Vorschau geprüft.')}</small></div></section>`
 }
 function render() {
@@ -305,7 +354,7 @@ function render() {
   const nav=tabs.includes(page)
   $('header').innerHTML=`<svg aria-hidden="true" viewBox="0 0 108 108"><use href="#brand"/></svg>AACP Companion${page==='home'?`<button data-do="refresh" aria-label="${t('Refresh','Aktualisieren')}" ${busy?'disabled':''}>${icon('refresh',busy?'spin':'')}</button>`:''}`
   $('nav').innerHTML=nav?tabs.map(id=>`<button data-do="${id}" ${page===id?'aria-current="page"':''}>${icon(id)}${labels()[id]}</button>`).join(''):''
-  const views={home,more,settings,review,done,progress:progressView,error:errorView,downloading,
+  const views={snapshots:records,history:records,home,more,settings,review,done,progress:progressView,error:errorView,downloading,
     wait:()=>`<section class="center" role="status">${icon('refresh','spin')}<h2>${busyLabel}</h2></section>`}
   const old=$('.ring circle+circle')?.getAttribute('stroke-dashoffset')
   main.innerHTML=views[page]()
@@ -348,12 +397,12 @@ function showReview() {
   retrySlot=null
   go('review')
 }
-function install() {
+function install(options={}) {
   clearTimeout(timer)
-  progress={count:0,bytes:0,step:'check',total:zip.files,size:zip.bytes}
+  progress={count:0,bytes:0,step:'check',total:zip?.files||1,size:zip?.bytes||1}
   go('progress')
   send('haptic')
-  send('install',JSON.stringify({target,version:zip.version,running:['a','b'].includes(unit.running)?unit.running:''}))
+  send('install',JSON.stringify({target,version:options.resume?config.candidate:zip.version,running:['a','b'].includes(unit.running)?unit.running:'',...options}))
 }
 function prefs() {
   send('theme',theme)
@@ -371,9 +420,11 @@ window.receive = msg => {
       go(zip?'review':'home')
       toast(t('Wait for the Companion update to finish.','Bitte warte, bis das Companion-Update abgeschlossen ist.'))
       break
+    case 'working':wait();break
+    case 'history':case 'snapshots': rows=msg.rows;go(msg.type);break
     case 'config':
       config=msg
-      expected=msg.expected?{target:msg.expected,version:msg.version}:null
+      expected=msg.expected?{target:msg.expected,version:msg.version,restoreId:msg.restoreId,guide:msg.guide}:null
       if(page==='settings'&&!document.activeElement.matches('input,select'))render()
       break
     case 'status':
@@ -404,7 +455,7 @@ window.receive = msg => {
       if(page!=='progress')go('progress');else render()
       break
     case 'done':
-      expected=msg;zip=null;restart=false;manual=false
+      fromMore=false;expected=msg;zip=null;restart=false;manual=false
       send('haptic');go('done');connect('refresh')
       break
     case 'restart':
@@ -412,7 +463,9 @@ window.receive = msg => {
       go('done');schedule()
       break
     case 'complete':
-      if(msg.action==='logs')send('share')
+      if(['restore','switch','uninstall'].includes(msg.action)){expected=null;restart=false}
+      if(msg.action==='restore')toast(t('Snapshot restored. Restart the head unit.','Sicherung wiederhergestellt. Headunit neu starten.'))
+      else if(msg.action==='logs')send('share')
       if(msg.action==='repair')toast(t('Restart, then allow USB debugging.','Neu starten und USB-Debugging erlauben.'))
       else toast(t('Done','Fertig'))
       if(['address','password','forget'].includes(msg.action))unit=null
@@ -454,6 +507,7 @@ document.addEventListener('click',e=>{
   const id=e.target.closest('button')?.dataset.do
   if(!id)return
   if(modal.open&&id!=='copy')modal.close()
+  if(id.startsWith('restore-')){askRestore(rows[Number(id.slice(8))].id);return}
   if(id.startsWith('preset-')){
     const item=presets()[Number(id.slice(7))]
     customSource=false
@@ -463,6 +517,16 @@ document.addEventListener('click',e=>{
   if(id.startsWith('version-')){startDownload(versions[Number(id.slice(8))]);return}
   if(id.startsWith('yes-')){
     const action=id.slice(4)
+    if(action==='restore'){
+      confirmAction('replace',t('This replaces files on the head unit. A new snapshot will be saved first.','Dateien auf der Headunit werden ersetzt. Zuerst wird eine neue Sicherung angelegt.'),t('Restore now','Jetzt wiederherstellen'),true)
+      return
+    }
+    if(action==='replace'){wait(t('Restoring snapshot…','Sicherung wird wiederhergestellt…'));send('restore',restoreId);return}
+    if(action==='guided'){
+      confirmAction('guidedStart',t('This replaces the build currently running. Keep power connected through both restarts.','Die laufende Version wird ersetzt. Stromversorgung während beider Neustarts aufrechterhalten.'),t('Start guided install','Geführte Installation starten'),true)
+      return
+    }
+    if(action==='guidedStart'){install({target:guidedTarget,guided:true,fromMore});return}
     if(action==='uninstall'){
       confirmAction('remove',t('Both slots, settings and logs will be deleted permanently.','Beide Slots, Einstellungen und Protokolle werden endgültig gelöscht.'),t('Delete permanently','Endgültig löschen'),true)
       return
@@ -472,7 +536,16 @@ document.addEventListener('click',e=>{
     return
   }
   switch(id) {
-    case 'home':case 'more':case 'settings':go(id);schedule();break
+    case 'snapshots':case 'history':wait();send(id);break
+    case 'recover':askRestore(expected.restoreId);break
+    case 'guidedMore':
+      fromMore=true
+      if(zip)showReview()
+      else {go('home');toast(t('Download or choose a ZIP, then select Replace the running build.','ZIP laden oder auswählen, dann „Laufende Version ersetzen“ wählen.'))}
+      break
+    case 'guided':askGuided();break
+    case 'resume':install({target:expected.guide,resume:true});break
+    case 'home':case 'more':case 'settings':fromMore=false;go(id);schedule();break
     case 'refresh':case 'connect':connect(unit?'refresh':'connect');break
     case 'network':wait();connect('network');break
     case 'pick':case 'sums':

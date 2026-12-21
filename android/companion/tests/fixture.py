@@ -169,6 +169,24 @@ def golden(root):
     (root / 'python.trace').write_text('\n'.join(trace) + '\n', encoding='utf-8')
 
 
+def compare_logs(root):
+    installer = load('nbt_aa_installer')
+    unit = root / 'logs'
+    # Companion intentionally skips credentials even in the upstream dynamic directories.
+    (unit / RT.lstrip('/') / 'logs/usblink.key').unlink()
+
+    class StandIn:
+        def run(self, command, stdin=b'', timeout=120, check=True):
+            return execute(unit, command, stdin)
+
+    upstream = root / 'upstream.zip'
+    installer.save_logs(StandIn(), lambda message: None, str(upstream))
+    with zipfile.ZipFile(upstream) as reference, zipfile.ZipFile(root / 'logs.zip') as actual:
+        expected = sorted(reference.namelist() + ['companion.log'])
+        assert sorted(actual.namelist()) == expected, (expected, actual.namelist())
+        print('Diagnostic ZIP matches upstream save_logs plus companion.log (%d entries)' % len(expected))
+
+
 if __name__ == '__main__':
     action = sys.argv[1]
     root = Path(sys.argv[2]).resolve()
@@ -178,6 +196,17 @@ if __name__ == '__main__':
         make_unit(root)
     elif action == 'golden':
         golden(root)
+    elif action == 'logs':
+        compare_logs(root)
+    elif action == 'serve':
+        # Reuse the interpreter for the hundreds of read-back and snapshot commands.
+        import base64
+        for line in sys.stdin:
+            name, command, data = json.loads(line)
+            if not name.replace('-', '_').isidentifier():
+                raise ValueError('Invalid fixture name')
+            code, out, err = execute(root / name, command, base64.b64decode(data))
+            print(json.dumps([code, base64.b64encode(out).decode(), base64.b64encode(err).decode()]), flush=True)
     elif action == 'exec':
         code, out, err = execute(root, sys.argv[3], sys.stdin.buffer.read())
         sys.stdout.buffer.write(out)

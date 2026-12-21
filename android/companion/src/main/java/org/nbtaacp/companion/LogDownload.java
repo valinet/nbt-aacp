@@ -1,6 +1,8 @@
 package org.nbtaacp.companion;
 
 import java.io.IOException;
+import org.json.*;
+import java.nio.charset.StandardCharsets;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +34,10 @@ final class LogDownload {
     private static final Set<String> TRACKED = Set.of(SLOT_INFO, SLOT_FILE, BOOT_LOG, SLOT_A_VERSION, SLOT_B_VERSION);
 
     static void save(Installer installer, Path target, Operation op) throws IOException {
+        save(installer,target,op,null,new JSONArray());
+    }
+
+    static void save(Installer installer, Path target, Operation op, byte[] password, JSONArray history) throws IOException {
         List<String> sources = new ArrayList<>();
         for (String directory : List.of(RT_DIR + "/logs", RT_DIR + "/logs.prev", RT_DIR + "/snapshots")) {
             if (installer.run("test -d " + quote(directory), false).code == 0) {
@@ -77,29 +83,39 @@ final class LogDownload {
         try {
             try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(temp))) {
                 for (String path : sources) {
-                    if (!written.add(path)) continue;
+                    if (!written.add(path) || PrivateData.sensitive(path)) continue;
+                    if (installer.run("test -L "+quote(path),false).code==0) continue;
                     Exec.Result result = installer.run("cat " + quote(path), false);
                     if (result.code == 0) {
-                        write(zip, path.substring(1), result.out);
+                        write(zip, path.substring(1), safe(result.out,password));
                         if (TRACKED.contains(path)) texts.put(path, result.text());
                         count++;
                     }
                 }
                 Exec.Result knob = installer.run("tail -4000 " + quote(NATIVE_DIR + "/knob.log"), false);
                 if (knob.code == 0 && knob.out.length != 0) {
-                    write(zip, NATIVE_DIR.substring(1) + "/knob.log", knob.out);
+                    write(zip, NATIVE_DIR.substring(1) + "/knob.log", safe(knob.out,password));
                     count++;
                 }
                 pending = pendingVersion(texts);
                 Exec.Result overview = installer.run("uname -a; ls -l " + RT_DIR + " " + RT_DIR + "/slot-a " +
                         RT_DIR + "/slot-b " + PLUGIN_DIR + " /var/dump /var/dump/save; pidin 2>&1 | " +
                         "grep -e native_service -e nbt_ -e NmeCmdLine", false);
+                if (pending!=null && !pending.matches("[A-Za-z0-9.+_-]{1,128}")) pending=null;
                 zip.putNextEntry(new ZipEntry("overview.txt"));
                 if (pending != null) zip.write(("installed, not running yet: " + pending + "\n")
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                zip.write(overview.out);
+                zip.write(safe(overview.out,password));
                 zip.closeEntry();
-                write(zip, "slog.txt", installer.run("sloginfo 2>/dev/null | tail -3000", false).out);
+                write(zip,"slog.txt",safe(installer.run("sloginfo 2>/dev/null | tail -3000",false).out,password));
+                StringBuilder log = new StringBuilder("AACP Companion • diagnostic export\n");
+                for (int i=0;i<history.length();i++) {
+                    JSONObject row=history.optJSONObject(i);
+                    if (row==null || !Set.of("install","restore","switch","uninstall").contains(row.optString("action"))) continue;
+                    log.append(row.optLong("at")).append(" ").append(row.optString("action"))
+                            .append(row.optBoolean("success") ? " ok\n" : " interrupted\n");
+                }
+                write(zip,"companion.log",log.toString().getBytes(StandardCharsets.UTF_8));
             }
             op.check();
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -111,6 +127,10 @@ final class LogDownload {
             op.log("Note: version " + pending + " is installed but not running yet, so these logs are of the old one. " +
                     "Reboot the head unit first (the \"Reboot head unit\" button), then save the logs again.");
         }
+    }
+
+    private static byte[] safe(byte[] data, byte[] password) {
+        return PrivateData.contains(data,password) ? Installer.ascii("[credentials omitted]\n") : data;
     }
 
     private static void write(ZipOutputStream zip, String name, byte[] data) throws IOException {

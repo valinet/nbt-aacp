@@ -28,13 +28,32 @@ Payload hashes are always checked. The same publisher supplies both files and re
 More includes switching slots, sharing a diagnostic ZIP, repairing or removing the USB key and uninstalling.
 Use the network route for repair, disabling USB or removal. Review logs for private information before sharing.
 
+## Recovery and change history
+
+Before installing, changing the startup slot, restoring or uninstalling, Companion saves a snapshot on
+this phone. More → Snapshots shows up to ten snapshots within a 64 MiB total. Restore checks the head
+unit and file hashes, saves a new snapshot, then writes and verifies each file before renaming it.
+Keep the phone connected and restart afterwards. Passwords and keys are excluded. After an uninstall,
+you may need network SSH, the original installer and USB repair to recover credentials and reconnect.
+More → Change history shows the latest 500 actions, including interrupted writes.
+
+To replace the build you are running, use More → Replace the running build. Review also offers this
+when the other slot is empty or broken. Confirm twice. Companion first selects the other slot or installs
+the chosen ZIP there if necessary. Restart and wait for Proven before continuing with the original slot.
+If Companion had to install the ZIP in both slots, both will contain the same build. If startup fails,
+reconnect and choose Restore snapshot. The head unit must be reachable for a restore.
+
+The diagnostic ZIP follows the upstream installer’s file list and adds `companion.log` with action
+times and results. Credential files and detected secrets are excluded. Restart checks the running
+slot, selected slot and legacy runtime for `nbt_reset` before offering a manual restart.
+
 ## Updating Companion
 
-The published 0.3.0 APK can update 0.2.0 in place. From 0.2.0, Companion checks for its own updates at launch
+The published 0.4.0 APK can update 0.3.0 in place. From 0.2.0, Companion checks for its own updates at launch
 at most every four hours. Settings lets you disable automatic checks, change the public repository
 (default `willytheazn/nbt-aacp`) or check now. This is independent of the AACP ZIP source.
 Companion looks for the highest numeric version on the first page of GitHub releases, including pre-releases
-such as `companion-test-0.3.0`, with an `AACP-Companion-*.apk` and `SHA256SUMS.txt`.
+such as `companion-test-0.4.0`, with an `AACP-Companion-*.apk` and `SHA256SUMS.txt`.
 
 Tap Update to download. If prompted, allow installs from Companion in Android settings and tap Update again.
 The checksum, package name and signing certificates must match and the version code must increase.

@@ -126,13 +126,13 @@ public final class MainActivity extends Activity {
                         catch (ActivityNotFoundException e) { startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); }
                         break;
                     case "haptic": web.performHapticFeedback(HapticFeedbackConstants.CONFIRM); break;
-                    case "install": case "uninstall":
+                    case "install": case "uninstall": case "switch": case "restore":
                         startForegroundService(new Intent(MainActivity.this, CompanionService.class)
                                 .setAction(action).putExtra("value",value).putExtra("de",german));
                         break;
                     default:
                         if (service != null && Set.of("appCheck","appAuto","appInstall","appCancel","check","source","versions","download","connect","refresh","network","address","password","forget",
-                                "cancel","confirmed","restart","switch","logs","repair","disable").contains(action))
+                                "cancel","confirmed","restart","history","snapshots","logs","repair","disable").contains(action))
                             service.request(action,value,null);
                 }
             });

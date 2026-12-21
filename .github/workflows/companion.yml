@@ -33,7 +33,11 @@ jobs:
           java-version: '21'
       - name: Install Android build tools and Java dependencies
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          # yes exits on SIGPIPE once sdkmanager has all the answers it needs.
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
           echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar" >> "$GITHUB_ENV"
           echo "BT=$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_ENV"
           echo "SDK=$RUNNER_TEMP/companion" >> "$GITHUB_ENV"
@@ -47,7 +51,8 @@ jobs:
         run: |
           ./build-host.sh
           npm install --prefix "$SDK" --no-save playwright-core@1.56.1
-          NODE_PATH="$SDK/node_modules" CHROMIUM="$(command -v google-chrome)" ./test-ui.sh
+          chrome="$(command -v google-chrome || command -v chromium)"
+          NODE_PATH="$SDK/node_modules" CHROMIUM="$chrome" ./test-ui.sh
       - name: Build and verify a locally signed APK
         run: ./build-apk.sh
       - uses: actions/upload-artifact@v6

@@ -4,6 +4,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Map;
+import java.util.Collection;
+import java.util.List;
+import org.json.*;
 import javax.net.SocketFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,12 +43,13 @@ public final class CompanionApi implements AutoCloseable {
     }
 
     public static final class Inspection {
-        public final String version;
+        public final String version, hash;
         public final int fileCount;
         public final long bytes;
 
         Inspection(ReleaseZip release) {
             version = release.version;
+            hash = release.hash;
             fileCount = release.files.size();
             bytes = release.files.stream().mapToLong(f -> f.zipEntry.getSize()).sum();
         }
@@ -56,7 +60,9 @@ public final class CompanionApi implements AutoCloseable {
     private static final String USB_OFF = Installer.RT_DIR + "/usblink-off";
 
 
-    private final Path cache;
+    private final Path cache, store;
+    String lastSnapshot;
+    byte[] redact;
     private final PinStore pins;
     private UsbLink usb;
     private Operation active;
@@ -67,6 +73,11 @@ public final class CompanionApi implements AutoCloseable {
 
     /** Uses a private cache directory. The listener starts immediately, without inspecting a ZIP or connecting. */
     public CompanionApi(Path cache, PinStore pins) throws IOException {
+        this(cache,pins,cache.resolve("recovery"));
+    }
+
+    CompanionApi(Path cache, PinStore pins, Path store) throws IOException {
+        this.store=store;
         this.cache = Files.createDirectories(cache);
         this.pins = Objects.requireNonNull(pins);
         listener();
@@ -161,14 +172,39 @@ public final class CompanionApi implements AutoCloseable {
         return perform(null, op -> new Slots(installer(op, false)));
     }
 
+    private Snapshot snapshots(String fingerprint) {
+        return new Snapshot(store.resolve("snapshots"),fingerprint,Snapshot.CAP,redact);
+    }
+
+    JSONArray records(boolean history, String fingerprint) throws IOException {
+        try {
+            return history ? new History(store).recent() : snapshots(fingerprint).list();
+        } catch (JSONException e) { throw new IOException("Invalid snapshot manifest.",e); }
+    }
+
+    private interface Write { void run() throws IOException; }
+
+    private void change(Installer engine, Collection<String> paths, JSONObject before, JSONObject after,
+                        Write write) throws IOException, JSONException {
+        String id=snapshots(ssh.fingerprint).capture(engine,paths,before,null);
+        lastSnapshot=id;
+        boolean success=false;
+        try {
+            write.run();
+            success=true;
+        } finally { new History(store).append(after,id,success); }
+    }
+
     public void select(Slot slot) throws IOException {
         perform(null, op -> {
             Installer engine = installer(op, false);
             Slots state = new Slots(engine);
             Slots.Card card = slot == Slot.A ? state.a : state.b;
-            if (slot == Slot.AUTO || card.health == Slots.Health.EMPTY || card.health == Slots.Health.BROKEN)
-                throw new InstallException("Slot is unavailable.");
-            engine.put(Installer.ascii(slot == Slot.A ? "a\n" : "b\n"), Installer.SLOT_FILE, "644");
+            if (slot == Slot.AUTO || !GuidedFlow.usable(card)) throw new InstallException("Slot is unavailable.");
+            String target=slot==Slot.A?"a":"b";
+            change(engine,List.of(Installer.SLOT_FILE),History.event("switch",state.selected,state),
+                    History.event("switch",target,state),
+                    () -> engine.put(Installer.ascii(target+"\n"),Installer.SLOT_FILE,"644"));
             return null;
         });
     }
@@ -181,8 +217,21 @@ public final class CompanionApi implements AutoCloseable {
             throws IOException {
         perform(progress, op -> {
             if (release == null) throw new InstallException("Select and verify a release ZIP first.");
-            installer(op, dryRun).install(release, Objects.requireNonNull(slot), force, reviewedRunning,
-                    source == null ? release.source : source);
+            Installer engine=installer(op,dryRun);
+            BuildSource origin=source==null ? release.source : source;
+            if (dryRun) {
+                engine.install(release,slot,force,reviewedRunning,origin);
+                return null;
+            }
+            Slots state=new Slots(engine);
+            String target=slot==Slot.AUTO ? state.target : slot.name().toLowerCase(Locale.ROOT);
+            String running=reviewedRunning!=null ? reviewedRunning :
+                    (state.running.equals("a")||state.running.equals("b") ? state.running : "");
+            if (target.equals(state.running)) throw new InstallException("Cannot overwrite the running slot.");
+            op.log("snapshot");
+            change(engine,Snapshot.installPaths(release,target),History.event("install",target,state),
+                    History.event("install",target,release.version,origin),
+                    () -> engine.install(release,Slot.valueOf(target.toUpperCase(Locale.ROOT)),force,running,origin));
             return null;
         });
     }
@@ -190,14 +239,38 @@ public final class CompanionApi implements AutoCloseable {
     public void uninstall(boolean dryRun, Consumer<String> progress) throws IOException {
         perform(progress, op -> {
             if (!dryRun) requireNetwork("Uninstall stops Android Auto and closes the USB link.");
-            installer(op, dryRun).uninstall();
+            Installer engine=installer(op,dryRun);
+            if (dryRun) engine.uninstall();
+            else {
+                Slots state=new Slots(engine);
+                String slot=state.running.matches("[ab]") ? state.running : state.selected;
+                change(engine,List.of(Installer.RT_DIR,Installer.PLUGIN_DIR),History.event("uninstall",slot,state),
+                        History.event("uninstall",slot,state),engine::uninstall);
+            }
+            return null;
+        });
+    }
+
+    void restore(String id) throws IOException {
+        perform(null,op -> {
+            Installer engine=installer(op,false);
+            Slots state=new Slots(engine);
+            JSONObject event=History.event("restore",state.selected,state);
+            boolean success=false;
+            try {
+                event=snapshots(ssh.fingerprint).restore(engine,id,state);
+                success=true;
+            } finally {
+                event.put("action","restore").put("at",System.currentTimeMillis());
+                new History(store).append(event,id,success);
+            }
             return null;
         });
     }
 
     public void fetchLogs(Path target, Consumer<String> progress) throws IOException {
         perform(progress, op -> {
-            LogDownload.save(installer(op, false), target, op);
+            LogDownload.save(installer(op, false),target,op,redact,new History(store).recent());
             return null;
         });
     }
@@ -319,7 +392,7 @@ public final class CompanionApi implements AutoCloseable {
     }
 
     @FunctionalInterface
-    private interface Work<T> { T run(Operation op) throws IOException; }
+    private interface Work<T> { T run(Operation op) throws IOException, JSONException; }
 
     private <T> T perform(Consumer<String> progress, Work<T> work) throws IOException {
         Operation op = new Operation(progress == null ? message -> {} : progress);
@@ -332,7 +405,7 @@ public final class CompanionApi implements AutoCloseable {
             T result = work.run(op);
             op.check();
             return result;
-        } finally {
+        } catch (JSONException e) { throw new IOException("Invalid recovery data.",e); } finally {
             synchronized (this) {
                 active = null;
                 if (closed) dispose();

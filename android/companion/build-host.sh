@@ -24,6 +24,7 @@ echo "Android glue compiled with javac --release 11"
 "$python_bin" -B tests/fixture.py releases "$out"
 "$python_bin" -B tests/fixture.py golden "$out"
 "$java_bin" -ea -cp "$host_cp" org.nbtaacp.companion.HostTests "$out" "$python_bin"
+"$python_bin" -B tests/fixture.py logs "$out"
 diff -u "$out/python.trace" "$out/java.trace"
 echo "Python/Java dry-run golden matched ($(wc -l < "$out/python.trace") trace lines)"
 

@@ -77,7 +77,10 @@ public final class CompanionService extends Service implements CompanionApi.PinS
         updates.attach(callback==null ? null : this::send);
         if (callback == null) return;
         config();
-        if (writing) { if (latest != null) callback.accept(latest); }
+        if (writing) {
+            if (latest != null) callback.accept(latest);
+            else send(object("type","working"));
+        }
         else {
             request("refresh", "", null);
             request("check", "auto", null);
@@ -105,7 +108,8 @@ public final class CompanionService extends Service implements CompanionApi.PinS
         send(object("type","config","sources",sources,"matches",matches,"appRepo",updates.source(),"appAuto",updates.automatic(),"repo",prefs.getString("repo", Releases.DEFAULT),
                 "preview",prefs.getBoolean("preview",false),"address",prefs.getString("address", CompanionApi.DEFAULT_HOST),
                 "pin",load(""),"custom",prefs.contains("secret"),"expected",prefs.getString("expected",""),
-                "version",prefs.getString("version","")));
+                "version",prefs.getString("version",""),"guide",prefs.getString("guide",""),
+                "restoreId",prefs.getString("restoreId",""),"candidate",release==null?"":release.version,"staged",release!=null && release.hash.equals(prefs.getString("packageHash",""))));
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
@@ -196,11 +200,22 @@ public final class CompanionService extends Service implements CompanionApi.PinS
             if (api != null) api.cancel();
             return;
         }
-        boolean job = "install".equals(action) || "uninstall".equals(action);
+        boolean job = Set.of("install","uninstall","switch","restore").contains(action);
         if (writing && !job) return;
         worker.execute(() -> {
             try {
-                if (api == null) api = new CompanionApi(getCacheDir().toPath().resolve("releases"), this);
+                if (api == null) api = new CompanionApi(getCacheDir().toPath().resolve("releases"), this,
+                        getNoBackupFilesDir().toPath().resolve("recovery"));
+                api.lastSnapshot=null;
+                if (job || "logs".equals(action)) {
+                    char[] password=Credentials.read(prefs);
+                    try {
+                        java.nio.ByteBuffer encoded=StandardCharsets.UTF_8.encode(java.nio.CharBuffer.wrap(password));
+                        api.redact=new byte[encoded.remaining()];
+                        encoded.get(api.redact);
+                        if (encoded.hasArray()) Arrays.fill(encoded.array(),(byte)0);
+                    } finally { Arrays.fill(password,'\0'); }
+                }
                 execute(action, value, uri);
             } catch (Exception error) {
                 String detail = error.toString();
@@ -213,8 +228,12 @@ public final class CompanionService extends Service implements CompanionApi.PinS
                     try { api.disconnect(null); } catch (IOException ignored) {}
                 }
                 send(object("type","error","action",action,"code",code,"detail",detail,"commit",committed,
-                        "portBusy",api != null && api.usbState() == CompanionApi.UsbState.PORT_BUSY));
+                        "restoreId",api==null ? null : api.lastSnapshot,"portBusy",api != null && api.usbState() == CompanionApi.UsbState.PORT_BUSY));
             } finally {
+                if (api!=null && api.redact!=null) {
+                    Arrays.fill(api.redact,(byte)0);
+                    api.redact=null;
+                }
                 if (job) main.post(() -> {
                     writing = false;
                     if (wake.isHeld()) wake.release();
@@ -285,6 +304,7 @@ public final class CompanionService extends Service implements CompanionApi.PinS
         try (InputStream data = open(archive); InputStream check = sums == null ? null : open(sums)) {
             release = api.inspectZip(data, name, check, null);
         }
+        config();
         send(object("type","zip","version",release.version,"files",release.fileCount,"bytes",release.bytes,"checked",sums!=null));
     }
 
@@ -294,10 +314,55 @@ public final class CompanionService extends Service implements CompanionApi.PinS
             files++;
             bytes += Long.parseLong(step.substring(9));
             step = committed ? "loader" : "files";
-        } else if (!Set.of("check","mark","commit","loader","finish").contains(step)) return;
+        } else if (!Set.of("check","snapshot","mark","commit","loader","finish").contains(step)) return;
         if (step.equals("commit")) committed = true;
         send(object("type","progress","step",step,"count",files,"bytes",bytes,"total",release.fileCount,
                 "size",release.bytes,"commit",committed));
+    }
+
+    private void clearTracking() {
+        prefs.edit().remove("expected").remove("version").remove("guide").remove("packageHash")
+                .remove("restoreId").remove("guideHost").apply();
+    }
+
+    private void install(JSONObject confirmation) throws Exception {
+        if (release == null || !release.version.equals(confirmation.getString("version")))
+            throw new IOException("Select and review the release again.");
+        files=0;
+        bytes=0;
+        progress("check");
+        String target=confirmation.getString("target");
+        String running=confirmation.getString("running");
+        String guide="";
+        String version=release.version;
+        boolean selectOnly=false;
+        if (!prefs.getString("guide","").isEmpty() && !confirmation.optBoolean("resume"))
+            throw new IOException("Finish or end the guided install first.");
+        if (confirmation.optBoolean("guided")) {
+            Slots state=api.slots();
+            if (!running.equals(target) || !GuidedFlow.allowed(state,target,confirmation.optBoolean("fromMore"),false))
+                throw new IOException("Review both slots again.");
+            guide=target;
+            target=target.equals("a") ? "b" : "a";
+            Slots.Card spare=target.equals("a") ? state.a : state.b;
+            selectOnly=GuidedFlow.usable(spare);
+            if (selectOnly) version=spare.version;
+        } else if (confirmation.optBoolean("resume")) {
+            if (!target.equals(prefs.getString("guide","")) || !load("").equals(prefs.getString("guideHost","")))
+                throw new IOException("Guided install changed.");
+            GuidedFlow.requireReady(api.slots(),target,prefs.getString("version",""),prefs.getString("packageHash",""),release.hash);
+        }
+        CompanionApi.Slot slot=CompanionApi.Slot.valueOf(target.toUpperCase(Locale.ROOT));
+        if (slot==CompanionApi.Slot.AUTO) throw new IOException("Confirm the destination first.");
+        if (selectOnly) {
+            progress("snapshot");
+            api.select(slot);
+        }
+        else api.install(slot,false,false,this::progress,running,downloadSource);
+        if (!prefs.edit().putString("expected",target).putString("version",version)
+                .putString("guide",guide).putString("guideHost",load("")).putString("packageHash",release.hash)
+                .putString("restoreId",api.lastSnapshot).commit()) throw new IOException("Could not save recovery state.");
+        send(object("type","done","target",target,"version",version,"guide",guide,"restoreId",api.lastSnapshot));
     }
 
     private void execute(String action, String value, Uri uri) throws Exception {
@@ -313,6 +378,7 @@ public final class CompanionService extends Service implements CompanionApi.PinS
                         downloadSource = BuildSource.download(prefs.getString("repo",Releases.DEFAULT),sources);
                         release = releases.download(item,api,(count,total) ->
                                 send(object("type","downloading","count",count,"total",total)));
+                        config();
                         send(object("type","zip","version",release.version,"files",release.fileCount,
                                 "bytes",release.bytes,"checked",true));
                     } finally { prefs.edit().putString("cache",cache.toString()).apply(); }
@@ -321,7 +387,7 @@ public final class CompanionService extends Service implements CompanionApi.PinS
             case "zip": archive = uri; inspect(null); return;
             case "sums": inspect(uri); return;
             case "password": Credentials.save(prefs, value); break;
-            case "forget": prefs.edit().remove("pin").remove("expected").remove("version").commit(); break;
+            case "forget": clearTracking(); prefs.edit().remove("pin").remove("expected").remove("version").commit(); break;
             case "address":
                 String host = value.strip().isEmpty() ? CompanionApi.DEFAULT_HOST : value.strip();
                 if (!host.matches("[A-Za-z0-9_.:%-]{1,253}")) throw new IOException("Invalid host.");
@@ -332,33 +398,26 @@ public final class CompanionService extends Service implements CompanionApi.PinS
                 status(); return;
             case "connect": connect(false); status(); return;
             case "network": connect(true); status(); return;
-            case "install":
-                if (release == null) throw new IOException("Select the release again.");
-                files = 0;
-                bytes = 0;
-                progress("check");
-                JSONObject confirmation = new JSONObject(value);
-                if (!release.version.equals(confirmation.getString("version")))
-                    throw new IOException("Release changed. Review again.");
-                value = confirmation.getString("target");
-                CompanionApi.Slot slot = CompanionApi.Slot.valueOf(value.toUpperCase(Locale.ROOT));
-                if (slot == CompanionApi.Slot.AUTO) throw new IOException("Confirm the destination first.");
-                api.install(slot, false, false, this::progress, confirmation.getString("running"),downloadSource);
-                prefs.edit().putString("expected", value).putString("version",release.version).commit();
-                send(object("type","done","target",value,"version",release.version));
+            case "install": install(new JSONObject(value)); return;
+            case "confirmed": clearTracking(); return;
+            case "history": case "snapshots":
+                send(object("type",action,"rows",api.records(action.equals("history"),prefs.getString("pin",""))));
                 return;
-            case "confirmed": prefs.edit().remove("expected").remove("version").apply(); return;
+            case "restore":
+                api.restore(value);
+                clearTracking();
+                break;
             case "restart":
                 boolean manual = api.reboot(false, null) == CompanionApi.RebootResult.MANUAL_RESTART;
                 api.disconnect(null);
                 send(object("type","restart","manual",manual)); return;
-            case "switch": api.select(CompanionApi.Slot.valueOf(value.toUpperCase(Locale.ROOT))); break;
+            case "switch": api.select(CompanionApi.Slot.valueOf(value.toUpperCase(Locale.ROOT))); clearTracking(); break;
             case "logs": api.fetchLogs(Logs.file(this).toPath(), null); break;
             case "repair": api.setupUsbLink(true, null); break;
             case "disable": api.disableUsbLink(true, null); break;
             case "uninstall":
                 api.uninstall(false, null);
-                prefs.edit().remove("expected").remove("version").apply();
+                clearTracking();
                 break;
             default: return;
         }
