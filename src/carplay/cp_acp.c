@@ -142,7 +142,8 @@ int acp_major(void)
     return g_version[2] ? g_version[2] : 2;
 }
 
-/* challenge length, challenge, start; the status polled until "signature ready" (0x10), up to 5 s */
+/* challenge length, challenge, start; the status polled until "signature ready" (0x10), up to 5 s or until the program
+ * is asked to end */
 static int sign_once(const unsigned char* challenge, unsigned clen, unsigned char* sig, unsigned* slen, unsigned* reads)
 {
     unsigned char b[2];
@@ -156,6 +157,10 @@ static int sign_once(const unsigned char* challenge, unsigned clen, unsigned cha
         return -1;
     for (i = 0; i < 250; ++i) {
         usleep(20000);
+        if (g_stop) {   /* the program is ending: not the rest of the 5 s */
+            say("acp: signing given up after %lld ms: the program is ending", ms_now() - t0);
+            return -1;
+        }
         if (reg_read(0x10, b, 1) == 0) {
             status = b[0];
             if ((status & 0x70) == 0x10 || (status & 0x80))

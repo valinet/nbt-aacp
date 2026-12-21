@@ -32,6 +32,8 @@ static int fake_close(int fd);
 #undef write
 #undef close
 
+volatile int g_stop;   /* cp_acp.c reads the program's stop flag (nbt_carplay.c); never set here */
+
 static unsigned char g_chip_cert[908];
 static unsigned g_ptr;        /* the chip's register pointer */
 static int g_bmw;             /* BMW's iPod driver reads the chip between our pointer write and our read */
