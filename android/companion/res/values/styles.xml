@@ -1,0 +1,7 @@
+<resources>
+    <style name="Companion" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0C111B</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#A6F5D2</item>
+    </style>
+</resources>
