@@ -166,7 +166,7 @@ static int ncm_send(void* ctx, const unsigned char* block, unsigned n)
     (void)ctx;
     if (rc || actual != n) {
         if (++g_send_errors <= 5)
-            say("ncm: send of %u bytes: result %d, status %08x, %u sent", n, rc, g_usb.ncm_out.status, actual);
+            say("ncm: send of %u bytes: result %d, status %08x, %u sent", n, rc, usb_status(&g_usb.ncm_out), actual);
         return -1;
     }
     return 0;
@@ -189,12 +189,13 @@ static void* ncm_rx(void* arg)
             bytes += actual;
             ncm_input(b, actual);
         } else {
+            const unsigned status = usb_status(&g_usb.ncm_in);
             ++empty;
-            if (g_usb.ncm_in.status != last_status && logged < 8) {
+            if (status != last_status && logged < 8) {
                 ++logged;
-                say("ncm: read ended without data: result %d, status %08x", rc, g_usb.ncm_in.status);
+                say("ncm: read ended without data: result %d, status %08x", rc, status);
             }
-            last_status = g_usb.ncm_in.status;
+            last_status = status;
             if (rc && rc != ETIMEDOUT)
                 sleep_ms(100);
         }

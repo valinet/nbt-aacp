@@ -53,6 +53,9 @@ static usbd_device_instance_t g_inst[64];
 static unsigned char g_removed[64];   /* g_inst[i] was removed again: never attached to */
 static unsigned g_count;
 static long long g_changed_ms;        /* CLOCK_MONOTONIC ms of the last insertion or removal */
+/* g_m covers g_inst, g_removed, g_count, g_changed_ms and also g_devno, g_path, g_gone and g_armed: the removal
+ * callback may run on a thread of the stack's own and decides on those four while the main thread sets them and other
+ * threads ask usb_gone(). g_quiet, g_busy and g_busy_inst are only used by the thread that runs usb_open. */
 static unsigned g_devno = 0xffff, g_path = 0xffff;
 static volatile int g_gone;
 static volatile int g_armed;   /* the iPhone is set up: from now on its removal is an unplug */
@@ -84,6 +87,7 @@ static void inserted(struct usbd_connection* c, usbd_device_instance_t* d)
 static void removed(struct usbd_connection* c, usbd_device_instance_t* d)
 {
     unsigned i, exact = 0;
+    int unplug = 0;
     (void)c;
     /* this instance; if none matches it exactly (a removal for the whole device), every instance of its device number
      * known so far (instances inserted after this, of a new configuration, stay) */
@@ -99,18 +103,25 @@ static void removed(struct usbd_connection* c, usbd_device_instance_t* d)
             if (g_inst[i].path == d->path && g_inst[i].devno == d->devno)
                 g_removed[i] = 1;
     g_changed_ms = mono_ms();
-    pthread_mutex_unlock(&g_m);
     /* not while setting it up: after the CarPlay request and the configuration change it re-connects (car
-     * 2026-11-23: that removal was taken as an unplug and everything stopped) */
+     * 2026-11-23: that removal was taken as an unplug and everything stopped). Decided and set under g_m, so a reader
+     * of usb_gone() never sees it half way and ncm_open / attach cannot change what it compares with meanwhile. */
     if (g_armed && d->devno == g_devno && d->path == g_path && !g_gone) {
         g_gone = 1;
-        say("usb: the iPhone was unplugged");
+        unplug = 1;
     }
+    pthread_mutex_unlock(&g_m);
+    if (unplug)
+        say("usb: the iPhone was unplugged");
 }
 
 int usb_gone(void)
 {
-    return g_gone;
+    int g;
+    pthread_mutex_lock(&g_m);
+    g = g_gone;
+    pthread_mutex_unlock(&g_m);
+    return g;
 }
 
 static unsigned count(void)
@@ -226,8 +237,10 @@ static struct usbd_device* attach(struct usb* u, unsigned first, unsigned cfg, u
         if (rc == EOK) {
             if (used)
                 *used = inst;
+            pthread_mutex_lock(&g_m);
             g_devno = inst.devno;
             g_path = inst.path;
+            pthread_mutex_unlock(&g_m);
             return dev;
         }
         if (rc == EBUSY) {
@@ -564,7 +577,9 @@ static int ncm_open(struct usb* u)
         cp_random(u->mac, 6);
         u->mac[0] = (unsigned char)((u->mac[0] & 0xfe) | 0x02);
     }
+    pthread_mutex_lock(&g_m);
     g_armed = 1;
+    pthread_mutex_unlock(&g_m);
     return 0;
 }
 
@@ -756,51 +771,119 @@ static int wait_done(struct usb_pipe* p, unsigned ms)
  * 2026-11-26 17:32: io-usb core, SIGSEGV in its timer list on an unmapped transfer page). So: no timers in the
  * stack; a read that brings nothing in time stays with the stack and the next call goes on waiting for it; only a
  * write that does not finish is aborted; usb_close() ends everything that is still running before it disconnects. */
-static volatile int g_closing;
+/* g_xm covers g_closing and the submission of a transfer: the closing check, usbd_io and p->pending = 1 are one step,
+ * and usb_close sets g_closing under it, so no transfer reaches the stack after usb_close has looked at the pipes. A
+ * writer aborts its own timed-out transfer under it too, and not once the close has begun (the close aborts it).
+ * Lock order: g_xm, then g_m (usb_gone) or p->m; the callbacks (done, inserted, removed) never take g_xm.
+ * Not verified on QNX 6.5's io-usb: that usbd_abort_pipe returns promptly (the other pipes wait for it under g_xm);
+ * that an aborted transfer is completed within the 2 s waited for; that done is called exactly once per transfer, on a
+ * thread of the stack's own or inside usbd_io / usbd_abort_pipe, and never needs a lock the caller holds. */
+static pthread_mutex_t g_xm = PTHREAD_MUTEX_INITIALIZER;
+static int g_closing;
+
+unsigned usb_status(struct usb_pipe* p)
+{
+    unsigned s;
+    pthread_mutex_lock(&p->m);
+    s = p->status;
+    pthread_mutex_unlock(&p->m);
+    return s;
+}
+
+static int pipe_done(struct usb_pipe* p)
+{
+    int d;
+    pthread_mutex_lock(&p->m);
+    d = p->done;
+    pthread_mutex_unlock(&p->m);
+    return d;
+}
 
 int usb_xfer(struct usb_pipe* p, void* data, unsigned n, unsigned ms, unsigned* actual)
 {
-    int rc = EOK;
+    int rc = EOK, closing;
+    unsigned got, status, k;
+    /* the caller's size; n is what gets submitted (clamped), and the read that completes may be an earlier call's */
+    const unsigned want = n;
     *actual = 0;
-    if (n > p->size || g_closing || (g_gone && !p->pending))
+    pthread_mutex_lock(&g_xm);
+    if (n > p->size || g_closing || (usb_gone() && !p->pending)) {
+        pthread_mutex_unlock(&g_xm);
         return EINVAL;
+    }
+    if (p->pending && !p->in) {
+        /* an OUT transfer that a failed abort left with the stack: its buffer is not ours. Until its completion has
+         * come nothing new is submitted and its result is not the result of this call; once it has come it is over,
+         * and if the iPhone is gone meanwhile the new payload is not submitted to it. */
+        if (!pipe_done(p)) {
+            pthread_mutex_unlock(&g_xm);
+            return EIO;
+        }
+        p->pending = 0;
+        if (usb_gone()) {
+            pthread_mutex_unlock(&g_xm);
+            return EINVAL;
+        }
+    }
     if (!p->pending) {
         if (!p->in)
             memcpy(p->buf, data, n);
         else if (p->max_in && n > p->max_in)
             n = p->max_in;   /* full-speed link: see usb_fs_read */
+        pthread_mutex_lock(&p->m);
         p->done = 0;
+        pthread_mutex_unlock(&p->m);
         if (p->interrupt)
             usbd_setup_interrupt(p->urb, URB_DIR_IN | URB_SHORT_XFER_OK, p->buf, n);
         else
             usbd_setup_bulk(p->urb, p->in ? URB_DIR_IN | URB_SHORT_XFER_OK : URB_DIR_OUT, p->buf, n);
         rc = usbd_io(p->urb, p->pipe, done, p, USBD_TIME_INFINITY);
-        if (rc != EOK)
-            return rc;
-        p->pending = 1;
+        if (rc == EOK)
+            p->pending = 1;
     }
+    pthread_mutex_unlock(&g_xm);
+    if (rc != EOK)
+        return rc;
     if (!wait_done(p, ms)) {
+        int aborted = 0, arc = EOK;
         if (p->in)
             return ETIMEDOUT;   /* still with the stack: the next call waits for the same transfer */
-        usbd_abort_pipe(p->pipe);
+        pthread_mutex_lock(&g_xm);
+        if (!g_closing && !pipe_done(p)) {   /* once usb_close has begun it aborts this transfer itself */
+            arc = usbd_abort_pipe(p->pipe);
+            aborted = 1;
+        }
+        pthread_mutex_unlock(&g_xm);
+        if (aborted && arc != EOK)
+            say("usb: abort of an out pipe: %s", strerror(arc));
         if (!wait_done(p, 2000)) {   /* the stack still owns the buffer: no further transfer on this pipe */
             say("usb: a transfer did not end after its abort");
             return EIO;
         }
         rc = ETIMEDOUT;
     }
+    pthread_mutex_lock(&g_xm);
     p->pending = 0;
+    closing = g_closing;   /* usb_close sets it before any abort, so the aborts of the close are known as such */
+    pthread_mutex_unlock(&g_xm);
+    pthread_mutex_lock(&p->m);
+    got = p->actual;
+    status = p->status;
+    pthread_mutex_unlock(&p->m);
     /* for the next car log (2026-12-17): a transfer that did not end as complete, other than the abort of a write that
      * timed out above and those of usb_close */
-    if (rc == EOK && !g_closing && (p->status & USBD_URB_STATUS_MASK) != USBD_STATUS_CMP && p->odd++ < 5)
-        say("usb: pipe %02x: a transfer ended with status %08x, %u bytes moved%s", p->ep, p->status, p->actual,
+    if (rc == EOK && !closing && (status & USBD_URB_STATUS_MASK) != USBD_STATUS_CMP && p->odd++ < 5)
+        say("usb: pipe %02x: a transfer ended with status %08x, %u bytes moved%s", p->ep, status, got,
             p->odd == 5 ? " (not logged any more)" : "");
-    *actual = p->actual;
-    if (p->in && p->actual)
-        memcpy(data, p->buf, p->actual);
-    if (rc == EOK && p->status && !p->actual && p->in) {
+    k = got < want ? got : want;   /* never more than the caller's buffer holds, nor than the pipe's buffer */
+    if (k > p->size)
+        k = p->size;
+    *actual = k;
+    if (p->in && k)
+        memcpy(data, p->buf, k);
+    if (rc == EOK && status && !got && p->in) {
         rc = ETIMEDOUT;   /* a read that ends with a status and nothing in it: as "nothing came" */
-        if (p->status & 0x0a000000u)   /* ended with an error or aborted: the callers try again at once */
+        if (status & 0x0a000000u)   /* ended with an error or aborted: the callers try again at once */
             usleep(50000);
     }
     return rc;
@@ -815,14 +898,21 @@ void usb_close(struct usb* u)
     all[2] = &u->ncm_in;
     all[3] = &u->ncm_out;
     all[4] = &u->ncm_int;
+    pthread_mutex_lock(&g_xm);
     g_closing = 1;   /* no new transfers */
+    pthread_mutex_unlock(&g_xm);
     /* what is still with the stack is ended and waited for BEFORE the connection goes (see usb_xfer); twice, for a
-     * reader that was just handing a transfer over */
+     * reader that was just handing a transfer over. Safe on a struct a failed usb_open left half open (a pipe that was
+     * never opened has no pipe and nothing pending) and when called twice (the connection is gone the second time). */
     for (round = 0; round < 2 && u->conn; ++round) {
         left = 0;
         for (i = 0; i < 5; ++i) {
             struct usb_pipe* p = all[i];
-            if (!p->pipe || !p->pending || p->done)
+            int pending;
+            pthread_mutex_lock(&g_xm);
+            pending = p->pending && p->pipe;
+            pthread_mutex_unlock(&g_xm);
+            if (!pending || pipe_done(p))
                 continue;
             usbd_abort_pipe(p->pipe);
             if (!wait_done(p, 2000))
