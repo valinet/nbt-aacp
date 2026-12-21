@@ -145,6 +145,9 @@ GERMAN = {
     214: 'Lautstaerkeanzeige: Aus',
     215: 'Lautstaerkeanzeige',
     216: 'Lautstaerkeaenderungen in CarPlay / Android Auto anzeigen',
+    217: 'Update per USB',
+    218: 'Update von USB installieren',
+    219: 'Update von USB installieren und neu starten?',
 }
 ENGLISH = {
     1: 'CarPlay / Android Auto',
@@ -273,6 +276,10 @@ ENGLISH = {
     214: 'Volume display: Off',
     215: 'Volume display',
     216: 'Show volume changes in CarPlay / Android Auto',
+    # Update from USB (Advanced, pages 65 and 66)
+    217: 'Update from USB',
+    218: 'Install update from USB',
+    219: 'Install update from USB and reboot?',
 }
 # The forwarded buttons' row in Advanced (user 2026-12-06; renamed 2026-12-08): 113 + mask, mask 1 MEDIA, 2 TEL,
 # 4 NAV (aa_entry_plugin.cpp kTxtRedirectFirst); its page's header on two grey lines, 121 and 122
