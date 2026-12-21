@@ -3330,19 +3330,7 @@ static void notice_under_again(void)
     if (!g_sub.vol_in)
         return;
     const uint8_t* const src = (g_vol.pill ? g_vol.last_alpha < 15 : g_vol.fade != 0) ? g_vol_faded : g_vol_px;
-    const int x = g_vol.drawn_x, y = g_vol.drawn_y, w = g_vol.drawn_w, h = g_vol.drawn_h;
-    for (int row = 0; row < h; ++row) {
-        const int fy = y + row;
-        if (fy < 0 || fy >= g_sub.fh)
-            continue;
-        for (int col = 0; col < w; ++col) {
-            const int fx = x + col;
-            const uint8_t p = src[row * w + col];
-            if (p && fx >= 0 && fx < g_sub.fw)
-                g_sub.frame[(size_t)fy * g_sub.fw + fx] = p;
-        }
-    }
-    g_sub.upload = 1;
+    vol_blit(g_vol.drawn_x, g_vol.drawn_y, g_vol.drawn_w, g_vol.drawn_h, src);
 }
 
 /* under g_ui: the box out of the window and the picture */
