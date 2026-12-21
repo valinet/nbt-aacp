@@ -164,3 +164,69 @@ Test options of `nbt_cluster` (stop the running one first: both would use the sa
 areas switched off first; `--sizes` every area's ImageGetSize (a 6WA answers 05 to each); `--boxes` how big BMW's
 pictures get, and their colours, from the head unit's files alone; `--gvprog VIEW,PROGRAM,OUTDIR` one of BMW's
 programs drawn into 0x09. All with `--6wa` on a 6WA and `--seconds N`.
+
+### Alternative layout for a plain 6WA
+
+Create `cluster-6wa-guide` in the package directory and restart the cluster helper. Remove it and restart to return
+to BMW's pictures. The guide draws only on a plain 6WA without a HUD mirror. A 6WA that refuses the wide area
+falls back to the small arrow. The factory navigation takes precedence.
+
+The guide keeps distance, the street and the countdown bar in the cluster's own fields. It groups all the phone's
+lane branches when provided and uses BMW's lane background when the navigation resources are available. When no
+lanes are active, it can show Now Playing and ETA. While a phone session is running without a route, the guide can
+show compass heading, range and speed. It leaves unavailable or stale readings blank. Compass needs the existing
+car GPS feed. Range and oil temperature use the project's optional trip feed. Set `cluster-range-slot` to `oil` to
+show oil temperature in place of remaining range.
+
+The existing Phone map speed limit option must include the cluster. The guide uses that limit when it is available.
+It draws a red ring by default. Write `us` inside `cluster-6wa-guide` for the US plaque and mph. With the ring, a
+metric route uses km/h. In US units, the displayed speed turns red after two seconds at least 5 mph above a limit
+of 35 mph or less, or 10 mph above a higher limit. The limits come from the phone map signal that this build supports.
+At present that signal comes from Waze on the CarPlay screen. No sign is drawn when it is missing.
+
+These package flags hide their elements independently.
+
+| File | Hides |
+|---|---|
+| `no-6wa-speed` | Numeric speed |
+| `no-6wa-limit` | Speed limit and speed warning |
+| `no-6wa-lanes` | Lane row |
+| `no-6wa-street` | Street line |
+| `no-6wa-music` | Now Playing |
+| `no-6wa-eta` | ETA |
+| `no-6wa-idle` | The no-route view |
+| `no-6wa-compass` | Idle heading |
+| `no-6wa-range` | Idle range or oil temperature |
+
+| Plain 6WA role | Palette index |
+|---|---|
+| Arrow, speed, units, heading, limit digits, recommended lanes | `04` |
+| Street, Now Playing, ETA | `02` |
+| Lane deck | `03` |
+| Other lanes and dividers | `08` |
+| Limit ring and over-limit speed | `0B` |
+| Glyph cutouts | `0A` |
+
+On a 2015 BMW 3 Series in daylight, `04` and `07` read cream-white, `02` and `05` light grey, and `03` and `08`
+dark grey. Keep small text in the lighter indices. The instrument cluster may tint the display by driving mode.
+Use the factory speedometer and posted limits.
+
+#### Host render check
+
+Build the real cluster program with the test transport on Linux:
+
+```sh
+k=src/android_auto/knob
+g++ -std=gnu++0x -I"$k/ref" "$k/nbt_cluster.cpp" scripts/cluster-render/sim.cpp \
+  -Wl,--wrap=fopen,--wrap=stat,--wrap=access,--wrap=opendir,--wrap=usleep -lpthread -o /tmp/cluster-host
+python3 scripts/cluster-render/check.py /tmp/cluster-host /tmp/cluster-renderings
+```
+
+The script needs Pillow. Set `BMW_MAPS` to a locally available navigation resource tree rooted at what would be
+`/fs/sda0` to exercise BMW's pictures and lane background. Give it an upstream executable built with the same test
+transport as the third argument for matched comparisons. Text areas and the countdown bar are reported as values
+sent to the instrument cluster. The host renderer reproduces the vector field. The cluster supplies its own native
+font and bar graphics.
+
+Maintainers can make the layout the default by setting `kGuideByDefault` to `true` in `nbt_cluster.cpp`.
+In that configuration `cluster-6wa-guide-off` restores BMW's pictures.

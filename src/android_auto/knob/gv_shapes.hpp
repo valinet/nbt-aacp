@@ -563,7 +563,13 @@ inline void entry(const Display& s, int e, double x, double y, Items& out) {   /
     if ((s.lane[1 + 4 * e] & 0xFFFF) == 2) image(s.m, (unsigned)s.lane[2 + 4 * e] >> 24, carrow::mk(x, y), false, s.hud, out);
 }
 // rowEnd: the row's right end instead of the view's (laneX1), -1 the view's own
-inline Items lanes(const Display& s, const std::vector<bool>& take, int rowEnd = -1) {
+struct LanePlacement {
+    size_t first, count;
+    double firstCentre, pitch;
+    LanePlacement() : first(0), count(0), firstCentre(0), pitch(0) {}
+};
+
+inline Items lanes(const Display& s, const std::vector<bool>& take, int rowEnd = -1, LanePlacement* placement = 0) {
     Items out;
     const int laneX1 = rowEnd >= 0 ? rowEnd : s.laneX1;
     const std::vector<int>& L = s.lane;
@@ -589,6 +595,13 @@ inline Items lanes(const Display& s, const std::vector<bool>& take, int rowEnd =
     if (pitch < (int)(h3 & 0xFFFF)) pitch = h3 & 0xFFFF;
     if (pitch > (int)(h3 >> 16)) pitch = h3 >> 16;
     const int x = s.laneX0 + left + ((laneX1 - s.laneX0 - left - right - pitch * (int)n) >> 1);   // centred (load)
+    if (placement) {
+        if (pitch <= 0) return out;
+        placement->first = at;
+        placement->count = n;
+        placement->firstCentre = x + (pitch >> 1);
+        placement->pitch = pitch;
+    }
     const double y = s.laneY0 + (int16_t)((unsigned)L[6] >> 16);
     if (L[7]) {   // the background first (FUN_081c1280): the lanes' width, from y - top to y + bottom (record int 5)
         const int w = (pitch * (int)n >> 1) * 2, top = (int16_t)(L[5] & 0xFFFF), bottom = (int16_t)((unsigned)L[5] >> 16);
@@ -601,7 +614,7 @@ inline Items lanes(const Display& s, const std::vector<bool>& take, int rowEnd =
     for (size_t i = 0; i < n; ++i) {   // the lanes: the dots of a cut one, the triangle of a recommended one
         const double cx = x + (int)i * pitch + (pitch >> 1);
         if (flags[at + i]) entry(s, kLaneUsage + kDots, cx + (flags[at + i] & 0x40 ? -1 : 1) * xw(s, kLaneUsage + kDots), y, out);
-        entry(s, rec[at + i] ? kLaneRecommended : kLaneNot, cx, y, out);   // band 0: all 15 angle bands are the same image
+        if (!placement) entry(s, rec[at + i] ? kLaneRecommended : kLaneNot, cx, y, out);   // band 0: all 15 angle bands are the same image
     }
     for (size_t k = 0; k <= n; ++k) {   // the dividers, the outer ones the border, xw outwards
         if (none[at + k]) continue;
