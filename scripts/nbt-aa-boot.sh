@@ -195,6 +195,14 @@ cd $R
 NBT_VID_DPI=$DPI NBT_VID_INSETS=0,180,0,0 LD_LIBRARY_PATH=/opt/mm/lib:/opt/mm/lib/cinemo:/lib:/usr/lib ./native_service </dev/null >$NL 2>&1 &
 echo "native_service started pid=$!"
 
+# Optional SSH relay over the phone's separate ADB interface. It checks usblink-on and the AA session in its loop.
+if test -f $S/nbt_usblink -a ! -e $P/usblink-off; then
+  slay -f -Q nbt_usblink 2>/dev/null
+  sleep 1
+  cp $S/nbt_usblink $R/nbt_usblink && chmod 700 $R/nbt_usblink &&
+    (cd $R; LD_LIBRARY_PATH=/lib:/usr/lib ./nbt_usblink </dev/null >/dev/null 2>&1 &)
+fi
+
 # Android Auto turn-by-turn in the instrument cluster (arrow, distance, street, road shield, lanes; nbt_cluster draws only
 # while the phone guides and yields to the iDrive navigation). Disable: touch $P/cluster-off
 if test -f $S/nbt_cluster -a ! -e $P/cluster-off; then
@@ -267,6 +275,9 @@ fi
       fi
       tail -200 $R/knob.log > $L/knob-tail.log 2>/dev/null
       tail -100 /fs/ram3/nbt-cluster.log > $L/cluster-tail.log 2>/dev/null
+      if test -f /fs/ram3/nbt-usblink.log; then
+        tail -100 /fs/ram3/nbt-usblink.log > $L/usblink-tail.log 2>/dev/null
+      fi
       sloginfo 2>/dev/null | grep -e DisplayManagerScreen -e nvideocapture -e 'WindowVisible' -e 'zorder' -e 'NVRM' -e watchdog -e nme -e Nme -e NME -e udio | tail -60 > $L/slog-tail.txt
     fi
     sleep 5

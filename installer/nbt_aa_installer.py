@@ -40,6 +40,7 @@ import struct
 import sys
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -56,6 +57,7 @@ SLOT_FILE = RT_DIR + '/slot'                    # "a" / "b": the slot the loader
 SLOT_INFO = '/fs/ram3/nbt-aa-slot-info'         # the loader, this boot: running=a|b|none|disabled
 SLOT_LINK = '/fs/ram3/nbt-aa-slot'              # the loader's link to the running slot
 NATIVE_DIR = '/fs/ram3/nbt-aa-native'           # native_service's folder in RAM: its programs' logs of this boot
+USBLINK_DEFAULT_ON = True
 SLOT_MARK = 'unproven'
 SLOT_PROVEN = 'proven'                          # the plugin, after the slot's first 2 minutes: no mark from then on
 
@@ -74,7 +76,7 @@ SLOT_PROVEN = 'proven'                          # the plugin, after the slot's f
 CHANGES = {'rm', 'rmdir', 'mv', 'cp', 'touch', 'mkdir', 'chmod', 'ln'}
 READS = {'uname', 'test', 'ls', 'cksum', 'cat', 'pidin', 'grep', 'sed', 'true', 'sloginfo', 'tail'}
 OTHERS = {'cd', 'echo', 'slay'}                 # the only other programs the installer runs (checked below)
-OUR_PROGRAMS = {'native_service', 'nbt_cluster', 'nbt_remote'}
+OUR_PROGRAMS = {'native_service', 'nbt_cluster', 'nbt_remote', 'nbt_usblink'}
 SEPARATORS = {'&&', '||', ';', '(', ')', '|', '&'}
 OPERATOR_CHARS = '();<>|&'                      # shlex's punctuation_chars
 
@@ -518,6 +520,41 @@ def install_plugin_folder(nbt, log, root, entries, force):
     log('  %s: the loader and the manifest swapped in' % PLUGIN_DIR)
 
 
+def put_once(nbt, data, target, mode):
+    """Publish a read-back verified file if another installer has not published it first."""
+    if nbt.run("test -f '%s'" % target, check=False)[0] == 0:
+        return False
+    temporary = target + '.' + uuid.uuid4().hex
+    try:
+        nbt.put(data, temporary, mode)
+        # A hard link publishes the verified file atomically without replacing
+        # an existing one. Both paths are on the package's filesystem.
+        if nbt.run("ln '%s' '%s'" % (temporary, target), check=False)[0] == 0:
+            return True
+        if nbt.run("test -f '%s'" % target, check=False)[0] == 0:
+            return False
+        # No hard links on this filesystem: rename instead (the target was absent a moment ago).
+        return nbt.run("mv '%s' '%s'" % (temporary, target), check=False)[0] == 0
+    finally:
+        nbt.run("rm -f '%s'" % temporary, check=False)
+
+
+def install_usblink(nbt, log, folder):
+    key = folder + '/usblink.key'
+    if nbt.dry_run or nbt.run("test -f '%s'" % key, check=False)[0] == 0:
+        return
+    # Optional feature: a problem here is logged and never fails the installation.
+    try:
+        from usblink_key import generate_key
+        _, data = generate_key()
+        if put_once(nbt, data, key, '600'):
+            log('Created a USB link key for this head unit.')
+            if USBLINK_DEFAULT_ON:
+                put_once(nbt, b'', folder + '/usblink-on', '644')
+    except Exception as exc:   # noqa: BLE001 - e.g. cryptography missing, or the write failed
+        log('USB link not set up (%s). Everything else is installed.' % exc)
+
+
 def install(nbt, log, root='', force=False, slot=None):
     nbt.root = root
     manifest = load_manifest()
@@ -551,6 +588,8 @@ def install(nbt, log, root='', force=False, slot=None):
             nbt.run("rm -rf '%s/%s'" % (slot_dir, name), check=False)
     # the package version alone (user 2026-12-07: the commit says more than the install date); About shows it
     nbt.put(('%s\n' % manifest.get('version', '?')).encode('ascii'), slot_dir + '/version', '644')
+    if any(e['path'] == slot_dir + '/nbt_usblink' for e in rest):
+        install_usblink(nbt, log, root + RT_DIR)
     # 2. complete: the mark goes, then the slot file names the slot (the last step of the slot)
     nbt.run("rm -f '%s/%s'" % (slot_dir, SLOT_MARK))
     nbt.put((target + '\n').encode('ascii'), root + SLOT_FILE, '644')
@@ -584,6 +623,7 @@ def uninstall(nbt, log, root=''):
     if not root:
         log('  stopping the Android Auto service')
         nbt.run('slay -f -Q -s TERM native_service', check=False)
+        nbt.run('slay -f -Q -s TERM nbt_usblink', check=False)
         nbt.run('slay -f -Q -s TERM nbt_cluster', check=False)     # hides its cluster graphics on exit
         nbt.run('slay -f -Q -s TERM nbt_remote', check=False)      # the web server (Advanced > Enable web server)
         time.sleep(3)

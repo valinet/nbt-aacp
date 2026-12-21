@@ -516,6 +516,10 @@ def compile_all(b, work, out, hmi_libs):
                  (w / "libnbt_aa_core.a").as_posix(), *aa_wifi_objs, *tlslibs, "-lsocket", "-lm", "-lusbdi",
                  "-o", o("oneplus_native")), a)
 
+    b.section("nbt_usblink (optional USB link for SSH)")
+    b.must(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", "nbt_usblink.c", "ul_adb.c", "ul_rsa.c",
+                "-lusbdi", "-lsocket", "-o", o("nbt_usblink")), w / "src/usblink")
+
     b.section("native_service, decode_runner, fifo_http, accessory_window")
     b.must_all([(b.cc("-O2", "-Wall", "-Wextra", "nbt_native_service.c", "-o", o("native_service")), a),
                 (b.cc("-O2", "-Wall", "-Wextra", "nbt_decode_runner.c", "-o", o("decode_runner")), a),
