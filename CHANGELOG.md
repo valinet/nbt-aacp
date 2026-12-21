@@ -6,6 +6,8 @@ Settings > About shows it for each slot.
 
 ## Unreleased (fork valinet/nbt-android-auto)
 
+- The cluster palette probe labels each swatch and can step through all 256 indices with `--page`: host.
+
 ### In short: what test/next has that the release 2026.12.14.48 does not
 
 For testers. One line per change; the entries below this list have the details. After each line: **car** = seen

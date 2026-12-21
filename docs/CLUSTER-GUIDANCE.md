@@ -160,7 +160,14 @@ white disc, a red ring 0x0B, black digits 0x0A) and the alert at 175,88, right o
 
 Test options of `nbt_cluster` (stop the running one first: both would use the same link; each logs every answer):
 `--fill X,Y,W,H [--inst HEX] [--colour HEX]` a rectangle into an area (without `--inst` a 6WA's arrow pair);
-`--palette` the colours 0x00..0x1F as squares; `--text STRING --inst HEX` a text into an area; `--hide 02-08,0A-30`
+`--palette [--page 0-7]` shows 32 labelled palette indices per page (default page 0, 0x00–0x1F); `--text STRING --inst HEX` a text into an area; `--hide 02-08,0A-30`
 areas switched off first; `--sizes` every area's ImageGetSize (a 6WA answers 05 to each); `--boxes` how big BMW's
 pictures get, and their colours, from the head unit's files alone; `--gvprog VIEW,PROGRAM,OUTDIR` one of BMW's
 programs drawn into 0x09. All with `--6wa` on a 6WA and `--seconds N`.
+
+### Plain 6WA daylight palette
+
+On one plain 6WA in a 2015 BMW 3 Series in daylight, indices `04` and `07` appeared cream-white, `02` and
+`05` light grey, `03` and `08` dark grey, and `0B` red. The other indices in `00–1F` were invisible.
+Small text in `03` or `08` was unreadable in the car. Driving mode may tint the display. Pages `20–FF`
+have yet to be photographed.
