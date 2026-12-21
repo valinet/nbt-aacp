@@ -33,3 +33,4 @@ fi
 if [[ -n ${SSH_TEST_PYTHON:-} ]]; then
     "$SSH_TEST_PYTHON" -B tests/ssh_integration.py "$java_bin" "$host_cp"
 fi
+node tests/versions.cjs

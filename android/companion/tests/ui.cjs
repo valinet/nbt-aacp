@@ -5,9 +5,11 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const out = path.resolve(process.env.IMAGES || 'build/screens')
 fs.mkdirSync(out, {recursive:true})
-const config={type:'config',repo:'valinet/nbt-aacp',address:'169.254.199.99',preview:false}
+const sources=require('../assets/sources.json')
+const config={sources,type:'config',repo:'valinet/nbt-aacp',address:'169.254.199.99',preview:false}
 const state={type:'status',route:'USB',running:'a',selected:'a',target:'b',aa:true,usb:'online',
-  a:{health:'PROVEN',version:'2026.12.13.40'},b:{health:'READY',version:'2026.12.10.32'}}
+  a:{health:'PROVEN',version:'2026.12.13.40',name:'Official AACP',repo:'valinet/nbt-aacp'},
+  b:{health:'READY',version:'2026.12.10.32',name:"JayJay's fork",repo:'JayJay3071/nbt-android-auto'}}
 const zip={type:'zip',version:'2026.12.14.48-be19f03d+CLEAN',files:28,bytes:5432100,checked:false}
 const release={type:'available',version:'2026.12.14.48',size:2548432,notes:'Test release <b>not markup</b>'}
 const progress={type:'progress',step:'files',count:17,total:28,bytes:3284000,size:zip.bytes,commit:false}
@@ -36,7 +38,13 @@ async function run(){
     await open();await sent('ready');await has('Connecting…')
     await emit(config);await emit(state);await has('Connected via USB')
     await has('Starts next');await has('Running now');await has('Proven')
-    await shot('home')
+    await has('Official AACP');await has("JayJay's fork");await shot('home')
+    const outside={...state,a:{health:'READY',version:'2026.12.13.40'},b:{health:'READY',version:'2026.12.10.32'}}
+    await emit(outside);await has('Installed outside Companion')
+    await emit({...config,matches:{'2026.12.13.40':config.repo}});await emit(outside)
+    await has('(matched by version)');await has('Official AACP')
+    await emit({...state,b:{...outside.b,name:'Local ZIP'}});await has('Local ZIP')
+    await emit(config);await emit(state)
     for(const mode of ['Wi-Fi','Ethernet']){
       await emit({...state,route:mode,aa:false});await has('Connected via '+mode);await has('Android Auto inactive')
     }
@@ -54,9 +62,9 @@ async function run(){
     await emit(state)
     console.log('First launch, USB / Wi-Fi / Ethernet / offline, help and all slot states passed')
     await click('pick');await sent('pick','zip');await emit(zip)
-    await has('Installing 2026.12.14.48 into Slot B.');await has('stays as your fallback');await has('Update is newer')
-    await page.locator('main summary').last().click();await click('change');await has('overwrites the running slot')
-    await page.locator('main summary').last().click();await click('change');await click('sums');await sent('pick','sums');await emit({...zip,checked:true})
+    await has('Installing 2026.12.14.48 into Slot B.');await has('stays as your fallback');await has('Newer')
+    assert.equal(await page.locator('[data-do=change]').count(),0)
+    await click('sums');await sent('pick','sums');await emit({...zip,checked:true})
     await has('ZIP checksum matched');await shot('review')
     await click('install');await sent('install',JSON.stringify({target:'b',version:zip.version,running:'a'}));await emit(progress);await has('17 of 28')
     await shot('progress')
@@ -72,12 +80,43 @@ async function run(){
     await emit({...reboot,bootVersion:'older'});await has('Waiting for Slot B')
     await emit(reboot);await has('Slot B is running');await has('Testing')
     await emit({...reboot,b:{...reboot.b,health:'PROVEN'}});await click('confirmed');await sent('confirmed')
-    console.log('ZIP pick, summary, override, verification, progress, drop/retry, commit lock, restart and proof passed')
+    console.log('ZIP pick, summary, running slot protection, verification, progress, drop/retry, commit lock, restart and proof passed')
     await emit(state);await emit(release);await has('Update available')
     await shot('update')
     await page.locator('main summary').first().click()
     await has('<b>not markup</b>')
     assert.equal(await page.locator('pre b').count(),0)
+    const jay={...config,repo:'JayJay3071/nbt-android-auto',preview:true}
+    const older={...release,version:'2026.12.14',notes:''}
+    const current={...state,a:{...state.a,version:'2026.12.20.52'},b:{...state.b,version:'2026.12.18.50'}}
+    const choose=async(index,candidate,latest)=>{
+      await click('preset-'+index)
+      assert.deepEqual(await page.evaluate(()=>sent.at(-1)),['source',JSON.stringify({repo:candidate.repo,preview:candidate.preview})])
+      await emit(candidate);await emit(latest)
+      assert.equal(await page.isChecked('#preview'),candidate.preview)
+      assert.equal(await page.locator('#repo').count(),0)
+    }
+    await emit(current);await click('picker');await has('Official AACP')
+    await choose(1,jay,older);await shot('sources')
+    await page.uncheck('#preview');await sent('source',JSON.stringify({repo:jay.repo,preview:false}))
+    await emit({...jay,preview:false});await emit({type:'unavailable',until:0,detail:'No stable release'})
+    await choose(0,config,release);await choose(1,jay,older)
+    assert.ok(!await page.evaluate(()=>sent.some(([action])=>action==='download')))
+    await click('home');await has("From JayJay's fork");await has('Older');await has('You’re up to date · Other versions…')
+    await click('versions');await sent('versions')
+    await emit({type:'versions',rows:[{...older,id:'old',date:'2026-12-14',preview:true},
+      {...release,id:'same',version:current.b.version},{...release,id:'new',version:'2026.12.21'}]})
+    await has('2026-12-14 · Pre-release · 2.43 MB');await has('Same as Slot B');await has('Newer');await fits()
+    await click('version-0');await sent('download','old')
+    await emit({...zip,version:older.version,checked:true})
+    await has('Install older build into Slot B');await has('Your running slot stays as the fallback.')
+    assert.match(await page.locator('strong.warn').innerText(),/older than both/)
+    await has("JayJay's fork");await has('Official AACP');await shot('older-review')
+    await click('install');await sent('install',JSON.stringify({target:'b',version:older.version,running:'a'}))
+    await open();await emit(config);await emit(state);await emit({...release,version:state.b.version})
+    await has('Same as Slot B');await click('download');await emit({...zip,version:state.b.version,checked:true})
+    await has('Reinstall in Slot B');await click('home');await emit(release)
+    console.log('Presets, preview override, history, downgrade and reinstall passed')
     await click('download');await sent('download',release.version)
     await emit({type:'downloading',count:456789,total:release.size})
     await has('Downloading release')
@@ -88,14 +127,20 @@ async function run(){
     await emit({type:'unavailable',until:Date.now()+3600000,detail:'429'})
     await has('GitHub asked us to wait until')
     await emit({type:'unavailable',until:0,detail:'offline'});await has('Update check unavailable')
-    await click('settings');await page.fill('#repo','test/fork');await page.check('#preview')
+    await click('settings');await click('custom');await page.fill('#repo','test/fork');await page.check('#preview')
     await click('source');await sent('source',JSON.stringify({repo:'test/fork',preview:true}))
     console.log('Update available, plain notes, download, bad checksum, verified summary, offline, rate limit and fork passed')
     await emit(release);await page.selectOption('#lang','de');await has('Einstellungen')
     await page.selectOption('#theme','light');await click('home');await has('Läuft jetzt')
-    await shot('german-light')
+    await has('Offizielles AACP');await has('JayJays Fork');await shot('german-light')
+    await emit(outside);await has('Außerhalb von Companion installiert');await emit(state)
     await page.setViewportSize({width:844,height:390});await fits();await shot('landscape')
     await page.setViewportSize({width:320,height:650});await fits()
+    await click('picker');await has('Offizielles AACP');await has('JayJays Fork');await fits()
+    await choose(1,jay,older);await click('home');await emit(current);await has('Weitere Versionen…')
+    await click('versions');await emit({type:'versions',rows:[{...older,id:'de',preview:true}]})
+    await has('Vorabversion');await fits();await click('version-0');await emit({...zip,checked:true})
+    await has('Ältere Version installieren in Slot B');await has('älter als beide');await fits();await click('home')
     await emit({type:'error',action:'connect',code:'connect',portBusy:true})
     await has('Kern nutzt die USB-Verbindung');await has('tippe auf „Erneut versuchen“')
     await emit(state)

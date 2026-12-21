@@ -70,7 +70,7 @@ public final class MainActivity extends Activity {
                 String url = request.getUrl().toString();
                 if (url.startsWith(ORIGIN)) {
                     String file = url.substring(ORIGIN.length());
-                    if (file.matches("index[.]html|app[.]js|style[.]css")) {
+                    if (file.matches("index[.]html|app[.]js|versions[.]js|style[.]css")) {
                         String mime = file.endsWith("js") ? "application/javascript" :
                                 file.endsWith("css") ? "text/css" : "text/html";
                         try { return new WebResourceResponse(mime, "UTF-8", getAssets().open(file)); }
@@ -131,7 +131,7 @@ public final class MainActivity extends Activity {
                                 .setAction(action).putExtra("value",value).putExtra("de",german));
                         break;
                     default:
-                        if (service != null && Set.of("appCheck","appAuto","appInstall","appCancel","check","source","download","connect","refresh","network","address","password","forget",
+                        if (service != null && Set.of("appCheck","appAuto","appInstall","appCancel","check","source","versions","download","connect","refresh","network","address","password","forget",
                                 "cancel","confirmed","restart","switch","logs","repair","disable").contains(action))
                             service.request(action,value,null);
                 }

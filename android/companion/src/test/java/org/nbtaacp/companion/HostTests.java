@@ -132,6 +132,15 @@ public final class HostTests {
             engine.install(release, CompanionApi.Slot.AUTO, false);
             expect(unit.text(RT_DIR + "/slot").equals("b\n"), "auto selected the non-running slot");
             expect(unit.text(RT_DIR + "/slot-a/running-program").equals("keep\n"), "running slot untouched");
+            String path = SLOT_B + "/source";
+            expect(unit.commands.contains("cat " + CommandGuard.quote(path+".tmp")), "source read back");
+            Slots slots = new Slots(engine);
+            expect(slots.a.source==null && slots.b.source.file.equals("release.zip"),"missing and local sources");
+            expect(unit.text(path).lines().count()==1 && unit.text(path).endsWith("\n"),"one line of metadata");
+            Files.writeString(unit.path(path),"invalid");
+            expect(new Slots(engine).b.source==null,"malformed source ignored");
+            expect(BuildSource.parse(new String(release.source.encode("old"),StandardCharsets.UTF_8),
+                    release.version)==null,"stale source ignored");
             expect(unit.text(SLOT_B + "/version").equals(release.version + "\n"), "slot version written");
             expect(!unit.exists(SLOT_B + "/obsolete") && !unit.exists(SLOT_B + "/unproven") &&
                     !unit.exists(SLOT_B + "/proven"), "removed stale file and marks");
@@ -144,14 +153,23 @@ public final class HostTests {
                     "single plugin swap command contains two renames");
             expect(unit.text(RT_DIR + "/vid.dpi").equals("100\n"), "DPI default");
             unit.commands.clear();
-            engine.install(release, CompanionApi.Slot.B, false);
+            org.json.JSONArray sources = new org.json.JSONArray(Files.readString(Path.of("assets/sources.json")));
+            BuildSource fork = BuildSource.download("JayJay3071/nbt-android-auto",sources);
+            expect(fork.name.equals("JayJay's fork") && BuildSource.download("a/b",sources).name.equals("a/b"),
+                    "preset and custom names");
+            engine.install(release, CompanionApi.Slot.B, false, "a",fork);
+            expect(new Slots(engine).b.source.repo.equals(fork.repo),"recorded download source");
             expect(unit.commands.stream().noneMatch(c -> c.startsWith("cat > ") && c.contains("/native_service.tmp")),
                     "matching cksum and size skip file rewrite");
             expect(unit.commands.stream().noneMatch(c -> c.contains("/plugin.new")), "matching loader pair kept");
+            fails(() -> engine.install(release, CompanionApi.Slot.A, true), "running slot");
+            expect(unit.exists(RT_DIR + "/slot-a/running-program"), "running slot protected");
+            Files.writeString(unit.path(Installer.SLOT_INFO),"running=b\n");
             engine.install(release, CompanionApi.Slot.A, true);
             expect(unit.text(RT_DIR + "/slot").equals("a\n"), "explicit slot selected");
             expect(!unit.exists(RT_DIR + "/slot-a/running-program"), "explicit slot cleanup");
             engine.uninstall();
+            expect(!unit.exists(path),"uninstall removed source");
             expect(!unit.exists(PLUGIN_DIR) && !unit.exists(RT_DIR) && !unit.exists(Installer.SLOT_INFO),
                     "uninstall removed both package folders and loader state");
             expect(unit.exists("/opt/mm/bin/NmeCmdLine"), "outside files preserved");
@@ -233,6 +251,12 @@ public final class HostTests {
         }
         expect(unit.commands.stream().allMatch(CommandGuard::readsOnly), "dry run issues only reads");
         expect(unit.text(RT_DIR + "/slot").equals("a\n") && !unit.exists(SLOT_B + "/version"), "dry run left files alone");
+        // Python has no Companion metadata. Check that single extra write separately.
+        String extra = "  dry run, not written: " + SLOT_B + "/source (";
+        int index = -1;
+        for (int i=0; i<trace.size(); i++) if (trace.get(i).startsWith(extra)) index=i;
+        expect(index>=0 && trace.get(index+1).contains(SLOT_B + "/version ("),"source before version");
+        trace.remove(index);
         Files.write(root.resolve("java.trace"), trace, StandardCharsets.UTF_8);
     }
 

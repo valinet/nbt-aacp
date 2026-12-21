@@ -43,7 +43,7 @@ final class ReleaseZip implements Closeable {
     private static final Set<String> PLUGIN_FILES = Set.of("libNbtAndroidAuto.so", "NbtAndroidAuto.manifest");
     private static final Set<String> SHARED_FILES = Set.of("carplay.oem-icon.png", "wifi.conf.default",
             "wifi-firmware/rtl8821aufw.bin", "wifi-firmware/rtl8821aufw.bin.licence.txt");
-    private static final Set<String> PROTECTED_SLOT_NAMES = Set.of("version", "unproven", "proven", "VERSION",
+    private static final Set<String> PROTECTED_SLOT_NAMES = Set.of("version", "source", "source.tmp", "unproven", "proven", "VERSION",
             "usblink.key", "usblink-on", "usblink-off", "slot", "vid.dpi", "disabled", "gateway");
 
     static final class FileEntry {
@@ -61,12 +61,14 @@ final class ReleaseZip implements Closeable {
     private final Path staged;
     private final ZipFile zip;
     final String version;
+    final BuildSource source;
     final List<FileEntry> files;
 
-    private ReleaseZip(Path staged, ZipFile zip, String version, List<FileEntry> files) {
+    private ReleaseZip(Path staged, ZipFile zip, String version, List<FileEntry> files, String filename) {
         this.staged = staged;
         this.zip = zip;
         this.version = version;
+        this.source = BuildSource.local(filename);
         this.files = List.copyOf(files);
     }
 
@@ -98,7 +100,7 @@ final class ReleaseZip implements Closeable {
             }
             List<FileEntry> files = manifestFiles(zip, entries, prefix, manifest.getJSONArray("files"), op);
             accepted = true;
-            return new ReleaseZip(staged, zip, version, files);
+            return new ReleaseZip(staged, zip, version, files, filename);
         } catch (JSONException | IllegalArgumentException e) {
             throw new InstallException("Invalid release manifest.", e);
         } finally {

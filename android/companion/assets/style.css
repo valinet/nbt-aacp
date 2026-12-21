@@ -105,3 +105,11 @@ progress{accent-color:var(--mint);height:12px;width:100%}
 .appCard button{padding:0 14px}
 .appCard.spread{flex-wrap:wrap}
 .appCard.spread b{flex:1 1 110px}
+.choice{justify-content:flex-start;text-align:left;padding:10px 14px}
+.choice small{display:block;font-weight:400}
+.choice.selected{background:var(--tint);color:var(--mint);border-color:var(--mint)}
+.update .badge{min-height:40px;padding:6px 12px}
+.update .badge svg{width:16px;height:16px}
+.slotBuild{min-width:0}
+.build{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500;letter-spacing:normal}
+.version small{display:block;font-weight:500;letter-spacing:normal}

@@ -54,6 +54,16 @@ function dialog(title,body,buttons) {
   modal.innerHTML=`<section><h2 id="title">${title}</h2>${body}${buttons}${button('close',labels().cancel,'text')}</section>`
   modal.showModal()
 }
+function buildName(data) {
+  if(!data?.version)return ''
+  const matched=!data.name&&Object.hasOwn(config.matches||{},data.version)&&config.matches[data.version]
+  const source=presets().find(item=>item.repo===(data.repo||matched))
+  let name=source?.[language]||data.name
+  if(name==='Local ZIP')name=t('Local ZIP','Lokale ZIP')
+  if(!name)name=t('Installed outside Companion','Außerhalb von Companion installiert')
+  const hint=matched?t('(matched by version)','(anhand der Version zugeordnet)'):''
+  return `<small class="build" title="${escape(name)}">${escape(name)}</small>${hint?`<small>${hint}</small>`:''}`
+}
 function card(id) {
   const data=unit?.[id], next=unit?.target===id, running=unit?.running===id
   const boot=unit&&!['EMPTY','BROKEN'].includes(unit[unit.selected].health)?unit?.selected:unit?other(unit.selected):null
@@ -63,7 +73,7 @@ function card(id) {
   const color=health==='BROKEN'?'bad':health==='TESTING'?'warn':health==='PROVEN'?'good':'muted'
   return `<article aria-label="${slot(id)}" class="card slot ${next?'next':''}">
     <div class="spread"><span class="letter">${id.toUpperCase()}</span><span class="label">${slot(id)}</span></div>
-    <div class="version">${health==='EMPTY'?labels().EMPTY:ver(data?.version)}</div>
+    <div class="version">${health==='EMPTY'?labels().EMPTY:ver(data?.version)}${buildName(data)}</div>
     <div>${running?state('play',t('Running now','Läuft jetzt'),'blue'):''}
     ${starts?state('clock',t('Starts next','Nächster Start')):''}
     ${!data?`<small>${busy?t('Reading…','Lese…'):t('Unavailable','Nicht verfügbar')}</small>`:health==='EMPTY'?'':state(health==='BROKEN'?'alert':health==='TESTING'?'clock':'shield',labels()[health],color)}</div>
@@ -76,7 +86,7 @@ function connection() {
     <p>${unit?(unit.aa?t('Android Auto running','Android Auto aktiv'):t('Android Auto inactive','Android Auto inaktiv')):busy?t('Checking USB and network','Prüfe USB und Netzwerk'):t('Check your cable or network.','Kabel oder Netzwerk prüfen.')}</p></div>`
 }
 function home() {
-  const offer=hasUpdate()
+  const offer=available&&unit&&!zip
   return `<section class="home">${connection()}
     <div class="stack slotGroup"><h2 class="homeTitle">${t('AACP slots','AACP-Slots')}</h2><div class="slots">${card('a')}${card('b')}</div></div>
     <div class="call">
@@ -90,31 +100,34 @@ function home() {
     ${zip?button('pick',labels().pick,'text'):`<small class="center">${t('Use the Python installer ZIP from Releases.','Python-Installer-ZIP aus „Releases“ verwenden.')}</small>`}
     </div></section>`
 }
-function compare(version,old) {
-  if(!old) return labels().EMPTY
-  const a=version.match(/^\d+(?:\.\d+)*/)?.[0].split('.'),b=old.match(/^\d+(?:\.\d+)*/)?.[0].split('.')
-  if(!a||!b) return '—'
-  for(let i=0;i<Math.max(a.length,b.length);i++){
-    const delta=Number(a[i]||0)-Number(b[i]||0)
-    if(delta) return delta>0?t('Update is newer','Update ist neuer'):t('Update is older','Update ist älter')
-  }
-  return t('Same version','Gleiche Version')
+function versionLabel(kind) {
+  if(kind==='a'||kind==='b')return t('Same as ','Wie ')+slot(kind)
+  return {older:t('Older','Älter'),newer:t('Newer','Neuer'),same:t('Same version','Gleiche Version'),
+    between:t('Between slots','Zwischen beiden Versionen'),unknown:'—'}[kind]
 }
 function review() {
   const keep=other(target), fallback=unit[keep], available=!['EMPTY','BROKEN'].includes(fallback.health)
+  const kind=relation(zip.version,unit)
+  const older=kind==='older'
+  const reinstall=kind==='a'||kind==='b'
+  const action=older?t('Install older build into ','Ältere Version installieren in '):
+    reinstall?t('Reinstall in ','Erneut installieren in '):t('Install into ','Installieren in ')
   const current=unit.running===keep?t(', running',', läuft'):''
   const sentence=available?t(`${slot(keep)} (${ver(fallback.version)}${current}) stays as your fallback.`,`${slot(keep)} (${ver(fallback.version)}${current}) bleibt als Rückfalloption erhalten.`):t(`${slot(keep)} has no usable fallback.`,`${slot(keep)} ist als Rückfalloption nicht verfügbar.`)
   return `<section><h1>${t('Review update','Update prüfen')}</h1>
   <div class="card stack"><div class="label good">${zip.files} ${t('files verified','Dateien geprüft')} · ${size(zip.bytes)}</div>
   <h2>${t(`Installing ${ver(zip.version)} into ${slot(target)}.`,`Installation von ${ver(zip.version)} in ${slot(target)}.`)}</h2>
-  <p>${sentence}</p>
-  ${target===unit.running?`<strong class="warn">${t('This overwrites the running slot.','Der laufende Slot wird überschrieben.')}</strong>`:''}
-  ${['a','b'].map(id=>`<div class="spread"><span>${slot(id)} · ${ver(unit[id].version)}</span><b class="blue">${compare(zip.version,unit[id].version)}</b></div>`).join('')}
+  ${older?`<strong class="warn">${unit.a.version&&unit.b.version?
+    t('This is older than both installed versions.','Diese Version ist älter als beide installierten Versionen.'):
+    t('This is older than the installed version.','Diese Version ist älter als die installierte Version.')}
+    ${available&&unit.running===keep?t('Your running slot stays as the fallback.','Der laufende Slot bleibt als Rückfalloption erhalten.'):''}</strong>`:''}
+  ${older&&available&&unit.running===keep?'':`<p>${sentence}</p>`}
+  ${['a','b'].map(id=>`<div class="spread"><span class="slotBuild">${slot(id)} · ${ver(unit[id].version)}${buildName(unit[id])}</span><b class="blue">${unit[id].version?versionLabel(compare(zip.version,unit[id].version)):labels().EMPTY}</b></div>`).join('')}
   </div><div class="card stack"><div class="row good">${icon('shield')} <b>${zip.checked?t('ZIP checksum matched','ZIP-Prüfsumme stimmt'):t('Payload hashes matched','Datei-Prüfsummen stimmen')}</b></div>
-  <small>${t('Releases are unsigned. Only install a ZIP you downloaded from the official project.','Releases sind unsigniert. Installiere nur ZIPs vom offiziellen Projekt.')}</small>
+  <small>${t('Releases are unsigned. Only install ZIPs from sources you trust.','Releases sind unsigniert. Installiere nur ZIPs aus vertrauenswürdigen Quellen.')}</small>
   ${zip.checked?'':button('sums',t('Check SHA256SUMS.txt · optional','SHA256SUMS.txt prüfen · optional'),'secondary')}
-  <details><summary>${t('More options','Weitere Optionen')}</summary><p>${escape(zip.version)}</p>${button('change',t('Change to ','Wechsel zu ')+slot(keep),'text','switch')}</details></div>
-  ${button('install',t('Install into ','Installieren in ')+slot(target),'primary','download',busy)}
+  <details><summary>${t('Full version','Vollständige Version')}</summary><p>${escape(zip.version)}</p></details></div>
+  ${button('install',action+slot(target),'primary','download',busy||target===unit.running)}
   ${button('home',labels().cancel,'text')}</section>`
 }
 function progressView() {
@@ -130,19 +143,64 @@ function progressView() {
 }
 let available, remoteIssue, checking=true, download, pollId, busyLabel=''
 const pickInstead = () => t('Choose a ZIP instead','Stattdessen ZIP wählen')
-function hasUpdate() {
-  return available&&unit&&!zip&&['a','b'].every(id=>!unit[id].version||compare(available.version,unit[id].version)===t('Update is newer','Update ist neuer'))
+let customSource=false, versions=[]
+const presets=()=>config.sources||[]
+const preset=()=>presets().find(item=>item.repo===config.repo)
+const otherVersions=()=>t('Other versions…','Weitere Versionen…')
+function unavailable(issue) {
+  const time=new Date(issue.until).toLocaleTimeString(language,{hour:'2-digit',minute:'2-digit',hour12:false})
+  return `<small class="center">${issue.until>Date.now()?t('GitHub asked us to wait until ','GitHub bittet um Geduld bis ')+time:t('Update check unavailable. You can still use a ZIP.','Update-Prüfung nicht verfügbar. ZIPs funktionieren offline.')}</small>`
 }
 function update() {
-  if(remoteIssue) {
-    const time=new Date(remoteIssue.until).toLocaleTimeString(language,{hour:'2-digit',minute:'2-digit',hour12:false})
-    return `<small class="center">${remoteIssue.until>Date.now()?t('GitHub asked us to wait until ','GitHub bittet um Geduld bis ')+time:t('Update check unavailable. You can still use a ZIP.','Update-Prüfung nicht verfügbar. ZIPs funktionieren offline.')}</small>`
-  }
-  if(!available||!unit||zip) return ''
-  if(!hasUpdate()) return `<small class="center">${t('No newer release found','Kein neueres Release gefunden')}</small>`
-  return `<div class="card stack update"><h3 class="row good">${icon('bolt')}${t('Update available: ','Update verfügbar: ')}${escape(available.version)}</h3>
-  <small>${escape(config.repo)}</small>${available.notes?`<details><summary>${t('Release notes','Versionshinweise')}</summary><pre>${escape(available.notes)}</pre></details>`:''}
-  ${button('download',t('Download','Herunterladen')+' · '+size(available.size),'primary','download')}</div>`
+  if(!unit)return remoteIssue?unavailable(remoteIssue):''
+  const source=preset()?.[language]||config.repo
+  const chip=button('picker',t('From ','Von ')+escape(source),'badge','switch')
+  const kind=available&&relation(available.version,unit)
+  const newer=kind==='newer'
+  const current=['a','b','older','between'].includes(kind)
+  return `<div class="card stack update">${chip}
+  ${checking?t('Checking…','Prüfe…'):remoteIssue?unavailable(remoteIssue):available?`
+  <h3 class="row ${newer?'good':''}">${newer?icon('bolt')+t('Update available: ','Update verfügbar: '):''}${escape(available.version)}</h3>
+  <small>${versionLabel(kind)}</small>
+  ${available.notes?`<details><summary>${t('Release notes','Versionshinweise')}</summary><pre>${escape(available.notes)}</pre></details>`:''}
+  ${button('download',t('Download','Herunterladen')+' · '+size(available.size),newer&&!zip?'primary':'secondary','download')}`:''}
+  ${button('versions',(current?t('You’re up to date · ','Du bist auf dem neuesten Stand · '):'')+otherVersions(),'text','',checking)}
+  </div>`
+}
+function showVersions(msg) {
+  if(!modal.open||!$('#listing'))return
+  versions=msg.rows||[]
+  $('#listing').innerHTML=msg.error?unavailable(msg):versions.map((item,i)=>
+    button('version-'+i,`<span>${escape(item.version)} · ${versionLabel(relation(item.version,unit))}
+      <small>${[escape(item.date),item.preview?t('Pre-release','Vorabversion'):'',size(item.size)].filter(Boolean).join(' · ')}</small></span>`,'secondary choice','download')
+  ).join('')||t('No compatible releases found.','Keine passenden Versionen gefunden.')
+}
+function startDownload(item) {
+  zip=null
+  download={count:0,total:item.size}
+  go('downloading')
+  send('download',item.id||item.version)
+}
+function checkSource(repo,preview) {
+  config.preview=preview
+  checking=true;remoteIssue=null;available=null
+  send('source',JSON.stringify({repo,preview}))
+  render()
+}
+function sourcePicker() {
+  const custom=customSource||!preset()
+  const choices=presets().map((item,i)=>{
+    const active=!custom&&item===preset()
+    return button('preset-'+i,`<span>${escape(item[language])}<small>${escape(item.repo)}</small>
+      ${item.subtitle?`<small>${escape(item.subtitle[language])}</small>`:''}</span>`,
+      'secondary choice'+(active?' selected':''),active?'check':'',checking)
+  }).join('')
+  return `<div id="sources" class="card stack"><h2>${t('Release source','Release-Quelle')}</h2>
+  ${choices}${button('custom',t('Custom…','Eigene Quelle…'),'secondary choice'+(custom?' selected':''),custom?'check':'',checking)}
+  ${custom?`<label>GitHub<input id="repo" autocapitalize="none" spellcheck="false" value="${escape(config.repo)}"></label>`:''}
+  <label class="row"><input type="checkbox" id="preview" ${config.preview?'checked':''} ${checking?'disabled':''}>${t('Include pre-releases','Vorabversionen einschließen')}</label>
+  ${button('source',t('Check now','Jetzt prüfen'),'secondary','refresh',checking)}
+  ${checking?t('Checking…','Prüfe…'):remoteIssue?unavailable(remoteIssue)+details(remoteIssue.detail):available?`<small>${escape(available.version)}</small>`:''}</div>`
 }
 function more() {
   const network=unit&&unit.route!=='USB'
@@ -190,10 +248,7 @@ function settings() {
   return `<section><h1>${labels().settings}</h1>
   <div class="card stack"><label>${t('Language','Sprache')}<select id="lang"><option value="en">English</option><option value="de" ${language==='de'?'selected':''}>Deutsch</option></select></label>
   <label>${t('Theme','Design')}<select id="theme"><option value="dark">${t('Dark','Dunkel')}</option><option value="light" ${theme==='light'?'selected':''}>${t('Light','Hell')}</option></select></label></div>
-  <div class="card stack"><label>${t('Release source','Release-Quelle')}<input id="repo" autocapitalize="none" spellcheck="false" value="${escape(config.repo||'valinet/nbt-aacp')}"></label>
-  <label class="row"><input type="checkbox" id="preview" ${config.preview?'checked':''}>${t('Include pre-releases','Vorabversionen einschließen')}</label>
-  ${button('source',t('Check now','Jetzt prüfen'),'secondary','refresh',checking||remoteIssue?.until>Date.now())}
-  ${checking?t('Checking…','Prüfe…'):remoteIssue?update()+details(remoteIssue.detail):available?`<small>${escape(available.version)}</small>`:''}</div>
+  ${sourcePicker()}
   <div class="card stack"><label>${t('Companion updates from','Companion-Updates von')}<input id="appRepo" autocapitalize="none" spellcheck="false" value="${escape(config.appRepo||'willytheazn/nbt-aacp')}"></label>
   <label class="row"><input type="checkbox" id="appAuto" ${config.appAuto===false?'':'checked'}>${t('Check for app updates automatically','Automatisch nach App-Updates suchen')}</label>
   ${button('appCheck',t('Check for app updates','Nach App-Updates suchen'),'secondary','refresh',appUpdate.busy)}
@@ -289,7 +344,7 @@ function schedule() {
 }
 function showReview() {
   if(!unit){reviewOnConnect=true;go('home');if(!busy&&!['changed','login'].includes(issue?.code))connect();return}
-  target=retrySlot||unit.target
+  target=retrySlot&&retrySlot!==unit.running?retrySlot:unit.target
   retrySlot=null
   go('review')
 }
@@ -305,6 +360,7 @@ function prefs() {
   send('language',language)
 }
 window.receive = msg => {
+  if(msg.matches)config.matches=msg.matches
   switch(msg.type) {
     case 'appUpdate':
       appUpdate=msg
@@ -329,6 +385,7 @@ window.receive = msg => {
       if(['home','more','done'].includes(page))render()
       schedule()
       break
+    case 'versions':if(page==='home')render();showVersions(msg);break
     case 'available':case 'unavailable':
       checking=false
       available=msg.type==='available'?msg:null
@@ -383,6 +440,7 @@ window.goBack=()=>{
   go('home');schedule();return true
 }
 document.addEventListener('change',e=>{
+  if(e.target.id==='preview'&&!$('#repo')){checkSource(config.repo,e.target.checked);return}
   if(e.target.id==='appAuto'){config.appAuto=e.target.checked;send('appAuto',String(config.appAuto));return}
   if(e.target.id==='theme')theme=localStorage.theme=e.target.value
   else if(e.target.id==='lang')language=localStorage.lang=e.target.value
@@ -396,9 +454,15 @@ document.addEventListener('click',e=>{
   const id=e.target.closest('button')?.dataset.do
   if(!id)return
   if(modal.open&&id!=='copy')modal.close()
+  if(id.startsWith('preset-')){
+    const item=presets()[Number(id.slice(7))]
+    customSource=false
+    checkSource(item.repo,item.preview)
+    return
+  }
+  if(id.startsWith('version-')){startDownload(versions[Number(id.slice(8))]);return}
   if(id.startsWith('yes-')){
     const action=id.slice(4)
-    if(action==='install'){install();return}
     if(action==='uninstall'){
       confirmAction('remove',t('Both slots, settings and logs will be deleted permanently.','Beide Slots, Einstellungen und Protokolle werden endgültig gelöscht.'),t('Delete permanently','Endgültig löschen'),true)
       return
@@ -417,18 +481,15 @@ document.addEventListener('click',e=>{
     case 'appCheck':send(id,$('#appRepo').value);break
     case 'appInstall':send(id,appUpdate.version);break
     case 'appPermission':case 'appCancel':send(id);break
-    case 'source':
-      checking=true;remoteIssue=null
-      send('source',JSON.stringify({repo:$('#repo').value,preview:$('#preview').checked}));render();break
-    case 'download':
-      download={count:0,total:available.size}
-      go('downloading');send('download',available.version);break
+    case 'picker':customSource=false;go('settings');$('#sources').scrollIntoView();break
+    case 'custom':customSource=true;render();$('#repo').focus();break
+    case 'source':checkSource($('#repo')?.value??config.repo,$('#preview').checked);break
+    case 'versions':
+      dialog(otherVersions(),`<div id="listing" class="stack">${t('Checking…','Prüfe…')}</div>`,'')
+      send('versions');break
+    case 'download':startDownload(available);break
     case 'review':showReview();break
-    case 'change':target=other(target);render();break
-    case 'install':
-      if(target===unit.running)confirmAction('install',t('This replaces files in use. Choose the other slot to keep your running fallback.','Dateien im laufenden Slot werden ersetzt. Der andere Slot erhält die laufende Version.'),t('Overwrite ','Überschreiben · ')+slot(target),true)
-      else install()
-      break
+    case 'install':install();break
     case 'retry':reviewOnConnect=true;go('home');connect();break
     case 'cancel':send('cancel');break
     case 'confirmed':restart=false;expected=null;send(id);go('home');schedule();break

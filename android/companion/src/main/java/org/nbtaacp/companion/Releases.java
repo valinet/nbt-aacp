@@ -7,6 +7,8 @@ import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.BiConsumer;
 import javax.net.ssl.HttpsURLConnection;
 
@@ -32,13 +34,16 @@ final class Releases {
     long waitUntil() { return cache.optLong("wait"); }
 
     static final class Release {
-        final String version, notes, name, url, sums;
+        final String version, notes, name, url, sums, date;
+        final boolean preview;
         final long size;
         Release(JSONObject json) throws JSONException, IOException {
             this(json,null);
         }
         Release(JSONObject json, String appVersion) throws JSONException, IOException {
             version = appVersion!=null ? appVersion : json.getString("tag_name").replaceFirst("^v", "");
+            date = json.isNull("published_at") ? "" : json.optString("published_at").split("T")[0];
+            preview = json.optBoolean("prerelease");
             notes = json.isNull("body") ? "" : json.optString("body");
             JSONObject asset = null, sha = null;
             JSONArray assets = json.getJSONArray("assets");
@@ -65,6 +70,76 @@ final class Releases {
         return check(repo,preview,force,false);
     }
 
+    // Keep a bounded set of URL-specific validators across source changes.
+    private JSONObject entry(String path) throws JSONException {
+        JSONObject entries = cache.optJSONObject("entries");
+        if (entries == null) {
+            entries = new JSONObject();
+            cache.put("entries",entries);
+        }
+        if (!entries.has(path)) {
+            if (entries.length() >= 8) entries.remove(entries.keys().next());
+            entries.put(path,new JSONObject());
+        }
+        return entries.getJSONObject(path);
+    }
+
+    List<Release> list(String repo, boolean preview) throws Exception {
+        if (!valid(repo)) throw new IOException("Invalid release source.");
+        String path = "https://api.github.com/repos/" + repo + "/releases?per_page=15";
+        JSONObject saved = entry(path);
+        JSONArray rows = saved.optJSONArray("rows");
+        HttpURLConnection http = open(new URL(path),true,rows == null ? "" : saved.optString("etag"));
+        try {
+            if (http.getResponseCode() != 304) {
+                JSONArray body = new JSONArray(new String(read(http,4<<20),StandardCharsets.UTF_8));
+                rows = new JSONArray();
+                for (int i=0; i<body.length(); i++) {
+                    JSONObject row = body.optJSONObject(i);
+                    if (row == null || row.optBoolean("draft")) continue;
+                    try {
+                        new Release(row);
+                        row.remove("body");
+                        rows.put(row);
+                    } catch (IOException | JSONException ignored) {
+                        // A release may contain only a Windows installer or Companion APK.
+                    }
+                }
+                saved.put("rows",rows).put("etag",http.getHeaderField("ETag"));
+            }
+            List<Release> result = new ArrayList<>();
+            for (int i=0; i<rows.length() && result.size()<10; i++) {
+                JSONObject row = rows.getJSONObject(i);
+                if (preview || !row.optBoolean("prerelease")) result.add(new Release(row));
+            }
+            return result;
+        } finally { http.disconnect(); }
+    }
+
+    // Ignore ambiguous tags shared by two presets. Never compare numeric prefixes here.
+    JSONObject matches(JSONArray presets) throws JSONException {
+        JSONObject result = new JSONObject();
+        JSONObject entries = cache.optJSONObject("entries");
+        if (entries == null) return result;
+        for (int i=0; i<presets.length(); i++) {
+            String repo = presets.getJSONObject(i).getString("repo");
+            String path = "https://api.github.com/repos/" + repo + "/releases";
+            for (String suffix : new String[]{"","/latest","?per_page=15"}) {
+                JSONObject saved = entries.optJSONObject(path+suffix);
+                if (saved == null) continue;
+                JSONArray rows = saved.optJSONArray("rows");
+                if (rows == null) rows = new JSONArray().put(saved.optJSONObject("release"));
+                for (int j=0; j<rows.length(); j++) {
+                    JSONObject row = rows.optJSONObject(j);
+                    if (row==null) continue;
+                    String tag = row.optString("tag_name").replaceFirst("^v","");
+                    if (!tag.isEmpty()) result.put(tag,repo.equals(result.optString(tag,repo)) ? repo : "");
+                }
+            }
+        }
+        return result;
+    }
+
     Release cachedApp(String repo) throws Exception {
         if (!("app:https://api.github.com/repos/"+repo+"/releases").equals(cache.optString("path"))) return null;
         JSONObject row = cache.optJSONObject("release");
@@ -80,12 +155,13 @@ final class Releases {
         String path = "https://api.github.com/repos/" + repo + "/releases" + (preview ? "" : "/latest");
         long now = System.currentTimeMillis();
         String key = app ? "app:" + path : path;
-        JSONObject previous = key.equals(cache.optString("path")) ? cache.optJSONObject("release") : null;
+        JSONObject saved = app ? cache : entry(path);
+        JSONObject previous = key.equals(saved.optString("path")) ? saved.optJSONObject("release") : null;
         if (waitUntil() > now) throw new IOException("GitHub rate limit.");
-        if (!force && previous != null && cache.optLong("next") > now)
+        if (!force && previous != null && saved.optLong("next") > now)
             return app ? new Release(previous,AppUpdate.version(previous)) : new Release(previous);
         HttpURLConnection http;
-        try { http = open(new URL(path), true, previous == null ? "" : cache.optString("etag")); }
+        try { http = open(new URL(path), true, previous == null ? "" : saved.optString("etag")); }
         catch (IOException e) {
             if (!preview && "GitHub HTTP 404".equals(e.getMessage()))
                 throw new IOException("No stable release found. If this source only publishes pre-releases, turn on Include pre-releases.");
@@ -98,8 +174,8 @@ final class Releases {
                 if (app) {
                     item = AppUpdate.select(new JSONArray(body));
                     if (item==null) {
-                        cache.remove("release");
-                        cache.remove("etag");
+                        saved.remove("release");
+                        saved.remove("etag");
                         return null;
                     }
                 } else if (preview) {
@@ -113,8 +189,8 @@ final class Releases {
             }
             if (item == null) throw new IOException("No release found.");
             Release result = app ? new Release(item,AppUpdate.version(item)) : new Release(item);
-            if (http.getResponseCode()!=304) cache.put("etag",http.getHeaderField("ETag"));
-            cache.put("path",key).put("release",item).put("next",now + 4*3600000L);
+            if (http.getResponseCode()!=304) saved.put("etag",http.getHeaderField("ETag"));
+            saved.put("path",key).put("release",item).put("next",now + 4*3600000L);
             return result;
         } finally { http.disconnect(); }
     }

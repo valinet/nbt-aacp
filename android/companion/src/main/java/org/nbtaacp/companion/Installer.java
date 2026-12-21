@@ -89,6 +89,11 @@ final class Installer {
     }
 
     void install(ReleaseZip release, CompanionApi.Slot slot, boolean force, String reviewedRunning) throws IOException {
+        install(release,slot,force,reviewedRunning,release.source);
+    }
+
+    void install(ReleaseZip release, CompanionApi.Slot slot, boolean force, String reviewedRunning,
+                 BuildSource source) throws IOException {
         if (dryRun) op.log("DRY RUN: only commands that read are sent; everything else is printed");
         op.log("Package " + release.version + ", " + release.files.size() + " files");
         preflight();
@@ -104,6 +109,7 @@ final class Installer {
         String target = slot == CompanionApi.Slot.AUTO
                 ? Slots.target(running, selected)
                 : slot.name().toLowerCase(Locale.ROOT);
+        if (target.equals(running)) throw new InstallException("Cannot overwrite the running slot.");
         String upper = target.toUpperCase(Locale.ROOT);
         op.log("Installing into slot " + upper + " (running now: " +
                 (running.isEmpty() ? "none" : running.toUpperCase(Locale.ROOT)) + ")");
@@ -133,12 +139,14 @@ final class Installer {
         Set<String> keep = new HashSet<>(slotNames);
         keep.add("unproven");
         keep.add("version");
+        keep.add("source");
         for (String name : listing(slotDir)) {
             if (!keep.contains(name)) {
                 op.log("  remove " + name + " (not in this package)");
                 run("rm -rf " + quote(slotDir + "/" + name), false);
             }
         }
+        put(source.encode(release.version), slotDir + "/source", "644");
         put(ascii(release.version + "\n"), slotDir + "/version", "644");
         op.commit();
         run("rm -f " + quote(slotDir + "/unproven"));

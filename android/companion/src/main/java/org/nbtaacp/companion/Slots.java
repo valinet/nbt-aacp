@@ -10,9 +10,11 @@ public final class Slots {
     public static final class Card {
         public final String version;
         public final Health health;
+        final BuildSource source;
 
-        Card(String version, boolean main, boolean marked, boolean proven, boolean running) {
+        Card(String version, BuildSource source, boolean main, boolean marked, boolean proven, boolean running) {
             this.version = version;
+            this.source = source;
             if (!main) health = marked || !version.isEmpty() ? Health.BROKEN : Health.EMPTY;
             else if (marked) health = running ? Health.TESTING : Health.BROKEN;
             else if (proven) health = Health.PROVEN;
@@ -56,7 +58,13 @@ public final class Slots {
     private Card card(Installer engine, String name) throws IOException {
         String dir = Installer.RT_DIR + "/slot-" + name;
         List<String> names = engine.listing(dir);
-        return new Card(read(engine, dir + "/version"), names.contains("libNbtAndroidAutoMain.so"),
+        String version = read(engine, dir + "/version");
+        BuildSource source = null;
+        if (names.contains("source")) {
+            try { source = BuildSource.parse(read(engine,dir + "/source"),version); }
+            catch (IOException ignored) { /* Optional on older installs. */ }
+        }
+        return new Card(version, source, names.contains("libNbtAndroidAutoMain.so"),
                 names.contains("unproven"), names.contains("proven"), name.equals(running));
     }
 }

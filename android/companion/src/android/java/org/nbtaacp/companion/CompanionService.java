@@ -8,6 +8,8 @@ import android.net.*;
 import android.os.*;
 import android.provider.OpenableColumns;
 import org.json.JSONObject;
+import org.json.JSONArray;
+import java.nio.charset.StandardCharsets;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -28,8 +30,12 @@ public final class CompanionService extends Service implements CompanionApi.PinS
     private volatile Releases.Release available;
     private final JSONObject cache = new JSONObject();
     private Releases releases;
+    private volatile JSONObject matches = new JSONObject();
+    private JSONArray sources = new JSONArray();
+    private final Map<String, Releases.Release> choices = new LinkedHashMap<>();
     private AppUpdates updates;
     private Uri archive;
+    private BuildSource downloadSource;
     private CompanionApi.Inspection release;
     private String latest;
     private boolean writing;
@@ -50,7 +56,11 @@ public final class CompanionService extends Service implements CompanionApi.PinS
                 cache.put(name,saved.get(name));
             }
         } catch (org.json.JSONException ignored) {}
+        try (InputStream in = getAssets().open("sources.json")) {
+            sources = new JSONArray(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        } catch (IOException | org.json.JSONException ignored) {} // Custom remains available.
         releases = new Releases(cache);
+        try { matches = releases.matches(sources); } catch (org.json.JSONException ignored) {}
         updates = AppUpdates.get(this);
     }
 
@@ -92,7 +102,7 @@ public final class CompanionService extends Service implements CompanionApi.PinS
     }
 
     private void config() {
-        send(object("type","config","appRepo",updates.source(),"appAuto",updates.automatic(),"repo",prefs.getString("repo", Releases.DEFAULT),
+        send(object("type","config","sources",sources,"matches",matches,"appRepo",updates.source(),"appAuto",updates.automatic(),"repo",prefs.getString("repo", Releases.DEFAULT),
                 "preview",prefs.getBoolean("preview",false),"address",prefs.getString("address", CompanionApi.DEFAULT_HOST),
                 "pin",load(""),"custom",prefs.contains("secret"),"expected",prefs.getString("expected",""),
                 "version",prefs.getString("version","")));
@@ -129,6 +139,20 @@ public final class CompanionService extends Service implements CompanionApi.PinS
     private void check(String action, String value) {
         synchronized (cache) {
             try {
+                choices.clear();
+                if ("versions".equals(action)) {
+                    String repo = prefs.getString("repo", Releases.DEFAULT);
+                    JSONArray rows = new JSONArray();
+                    for (Releases.Release item : releases.list(repo,prefs.getBoolean("preview",false))) {
+                        String id = UUID.randomUUID().toString();
+                        choices.put(id,item);
+                        rows.put(object("id",id,"version",item.version,"date",item.date,
+                                "preview",item.preview,"size",item.size));
+                    }
+                    matches = releases.matches(sources);
+                    send(object("type","versions","rows",rows,"matches",matches));
+                    return;
+                }
                 if ("source".equals(action)) {
                     JSONObject options = new JSONObject(value);
                     String repo = options.getString("repo").trim();
@@ -138,9 +162,14 @@ public final class CompanionService extends Service implements CompanionApi.PinS
                 }
                 available = releases.check(prefs.getString("repo", Releases.DEFAULT),
                         prefs.getBoolean("preview",false),!"auto".equals(value));
+                matches = releases.matches(sources);
                 send(object("type","available","version",available.version,"notes",available.notes,
-                        "size",available.size));
+                        "size",available.size,"matches",matches));
             } catch (Exception e) {
+                if ("versions".equals(action)) {
+                    send(object("type","versions","error",true,"until",releases.waitUntil()));
+                    return;
+                }
                 available = null;
                 send(object("type","unavailable","detail",e.toString(),"until",releases.waitUntil()));
             } finally { prefs.edit().putString("cache",cache.toString()).apply(); }
@@ -158,7 +187,7 @@ public final class CompanionService extends Service implements CompanionApi.PinS
             }
             return;
         }
-        if ("check".equals(action) || "source".equals(action)) {
+        if ("check".equals(action) || "source".equals(action) || "versions".equals(action)) {
             checks.execute(() -> check(action,value));
             return;
         }
@@ -224,7 +253,11 @@ public final class CompanionService extends Service implements CompanionApi.PinS
         } finally { Arrays.fill(password, '\0'); }
     }
 
-    private JSONObject card(Slots.Card slot) { return object("version",slot.version,"health",slot.health.name()); }
+    private JSONObject card(Slots.Card slot) {
+        BuildSource source = slot.source;
+        return object("version",slot.version,"health",slot.health.name(),
+                "name",source==null ? null : source.name,"repo",source==null ? null : source.repo);
+    }
 
     private void status() throws Exception {
         Slots slots = api.slots();
@@ -245,11 +278,10 @@ public final class CompanionService extends Service implements CompanionApi.PinS
     private void inspect(Uri sums) throws IOException {
         release = null;
         String name = null;
-        if (sums != null) {
-            try (Cursor c = getContentResolver().query(archive, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                if (c != null && c.moveToFirst()) name = c.getString(0);
-            }
-        }
+        downloadSource = null;
+        try (Cursor c = getContentResolver().query(archive, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) name = c.getString(0);
+        } catch (RuntimeException ignored) { /* Some providers omit the display name. */ }
         try (InputStream data = open(archive); InputStream check = sums == null ? null : open(sums)) {
             release = api.inspectZip(data, name, check, null);
         }
@@ -275,8 +307,11 @@ public final class CompanionService extends Service implements CompanionApi.PinS
                 synchronized (cache) {
                     release = null;
                     try {
-                        if (available == null || !available.version.equals(value)) throw new IOException("Check again.");
-                        release = releases.download(available,api,(count,total) ->
+                        Releases.Release item = choices.get(value);
+                        if (item == null && available != null && available.version.equals(value)) item = available;
+                        if (item == null) throw new IOException("Check again.");
+                        downloadSource = BuildSource.download(prefs.getString("repo",Releases.DEFAULT),sources);
+                        release = releases.download(item,api,(count,total) ->
                                 send(object("type","downloading","count",count,"total",total)));
                         send(object("type","zip","version",release.version,"files",release.fileCount,
                                 "bytes",release.bytes,"checked",true));
@@ -308,7 +343,7 @@ public final class CompanionService extends Service implements CompanionApi.PinS
                 value = confirmation.getString("target");
                 CompanionApi.Slot slot = CompanionApi.Slot.valueOf(value.toUpperCase(Locale.ROOT));
                 if (slot == CompanionApi.Slot.AUTO) throw new IOException("Confirm the destination first.");
-                api.install(slot, false, false, this::progress, confirmation.getString("running"));
+                api.install(slot, false, false, this::progress, confirmation.getString("running"),downloadSource);
                 prefs.edit().putString("expected", value).putString("version",release.version).commit();
                 send(object("type","done","target",value,"version",release.version));
                 return;

@@ -134,6 +134,36 @@ final class ReleaseTests {
                 "{'name':'SHA256SUMS.txt','browser_download_url':'https://github.com/sums'}]}";
         Releases.Release forked = new Releases.Release(new JSONObject(fork));
         assert forked.name.equals("NBT-AndroidAuto-Python-2026.12.14.zip") && forked.url.endsWith("/fork") : forked.name;
+        URL history = new URL("https://api.github.com/repos/user/repo/releases?per_page=15");
+        JSONArray rows = new JSONArray("[{'draft':true},{'assets':[]}," +
+                release.replace("SHA256SUMS.txt","other.txt") + "," + fork + "]");
+        for (int i=12; i>1; i--) rows.put(new JSONObject(release.replace("v2","v"+i))
+                .put("published_at","2026-12-14T12:00:00Z"));
+        Fake page = new Fake(history,200,Installer.ascii(rows.toString()));
+        page.headers.put("ETag","history");
+        responses.add(page);
+        List<Releases.Release> recent = client.list("user/repo",true);
+        assert recent.size()==10 && recent.get(0).preview && recent.get(0).url.endsWith("/fork");
+        assert recent.get(1).date.equals("2026-12-14") && recent.get(9).version.equals("4");
+        JSONArray presets = new JSONArray("[{'repo':'user/repo'},{'repo':'valinet/nbt-aacp'}]");
+        JSONObject matches = client.matches(presets);
+        assert matches.getString("2026.12.14").equals("user/repo");
+        assert !matches.has("2026.12.14.0") && matches.getString("2").isEmpty();
+        assert !client.matches(new JSONArray("[{'repo':'valinet/nbt-aacp'}]")).has("2026.12.14");
+        Fake again = new Fake(latest,304,Exec.EMPTY);
+        responses.add(again);
+        assert client.check(Releases.DEFAULT,false,true).version.equals("2");
+        assert "v2".equals(again.getRequestProperty("If-None-Match"));
+        Fake unchanged = new Fake(history,304,Exec.EMPTY);
+        responses.add(unchanged);
+        recent = client.list("user/repo",false);
+        assert "history".equals(unchanged.getRequestProperty("If-None-Match"));
+        assert recent.size()==10 && recent.get(0).version.equals("12") && recent.get(9).version.equals("3");
+        URL only = new URL("https://api.github.com/repos/fork/only-pre/releases?per_page=15");
+        responses.add(new Fake(only,200,Installer.ascii("["+fork+"]")));
+        assert client.list("fork/only-pre",false).isEmpty();
+        responses.add(new Fake(only,304,Exec.EMPTY));
+        assert client.list("fork/only-pre",true).get(0).name.equals(forked.name);
         // Upstream naming wins when both kinds exist.
         Releases.Release both = new Releases.Release(new JSONObject(fork.replace("'assets':[",
                 "'assets':[{'name':'x-python.zip','size':1,'browser_download_url':'https://github.com/up'},")));
@@ -167,10 +197,10 @@ final class ReleaseTests {
             assert client.download(item,api,(a,b)->{}).fileCount==26;
         }
         app(temp,fork);
-        Fake limited = new Fake(latest,429,Exec.EMPTY);
+        Fake limited = new Fake(history,429,Exec.EMPTY);
         limited.headers.put("Retry-After","120");
         responses.add(limited);
-        reject(() -> client.check(Releases.DEFAULT,false,true),"429");
+        reject(() -> client.list("user/repo",true),"429");
         assert client.waitUntil()>System.currentTimeMillis()+110000;
         reject(() -> client.check(Releases.DEFAULT,false,true),"rate limit");
         System.out.println("Fake GitHub passed (latest, cache, ETag/304, preview, offline, redirects, checksum, 429/backoff)");

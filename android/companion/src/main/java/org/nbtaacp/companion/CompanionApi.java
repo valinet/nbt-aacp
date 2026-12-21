@@ -174,14 +174,15 @@ public final class CompanionApi implements AutoCloseable {
     }
 
     public void install(Slot slot, boolean force, boolean dryRun, Consumer<String> progress) throws IOException {
-        install(slot, force, dryRun, progress, null);
+        install(slot, force, dryRun, progress, null, null);
     }
 
-    void install(Slot slot, boolean force, boolean dryRun, Consumer<String> progress, String reviewedRunning)
+    void install(Slot slot, boolean force, boolean dryRun, Consumer<String> progress, String reviewedRunning, BuildSource source)
             throws IOException {
         perform(progress, op -> {
             if (release == null) throw new InstallException("Select and verify a release ZIP first.");
-            installer(op, dryRun).install(release, Objects.requireNonNull(slot), force, reviewedRunning);
+            installer(op, dryRun).install(release, Objects.requireNonNull(slot), force, reviewedRunning,
+                    source == null ? release.source : source);
             return null;
         });
     }

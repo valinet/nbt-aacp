@@ -8,12 +8,19 @@ The USB route requires the helper and the per-car key from #186. Keep the car pa
 2. Open the app on a trusted link. The first SSH key is pinned automatically across transports. Compare its
    fingerprint under Settings. A changed key stops the connection. Verify the replacement independently before
    forgetting the pin. The factory login is built in. An override is encrypted with Android Keystore.
-3. Download a newer release or open a Python installer ZIP from Files. Check both versions and the proposed slot.
+3. Download a release or open a Python installer ZIP from Files. Check both versions and the proposed slot.
    Leave the running slot intact for fallback. Only install releases from a source you trust.
 4. Keep the cable connected. After the update, restart and check that the expected version boots and becomes proven.
 
-The public GitHub check caches the release for four hours and uses ETags. Settings can change the repository,
-include pre-releases or check now. Downloads require a matching checksum. The app accepts asset redirects only
+Tap the source on Home or open Settings. Choose Official AACP, JayJay's fork (pre-releases on) or Custom.
+A preset saves and checks immediately. Tap Download on Home or choose Other versions… for up to ten recent
+releases. You can reinstall or roll back. Companion refuses to overwrite the running slot.
+
+Each install records the repository or local ZIP filename and version in the slot's `source` file.
+A version-only match against a cached preset is labelled as an estimate. If the source is unknown or
+ambiguous, the slot says “Installed outside Companion”.
+
+The public GitHub check caches the release for four hours and uses ETags. Downloads require a matching checksum. The app accepts asset redirects only
 to HTTPS on github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. If a release uses another CDN, use Files instead.
 For picked ZIPs, select the matching SHA256SUMS.txt on the review screen to check the archive too.
 Payload hashes are always checked. The same publisher supplies both files and releases are unsigned.
@@ -23,11 +30,11 @@ Use the network route for repair, disabling USB or removal. Review logs for priv
 
 ## Updating Companion
 
-Install 0.2.0 over the published 0.1.0 APK once. From 0.2.0, Companion checks for its own updates at launch
+The published 0.3.0 APK can update 0.2.0 in place. From 0.2.0, Companion checks for its own updates at launch
 at most every four hours. Settings lets you disable automatic checks, change the public repository
 (default `willytheazn/nbt-aacp`) or check now. This is independent of the AACP ZIP source.
 Companion looks for the highest numeric version on the first page of GitHub releases, including pre-releases
-such as `companion-test-0.2.0`, with an `AACP-Companion-*.apk` and `SHA256SUMS.txt`.
+such as `companion-test-0.3.0`, with an `AACP-Companion-*.apk` and `SHA256SUMS.txt`.
 
 Tap Update to download. If prompted, allow installs from Companion in Android settings and tap Update again.
 The checksum, package name and signing certificates must match and the version code must increase.
