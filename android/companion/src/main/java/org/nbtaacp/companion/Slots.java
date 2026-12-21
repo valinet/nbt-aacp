@@ -1,0 +1,58 @@
+package org.nbtaacp.companion;
+
+import java.io.IOException;
+import java.util.List;
+import static org.nbtaacp.companion.CommandGuard.quote;
+
+/** The loader skips a marked slot. A mark on this boot's running slot is normal during its trial. */
+public final class Slots {
+    public enum Health { EMPTY, READY, TESTING, PROVEN, BROKEN }
+    public static final class Card {
+        public final String version;
+        public final Health health;
+
+        Card(String version, boolean main, boolean marked, boolean proven, boolean running) {
+            this.version = version;
+            if (!main) health = marked || !version.isEmpty() ? Health.BROKEN : Health.EMPTY;
+            else if (marked) health = running ? Health.TESTING : Health.BROKEN;
+            else if (proven) health = Health.PROVEN;
+            else health = running ? Health.TESTING : Health.READY;
+        }
+    }
+
+    public final String running, selected, target, usb;
+    public final boolean androidAuto;
+    public final Card a, b;
+
+    Slots(Installer engine) throws IOException {
+        running = field(read(engine, Installer.SLOT_INFO), "running");
+        selected = Installer.selectedSlot(read(engine, Installer.SLOT_FILE));
+        target = target(running, selected);
+        a = card(engine, "a");
+        b = card(engine, "b");
+        String state = read(engine, "/fs/ram3/nbt-aa-state");
+        androidAuto = "running".equals(field(state, "state")) && "android".equals(field(state, "kind"));
+        usb = field(read(engine, "/fs/ram3/nbt-usblink.state"), "state");
+    }
+
+    static String target(String running, String selected) {
+        return "a".equals(running) ? "b" : "b".equals(running) ? "a" : selected;
+    }
+
+    private static String field(String text, String key) {
+        for (String row : text.split("\\R")) if (row.startsWith(key + "=")) return row.substring(key.length()+1);
+        return "";
+    }
+
+    private static String read(Installer engine, String path) throws IOException {
+        Exec.Result result = engine.run("cat " + quote(path), false);
+        return result.code == 0 ? result.text().strip() : "";
+    }
+
+    private Card card(Installer engine, String name) throws IOException {
+        String dir = Installer.RT_DIR + "/slot-" + name;
+        List<String> names = engine.listing(dir);
+        return new Card(read(engine, dir + "/version"), names.contains("libNbtAndroidAutoMain.so"),
+                names.contains("unproven"), names.contains("proven"), name.equals(running));
+    }
+}
