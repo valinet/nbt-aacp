@@ -225,6 +225,38 @@ static void* ncm_notify(void* arg)
     return 0;
 }
 
+static pthread_t g_t_rx, g_t_notify;
+static int g_have_rx, g_have_notify;
+
+/* The two NCM workers, joined AFTER usb_close: their transfer has returned (usb_close ended it and new ones are
+ * refused) and they leave their loops on g_stop within about 0.5 s, so neither touches the USB side after the
+ * disconnect. Only those that were created. The watchers are not joined and do not use the pipes: watch() can be in
+ * an AirPlay event send (airplay_night_poll), which takes up to EV_SEND_MS = 20 s (cp_airplay.c); gone_watch
+ * (wireless) sends nothing and ends the process 2 s after g_stop. The NCM sender (cp_ncm.c) is not joined either:
+ * after usb_close its sends are refused. */
+static void join_workers(void)
+{
+    if (g_have_rx)
+        pthread_join(g_t_rx, 0);
+    g_have_rx = 0;
+    if (g_have_notify)
+        pthread_join(g_t_notify, 0);
+    g_have_notify = 0;
+}
+
+/* A start that failed after usb_open was called: the USB side is closed before the process ends (a reader may have a
+ * transfer with the stack; usb_close ends it before it disconnects, and it also disconnects the connection of a
+ * usb_open that failed half way). Nothing else of the session was started yet (carkit, audio, the call runtime). With
+ * --wireless-local there is no USB side: usb_close finds no connection (conn is 0) and only sets its flag. */
+static int fail_usb(void)
+{
+    g_stop = 1;
+    usb_close(&g_usb);
+    join_workers();
+    say("nbt_carplay: over");
+    return 1;
+}
+
 /* ---- wireless: the bridge board's relay ---- */
 
 #define RELAY_PORT 7100
@@ -782,14 +814,15 @@ int main(int argc, char** argv)
         }
         cp_step(STEP_USB, g_opt.wireless ? "Wireless: connecting to the bridge board"
                                          : "CarPlay: waiting for the iPhone on USB");
-        if (usb_open(&g_usb, 60))
-            return 1;
+        if (usb_open(&g_usb, 60) || g_stop)   /* stopped (SIGTERM) meanwhile: nothing more is started */
+            return fail_usb();
         if (g_opt.pcap)
             ncm_pcap(g_opt.pcap);
-        if (net_init() || ncm_start(g_usb.mac, ncm_send, 0) || pthread_create(&t, 0, ncm_rx, 0))
-            return 1;
+        if (net_init() || ncm_start(g_usb.mac, ncm_send, 0) || pthread_create(&g_t_rx, 0, ncm_rx, 0))
+            return fail_usb();
+        g_have_rx = 1;
         if (g_usb.have_int)
-            pthread_create(&t, 0, ncm_notify, 0);
+            g_have_notify = !pthread_create(&g_t_notify, 0, ncm_notify, 0);
     }
     cp_reached(STOP_USB);
     r = -1;
@@ -798,7 +831,7 @@ int main(int argc, char** argv)
     if (g_opt.hold)
         car_id(g_opt.device_id);   /* the VIN may have come meanwhile */
     if (airplay_start(AIRPLAY_PORT))
-        return 1;
+        return fail_usb();
     if (g_opt.audio)
         audio_start();
     if (g_opt.audio)
@@ -839,6 +872,7 @@ over:
     audio_stop();
     location_end();
     usb_close(&g_usb);
+    join_workers();
     say("nbt_carplay: over");
     return r ? 1 : 0;
 }
