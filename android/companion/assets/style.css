@@ -100,3 +100,8 @@ progress{accent-color:var(--mint);height:12px;width:100%}
 .update{gap:5px;padding:16px}
 .update summary{padding:8px 0}
 .update button{min-height:48px;padding:10px}
+#appStatus:empty{display:none}
+.appCard{background:var(--tint);color:var(--mint);border-radius:16px;padding:12px 14px;font-size:14px;overflow-wrap:anywhere}
+.appCard button{padding:0 14px}
+.appCard.spread{flex-wrap:wrap}
+.appCard.spread b{flex:1 1 110px}

@@ -25,6 +25,81 @@ final class ReleaseTests {
         catch (IOException e) { assert e.getMessage().contains(text) : e; }
     }
 
+    private static AppUpdate.Package pkg(String name, long code, String... certs) {
+        return new AppUpdate.Package() {
+            public String name() { return name; }
+            public long code() { return code; }
+            public Set<String> signers() { return Set.of(certs); }
+        };
+    }
+
+    private static void app(Path temp, String fork) throws Exception {
+        assert AppUpdate.compare("0.10.0","0.9.9")>0;
+        assert AppUpdate.compare("1.02","1.2.0")==0;
+        assert AppUpdate.compare("1.0.0","1.0.1")<0;
+        assert AppUpdate.compare("2.0","10.0")<0;
+        AppUpdate.Package installed = pkg("app",1,"a","b");
+        AppUpdate.verify(installed,pkg("app",2,"b","a"));
+        reject(() -> AppUpdate.verify(installed,null),"package");
+        reject(() -> AppUpdate.verify(installed,pkg("other",2,"a","b")),"package");
+        reject(() -> AppUpdate.verify(installed,pkg("app",2,"a")),"signature");
+        reject(() -> AppUpdate.verify(installed,pkg("app",2,"a","c")),"signature");
+        reject(() -> AppUpdate.verify(installed,pkg("app",1,"a","b")),"versionCode");
+        reject(() -> AppUpdate.verify(installed,pkg("app",0,"a","b")),"versionCode");
+
+        String repo = "fork/companion";
+        URL url = new URL("https://api.github.com/repos/"+repo+"/releases");
+        String row = "{'tag_name':'companion-test-0.10.0','prerelease':true,'assets':["+
+                "{'name':'AACP-Companion-test.apk','size':3,'browser_download_url':'https://github.com/app'},"+
+                "{'name':'SHA256SUMS.txt','browser_download_url':'https://github.com/sums'}]}";
+        String other = row.replace("0.10.0","9.0.0");
+        Fake first = new Fake(url,200,Installer.ascii("["+String.join(",",fork,
+                other.replace("companion-test-","v"),other.replace("prerelease","draft"),
+                other.replace("SHA256SUMS.txt","other"),other.replace("AACP-",""),
+                other.replace("size':3","size':999999999"),row.replace("0.10.0","0.9.9"),
+                row,row.replace("test-0.10.0","0.2.0"))+"]"));
+        first.headers.put("ETag","app");
+        Queue<Fake> responses = new ArrayDeque<>();
+        responses.add(first);
+        JSONObject cache = new JSONObject();
+        Releases client = new Releases(cache, request -> {
+            Fake next = responses.remove();
+            assert request.equals(next.getURL()) : request;
+            return next;
+        });
+        reject(() -> client.checkApp("bad/../repo",true),"Invalid");
+        Releases.Release app = client.checkApp(repo,true);
+        assert app.version.equals("0.10.0");
+        assert client.checkApp(repo,false).version.equals(app.version);
+        assert client.cachedApp("another/fork")==null;
+        Fake cached = new Fake(url,304,Exec.EMPTY);
+        responses.add(cached);
+        assert client.checkApp(repo,true).version.equals(app.version);
+        assert "app".equals(cached.getRequestProperty("If-None-Match"));
+        byte[] bytes = Installer.ascii("apk");
+        String digest = ReleaseZip.hex(ReleaseZip.sha256().digest(bytes));
+        for (String hash : List.of("0".repeat(64),digest)) {
+            responses.add(new Fake(new URL(app.sums),200,Installer.ascii(hash+"  "+app.name+"\n")));
+            responses.add(new Fake(new URL(app.url),200,bytes));
+            if (!hash.equals(digest)) reject(() -> client.downloadApp(app,temp,(a,b)->{}),"checksum");
+            else {
+                Path file = client.downloadApp(app,temp,(a,b)->{});
+                assert Arrays.equals(Files.readAllBytes(file),bytes);
+                Files.delete(file);
+            }
+            try (java.util.stream.Stream<Path> files = Files.list(temp)) { assert files.count()==0; }
+        }
+        responses.add(new Fake(url,200,Installer.ascii("["+fork+"]")));
+        assert client.checkApp(repo,true)==null;
+        assert client.cachedApp(repo)==null;
+        Fake limited = new Fake(url,429,Exec.EMPTY);
+        limited.headers.put("Retry-After","120");
+        responses.add(limited);
+        reject(() -> client.checkApp(repo,true),"429");
+        reject(() -> client.checkApp(repo,true),"rate limit");
+        System.out.println("Companion tags, versions, signer sets, package, versionCode, cache, 304, checksum and backoff passed");
+    }
+
     static void run(Path root) throws Exception {
         byte[] zip = Files.readAllBytes(root.resolve("release.zip"));
         String release = "{'tag_name':'v2','body':'<b>plain</b>','assets':[" +
@@ -91,6 +166,7 @@ final class ReleaseTests {
             responses.add(new Fake(new URL("https://release-assets.githubusercontent.com/github-production-release-asset/1/file"),200,zip));
             assert client.download(item,api,(a,b)->{}).fileCount==26;
         }
+        app(temp,fork);
         Fake limited = new Fake(latest,429,Exec.EMPTY);
         limited.headers.put("Retry-After","120");
         responses.add(limited);

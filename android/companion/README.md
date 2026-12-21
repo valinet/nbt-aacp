@@ -14,12 +14,24 @@ The USB route requires the helper and the per-car key from #186. Keep the car pa
 
 The public GitHub check caches the release for four hours and uses ETags. Settings can change the repository,
 include pre-releases or check now. Downloads require a matching checksum. The app accepts asset redirects only
-to HTTPS on github.com and objects.githubusercontent.com. If a release uses another CDN, use Files instead.
+to HTTPS on github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. If a release uses another CDN, use Files instead.
 For picked ZIPs, select the matching SHA256SUMS.txt on the review screen to check the archive too.
 Payload hashes are always checked. The same publisher supplies both files and releases are unsigned.
 
 More includes switching slots, sharing a diagnostic ZIP, repairing or removing the USB key and uninstalling.
 Use the network route for repair, disabling USB or removal. Review logs for private information before sharing.
+
+## Updating Companion
+
+Install 0.2.0 over the published 0.1.0 APK once. From 0.2.0, Companion checks for its own updates at launch
+at most every four hours. Settings lets you disable automatic checks, change the public repository
+(default `willytheazn/nbt-aacp`) or check now. This is independent of the AACP ZIP source.
+Companion looks for the highest numeric version on the first page of GitHub releases, including pre-releases
+such as `companion-test-0.2.0`, with an `AACP-Companion-*.apk` and `SHA256SUMS.txt`.
+
+Tap Update to download. If prompted, allow installs from Companion in Android settings and tap Update again.
+The checksum, package name and signing certificates must match and the version code must increase.
+Android asks you to confirm installation. Finish any AACP installation first.
 
 ## Build and test
 
@@ -39,5 +51,8 @@ Python release ZIP for a pinned, 28-file golden comparison. For the Linux helper
 to the root of the #186 checkout and install gcc. SSH_TEST_PYTHON selects a Python with Paramiko 3.x for
 the two loopback SSH races. The browser suite writes phone screenshots to build/screens or IMAGES.
 
-The APK, random test signing password and test key stay in build/. Keep the key to update a local test install.
-CI uploads only the test APK. Release signing is separate. See NOTICE for JSch licensing.
+The APK stays in `build/`. The build creates `~/.local/share/aacp-companion/test.p12` and a random
+`password` file alongside it on first use. For an existing checkout move both files from `build/` first.
+Keep both private and backed up outside the repository. Use the same key for every published update.
+CI uploads only the test APK. Fresh runners use different keys and cannot update the published build.
+See NOTICE for JSch licensing.

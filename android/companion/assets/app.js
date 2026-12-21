@@ -84,6 +84,7 @@ function home() {
     ${!unit&&issue?.portBusy?`<p class="warn" role="alert">${t('Another app, such as Kern, is using the USB link. Close it, then tap Retry.','Eine andere App wie Kern nutzt die USB-Verbindung. Schließe sie und tippe auf „Erneut versuchen“.')}</p>`:''}
     ${!unit&&!busy?button('connect',labels().retry,'secondary','refresh')+button('help',t('Why can’t I connect?','Warum klappt die Verbindung nicht?'),'text'):''}
     ${expected && unit ? tracking():''}
+    <div id="appStatus">${appCard()}</div>
     ${update()}
     ${button(zip?'review':'pick',zip?t('Review ','Prüfen · ')+ver(zip.version):offer||remoteIssue?pickInstead():labels().pick,offer?'text':'primary','zip',!!zip&&!unit)}
     ${zip?button('pick',labels().pick,'text'):`<small class="center">${t('Use the Python installer ZIP from Releases.','Python-Installer-ZIP aus „Releases“ verwenden.')}</small>`}
@@ -155,6 +156,35 @@ function more() {
   ${button('repair',labels().repair,'secondary','usb',!network)}${button('disable',labels().disable,'text','',!network)}</div>
   <h3 class="bad">${t('Danger zone','Gefahrenbereich')}</h3>${button('uninstall',labels().uninstall,'secondary bad','trash',!network)}</section>`
 }
+let appUpdate={}
+function appCard() {
+  const {status,version,percent}=appUpdate
+  const message={
+    checking:t('Checking for app updates…','Suche nach App-Updates…'),
+    missing:t('No Companion release found.','Keine Companion-Version gefunden.'),
+    current:t('Companion is up to date.','Companion ist aktuell.'),
+    available:t('Companion '+escape(version)+' available','Companion '+escape(version)+' verfügbar'),
+    source:t('Enter a GitHub owner/repository.','GitHub-Quelle als Inhaber/Repository eingeben.'),
+    check:t('Couldn’t check Companion releases. Check the source and connection.','Companion-Versionen nicht abrufbar. Quelle und Verbindung prüfen.'),
+    limit:t('GitHub rate limit reached. Try again later.','GitHub-Limit erreicht. Später erneut versuchen.'),
+    download:t('Downloading Companion','Companion wird geladen')+' · '+percent+'%',
+    permission:t('Allow Companion to install unknown apps so Android can open the update. Then return and tap Update again.','Erlaube Companion, unbekannte Apps zu installieren. Kehre dann zurück und tippe erneut auf Aktualisieren.'),
+    confirm:t('Confirm the update in Android.','Update in Android bestätigen.'),
+    cancelled:t('App update cancelled.','App-Update abgebrochen.'),
+    failed:t('Couldn’t download or install Companion. Check for updates again.','Companion konnte nicht geladen oder installiert werden. Erneut nach Updates suchen.'),
+    checksum:t('APK checksum mismatch. File deleted.','APK-Prüfsumme falsch. Datei gelöscht.'),
+    package:t('Invalid APK or wrong package name.','Ungültige APK oder falscher Paketname.'),
+    signature:t('APK signing certificates don’t match.','Signaturzertifikate der APK stimmen nicht überein.'),
+    versionCode:t('APK version code must be higher.','Der Versionscode der APK muss höher sein.')
+  }[status]
+  if(!message||page==='home'&&['current','checking','source','check','limit','missing'].includes(status))return ''
+  const install=button('appInstall',t('Update','Aktualisieren'),'primary')
+  return `<div class="appCard ${status==='available'?'spread':'stack'}" role="status"><b>${message}</b>
+    ${status==='download'?`<progress value="${Number(percent)}" max="100"></progress>`:''}
+    ${status==='permission'?button('appPermission',t('Open Android settings','Android-Einstellungen öffnen')):''}
+    ${status==='confirm'?button('appCancel',labels().cancel):''}
+    ${['available','permission','cancelled'].includes(status)&&version?install:''}</div>`
+}
 function settings() {
   const save=t('Save','Speichern')
   return `<section><h1>${labels().settings}</h1>
@@ -164,6 +194,10 @@ function settings() {
   <label class="row"><input type="checkbox" id="preview" ${config.preview?'checked':''}>${t('Include pre-releases','Vorabversionen einschließen')}</label>
   ${button('source',t('Check now','Jetzt prüfen'),'secondary','refresh',checking||remoteIssue?.until>Date.now())}
   ${checking?t('Checking…','Prüfe…'):remoteIssue?update()+details(remoteIssue.detail):available?`<small>${escape(available.version)}</small>`:''}</div>
+  <div class="card stack"><label>${t('Companion updates from','Companion-Updates von')}<input id="appRepo" autocapitalize="none" spellcheck="false" value="${escape(config.appRepo||'willytheazn/nbt-aacp')}"></label>
+  <label class="row"><input type="checkbox" id="appAuto" ${config.appAuto===false?'':'checked'}>${t('Check for app updates automatically','Automatisch nach App-Updates suchen')}</label>
+  ${button('appCheck',t('Check for app updates','Nach App-Updates suchen'),'secondary','refresh',appUpdate.busy)}
+  <div id="appStatus">${appCard()}</div></div>
   <div class="card stack"><label>${t('Head unit address','Adresse der Headunit')}<input id="address" autocomplete="off" autocapitalize="none" value="${escape(config.address)}"></label>
   ${button('address',save)}
   <label>${t('Custom password','Eigenes Passwort')}<input id="password" type="password" autocomplete="off" placeholder="${config.custom?t('Override saved','Gespeichert'):t('Factory default','Werkseinstellung')}"></label>
@@ -272,6 +306,15 @@ function prefs() {
 }
 window.receive = msg => {
   switch(msg.type) {
+    case 'appUpdate':
+      appUpdate=msg
+      if($('#appStatus'))$('#appStatus').innerHTML=appCard()
+      if($('[data-do="appCheck"]'))$('[data-do="appCheck"]').disabled=!!msg.busy
+      break
+    case 'appBusy':
+      go(zip?'review':'home')
+      toast(t('Wait for the Companion update to finish.','Bitte warte, bis das Companion-Update abgeschlossen ist.'))
+      break
     case 'config':
       config=msg
       expected=msg.expected?{target:msg.expected,version:msg.version}:null
@@ -340,6 +383,7 @@ window.goBack=()=>{
   go('home');schedule();return true
 }
 document.addEventListener('change',e=>{
+  if(e.target.id==='appAuto'){config.appAuto=e.target.checked;send('appAuto',String(config.appAuto));return}
   if(e.target.id==='theme')theme=localStorage.theme=e.target.value
   else if(e.target.id==='lang')language=localStorage.lang=e.target.value
   else return
@@ -370,6 +414,9 @@ document.addEventListener('click',e=>{
     case 'pick':case 'sums':
       wait(t('Checking release…','Release prüfen…'))
       send('pick',id==='pick'?'zip':'sums');break
+    case 'appCheck':send(id,$('#appRepo').value);break
+    case 'appInstall':send(id,appUpdate.version);break
+    case 'appPermission':case 'appCancel':send(id);break
     case 'source':
       checking=true;remoteIssue=null
       send('source',JSON.stringify({repo:$('#repo').value,preview:$('#preview').checked}));render();break

@@ -26,13 +26,19 @@ jar cf "$stage/app.jar" -C "$stage/classes" .
 "$BT/d8" --min-api 33 --lib "$ANDROID_JAR" --output "$stage/dex" "$stage/app.jar" "$JSCH_JAR"
 zip -qj "$stage/base.apk" "$stage"/dex/classes*.dex NOTICE
 "$BT/zipalign" -f -P 16 4 "$stage/base.apk" "$stage/aligned.apk"
-if [[ ! -f build/test.p12 ]]; then
-    openssl rand -hex 32 >build/password
-    keytool -genkeypair -keystore build/test.p12 -storepass:file build/password -keyalg RSA -keysize 3072 \
+keys="$HOME/.local/share/aacp-companion"
+mkdir -p "$keys"
+if [[ ! -f "$keys/test.p12" && -f build/test.p12 ]]; then
+    echo 'Move build/test.p12 and build/password to ~/.local/share/aacp-companion/ first.' >&2
+    exit 1
+fi
+if [[ ! -f "$keys/test.p12" && ! -f "$keys/password" ]]; then
+    openssl rand -hex 32 >"$keys/password"
+    keytool -genkeypair -keystore "$keys/test.p12" -storepass:file "$keys/password" -keyalg RSA -keysize 3072 \
         -validity 3650 -alias companion -dname "CN=AACP Companion Local Test"
 fi
 apk=build/AACP-Companion-test.apk
-"$BT/apksigner" sign --ks build/test.p12 --ks-pass file:build/password --out "$apk" "$stage/aligned.apk"
+"$BT/apksigner" sign --ks "$keys/test.p12" --ks-pass file:"$keys/password" --out "$apk" "$stage/aligned.apk"
 "$BT/apksigner" verify --verbose "$apk"
 "$BT/zipalign" -c 4 "$apk"
 sha256sum "$apk"

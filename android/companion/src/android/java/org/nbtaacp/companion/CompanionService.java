@@ -28,6 +28,7 @@ public final class CompanionService extends Service implements CompanionApi.PinS
     private volatile Releases.Release available;
     private final JSONObject cache = new JSONObject();
     private Releases releases;
+    private AppUpdates updates;
     private Uri archive;
     private CompanionApi.Inspection release;
     private String latest;
@@ -50,6 +51,7 @@ public final class CompanionService extends Service implements CompanionApi.PinS
             }
         } catch (org.json.JSONException ignored) {}
         releases = new Releases(cache);
+        updates = AppUpdates.get(this);
     }
 
     // One head unit, including when moving from its network address to USB.
@@ -62,16 +64,18 @@ public final class CompanionService extends Service implements CompanionApi.PinS
 
     void attach(Consumer<String> callback) {
         view = callback;
+        updates.attach(callback==null ? null : this::send);
         if (callback == null) return;
         config();
         if (writing) { if (latest != null) callback.accept(latest); }
         else {
             request("refresh", "", null);
             request("check", "auto", null);
+            updates.check(updates.source(),false);
         }
     }
 
-    private static JSONObject object(Object... pairs) {
+    static JSONObject object(Object... pairs) {
         JSONObject json = new JSONObject();
         try {
             for (int i=0; i<pairs.length; i+=2) json.put((String)pairs[i], pairs[i+1]);
@@ -88,7 +92,7 @@ public final class CompanionService extends Service implements CompanionApi.PinS
     }
 
     private void config() {
-        send(object("type","config","repo",prefs.getString("repo", Releases.DEFAULT),
+        send(object("type","config","appRepo",updates.source(),"appAuto",updates.automatic(),"repo",prefs.getString("repo", Releases.DEFAULT),
                 "preview",prefs.getBoolean("preview",false),"address",prefs.getString("address", CompanionApi.DEFAULT_HOST),
                 "pin",load(""),"custom",prefs.contains("secret"),"expected",prefs.getString("expected",""),
                 "version",prefs.getString("version","")));
@@ -106,6 +110,12 @@ public final class CompanionService extends Service implements CompanionApi.PinS
                 .setContentText(german ? "Update läuft · Verbindung halten" : "Updating · Stay connected")
                 .setContentIntent(open).setOngoing(true).build();
         startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        if (!writing && updates.busy()) {
+            send(object("type","appBusy"));
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (!writing && intent != null) {
             writing = true;
             cancelRequested = false;
@@ -138,6 +148,16 @@ public final class CompanionService extends Service implements CompanionApi.PinS
     }
 
     void request(String action, String value, Uri uri) {
+        if (action.startsWith("app")) {
+            if (writing) return;
+            switch (action) {
+                case "appCheck": updates.check(value.trim(),true); config(); break;
+                case "appAuto": updates.automatic(Boolean.parseBoolean(value)); config(); break;
+                case "appInstall": updates.update(value); break;
+                case "appCancel": updates.cancel(); break;
+            }
+            return;
+        }
         if ("check".equals(action) || "source".equals(action)) {
             checks.execute(() -> check(action,value));
             return;

@@ -119,13 +119,19 @@ public final class MainActivity extends Activity {
                     case "copy":
                         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("AACP", value));
                         break;
+                    case "appPermission":
+                        Intent settings = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:"+getPackageName()));
+                        try { startActivity(settings); }
+                        catch (ActivityNotFoundException e) { startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); }
+                        break;
                     case "haptic": web.performHapticFeedback(HapticFeedbackConstants.CONFIRM); break;
                     case "install": case "uninstall":
                         startForegroundService(new Intent(MainActivity.this, CompanionService.class)
                                 .setAction(action).putExtra("value",value).putExtra("de",german));
                         break;
                     default:
-                        if (service != null && Set.of("check","source","download","connect","refresh","network","address","password","forget",
+                        if (service != null && Set.of("appCheck","appAuto","appInstall","appCancel","check","source","download","connect","refresh","network","address","password","forget",
                                 "cancel","confirmed","restart","switch","logs","repair","disable").contains(action))
                             service.request(action,value,null);
                 }
@@ -138,6 +144,16 @@ public final class MainActivity extends Activity {
         if (result == RESULT_OK && data != null && service != null)
             service.request(request == 1 ? "zip" : "sums","",data.getData());
         else web.evaluateJavascript("window.receive({type:'dismiss'})",null);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        AppUpdates.get(this).foreground(this);
+    }
+
+    @Override protected void onPause() {
+        AppUpdates.get(this).foreground(null);
+        super.onPause();
     }
 
     @Override protected void onDestroy() {

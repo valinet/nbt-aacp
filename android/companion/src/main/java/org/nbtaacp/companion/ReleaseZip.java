@@ -278,6 +278,10 @@ final class ReleaseZip implements Closeable {
         if (name == null || !safePath(name) || name.contains("/") || !name.endsWith(".zip")) {
             throw new InstallException("Use the original release ZIP filename.");
         }
+        return publishedDigest(name, sums, op);
+    }
+
+    static String publishedDigest(String name, InputStream sums, Operation op) throws IOException {
         if (sums == null) throw new InstallException("Select SHA256SUMS.txt from the same release.");
         String expected = null;
         for (String line : new String(read(sums, MAX_CHECKSUMS, op), StandardCharsets.UTF_8).split("\\r?\\n")) {

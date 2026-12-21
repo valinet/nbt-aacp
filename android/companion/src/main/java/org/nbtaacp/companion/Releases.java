@@ -3,6 +3,7 @@ package org.nbtaacp.companion;
 import org.json.*;
 import java.io.*;
 import java.net.*;
+import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -34,35 +35,55 @@ final class Releases {
         final String version, notes, name, url, sums;
         final long size;
         Release(JSONObject json) throws JSONException, IOException {
-            version = json.getString("tag_name").replaceFirst("^v", "");
+            this(json,null);
+        }
+        Release(JSONObject json, String appVersion) throws JSONException, IOException {
+            version = appVersion!=null ? appVersion : json.getString("tag_name").replaceFirst("^v", "");
             notes = json.isNull("body") ? "" : json.optString("body");
-            JSONObject zip = null, sha = null;
+            JSONObject asset = null, sha = null;
             JSONArray assets = json.getJSONArray("assets");
             for (int i=0; i<assets.length(); i++) {
                 JSONObject file = assets.getJSONObject(i);
                 String leaf = file.getString("name"), low = leaf.toLowerCase(java.util.Locale.ROOT);
-                // Upstream: NBT-AndroidAuto-Installer-<v>-python.zip. Forks vary (e.g. NBT-AndroidAuto-Python-<v>.zip).
-                if (low.endsWith(".zip") && low.contains("python") &&
-                        (zip == null || (low.endsWith("-python.zip") && !zip.getString("name").toLowerCase(java.util.Locale.ROOT).endsWith("-python.zip"))))
-                    zip = file;
+                if (appVersion!=null) {
+                    if (leaf.matches("AACP-Companion-[A-Za-z0-9_.+-]+[.]apk")) asset = file;
+                } else if (low.endsWith(".zip") && low.contains("python") &&
+                        (asset == null || (low.endsWith("-python.zip") && !asset.getString("name").toLowerCase(java.util.Locale.ROOT).endsWith("-python.zip"))))
+                    asset = file;
                 if (leaf.equals("SHA256SUMS.txt")) sha = file;
             }
-            if (zip == null || sha == null) throw new IOException("Missing release assets.");
-            name = zip.getString("name");
-            size = zip.getLong("size");
-            if (size <= 0 || size > ReleaseZip.MAX_ZIP) throw new IOException("Invalid release size.");
-            url = zip.getString("browser_download_url");
+            if (asset == null || sha == null) throw new IOException("Missing release assets.");
+            name = asset.getString("name");
+            size = asset.getLong("size");
+            if (size <= 0 || size > (appVersion==null ? ReleaseZip.MAX_ZIP : 64L<<20)) throw new IOException("Invalid release size.");
+            url = asset.getString("browser_download_url");
             sums = sha.getString("browser_download_url");
         }
     }
 
     Release check(String repo, boolean preview, boolean force) throws Exception {
+        return check(repo,preview,force,false);
+    }
+
+    Release cachedApp(String repo) throws Exception {
+        if (!("app:https://api.github.com/repos/"+repo+"/releases").equals(cache.optString("path"))) return null;
+        JSONObject row = cache.optJSONObject("release");
+        return row==null ? null : new Release(row,AppUpdate.version(row));
+    }
+
+    Release checkApp(String repo, boolean force) throws Exception {
+        return check(repo,true,force,true);
+    }
+
+    private Release check(String repo, boolean preview, boolean force, boolean app) throws Exception {
         if (!valid(repo)) throw new IOException("Invalid release source.");
         String path = "https://api.github.com/repos/" + repo + "/releases" + (preview ? "" : "/latest");
         long now = System.currentTimeMillis();
-        JSONObject previous = path.equals(cache.optString("path")) ? cache.optJSONObject("release") : null;
+        String key = app ? "app:" + path : path;
+        JSONObject previous = key.equals(cache.optString("path")) ? cache.optJSONObject("release") : null;
         if (waitUntil() > now) throw new IOException("GitHub rate limit.");
-        if (!force && previous != null && cache.optLong("next") > now) return new Release(previous);
+        if (!force && previous != null && cache.optLong("next") > now)
+            return app ? new Release(previous,AppUpdate.version(previous)) : new Release(previous);
         HttpURLConnection http;
         try { http = open(new URL(path), true, previous == null ? "" : cache.optString("etag")); }
         catch (IOException e) {
@@ -74,7 +95,14 @@ final class Releases {
             JSONObject item = previous;
             if (http.getResponseCode() != 304) {
                 String body = new String(read(http, 4<<20), StandardCharsets.UTF_8);
-                if (preview) {
+                if (app) {
+                    item = AppUpdate.select(new JSONArray(body));
+                    if (item==null) {
+                        cache.remove("release");
+                        cache.remove("etag");
+                        return null;
+                    }
+                } else if (preview) {
                     JSONArray list = new JSONArray(body);
                     item = null;
                     for (int i=0; i<list.length(); i++) {
@@ -84,14 +112,39 @@ final class Releases {
                 } else item = new JSONObject(body);
             }
             if (item == null) throw new IOException("No release found.");
-            Release result = new Release(item);
+            Release result = app ? new Release(item,AppUpdate.version(item)) : new Release(item);
             if (http.getResponseCode()!=304) cache.put("etag",http.getHeaderField("ETag"));
-            cache.put("path",path).put("release",item).put("next",now + 4*3600000L);
+            cache.put("path",key).put("release",item).put("next",now + 4*3600000L);
             return result;
         } finally { http.disconnect(); }
     }
 
     CompanionApi.Inspection download(Release release, CompanionApi api, BiConsumer<Long,Long> progress) throws Exception {
+        return download(release,progress,(body,sums) -> api.inspectZip(body,release.name,sums,null));
+    }
+
+    Path downloadApp(Release release, Path directory, BiConsumer<Long,Long> progress) throws Exception {
+        Path apk = Files.createTempFile(directory,"companion-", ".apk");
+        try {
+            return download(release,progress,(body,sums) -> {
+                String expected = ReleaseZip.publishedDigest(release.name,sums,new Operation(s -> {}));
+                java.security.MessageDigest hash = ReleaseZip.sha256();
+                try (OutputStream out = new java.security.DigestOutputStream(Files.newOutputStream(apk),hash)) {
+                    byte[] buffer = new byte[32768];
+                    for (int n; (n=body.read(buffer,0,buffer.length))!=-1;) out.write(buffer,0,n);
+                }
+                if (!ReleaseZip.hex(hash.digest()).equals(expected)) throw new IOException("checksum");
+                return apk;
+            });
+        } catch (Exception e) {
+            Files.deleteIfExists(apk);
+            throw e;
+        }
+    }
+
+    private interface Reader<T> { T read(InputStream body, InputStream sums) throws Exception; }
+
+    private <T> T download(Release release, BiConsumer<Long,Long> progress, Reader<T> reader) throws Exception {
         HttpURLConnection sums = open(new URL(release.sums),false,"");
         byte[] digest;
         try { digest = read(sums, 65536); }
@@ -111,7 +164,7 @@ final class Releases {
                 return n;
             }
         }) {
-            return api.inspectZip(body,release.name,new ByteArrayInputStream(digest),null);
+            return reader.read(body,new ByteArrayInputStream(digest));
         } finally { file.disconnect(); }
     }
 
