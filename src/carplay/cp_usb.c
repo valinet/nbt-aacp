@@ -450,7 +450,7 @@ static int ncm_request(struct usbd_device* dev, int in, unsigned request, unsign
     unsigned char* buf = (unsigned char*)usbd_alloc(n ? n : 1);
     _Uint32t status = 0, actual = 0;
     int rc = -1;
-    if (!d || !urb || !buf || usbd_open_pipe(dev, d, &pipe) != EOK)
+    if (g_stop || !d || !urb || !buf || usbd_open_pipe(dev, d, &pipe) != EOK)   /* ending: no more requests */
         goto out;
     if (!in && n)
         memcpy(buf, data, n);
@@ -612,8 +612,9 @@ static int usb_open_bridge(struct usb* u, unsigned wait_s)
         say("usb: select configuration %u: %s", u->cfg, rc == EOK ? "OK" : strerror(rc));
         if (wait_for(before, 3)) {
             usbd_disconnect(u->conn);
+            u->conn = 0;   /* gone: usb_close must not disconnect it again */
             dev = 0;
-            if (connect_stack(u) || wait_for(0, 5))
+            if (g_stop || connect_stack(u) || wait_for(0, 5))
                 return -1;
         }
     }
@@ -621,10 +622,14 @@ static int usb_open_bridge(struct usb* u, unsigned wait_s)
         u->ncm_dev = dev;
     else if (dev && used.config == u->cfg && used.iface == u->ncm_ctrl)
         u->ncm_ctrl_dev = dev;
-    for (tries = 0; tries < 30 && !u->ncm_dev && !(u->ncm_dev = attach(u, 0, u->cfg, u->ncm_data, 0)); ++tries)
+    for (tries = 0; tries < 30 && !g_stop && !u->ncm_dev && !(u->ncm_dev = attach(u, 0, u->cfg, u->ncm_data, 0));
+         ++tries)
         usleep(200000);
     if (!u->ncm_dev) {
-        say("usb: the NCM data interface %u is not there (held by another driver?)", u->ncm_data);
+        if (g_stop)
+            say("usb: stopped while waiting for the NCM data interface");
+        else
+            say("usb: the NCM data interface %u is not there (held by another driver?)", u->ncm_data);
         return -1;
     }
     ncm_parameters(u, u->ncm_dev);
@@ -634,11 +639,13 @@ static int usb_open_bridge(struct usb* u, unsigned wait_s)
 
 int usb_open(struct usb* u, unsigned wait_s)
 {
-    struct usbd_device* dev;
+    struct usbd_device* dev = 0;   /* stays 0 when g_stop ends the attach loop below before its first try */
     usbd_device_instance_t used;
     unsigned before, tries;
     int rc;
     memset(u, 0, sizeof(*u));
+    if (g_stop)   /* asked to end before anything was touched */
+        return -1;
     if (connect_stack(u))
         return -1;
     if (g_opt.wireless)
@@ -699,7 +706,8 @@ int usb_open(struct usb* u, unsigned wait_s)
         for (tries = 0; tries < 4; ++tries) {
             say("usb: connecting to the USB stack again for configuration %u", u->cfg);
             usbd_disconnect(u->conn);
-            if (connect_stack(u))
+            u->conn = 0;   /* gone: usb_close must not disconnect it again */
+            if (g_stop || connect_stack(u))
                 return -1;
             if (reported(u, 1000))
                 break;
@@ -716,18 +724,26 @@ int usb_open(struct usb* u, unsigned wait_s)
         u->mux_dev = dev;
     else if (dev && used.config == u->cfg && used.iface == u->ncm_data)
         u->ncm_dev = dev;
-    for (tries = 0; tries < 30 && !u->mux_dev && !(u->mux_dev = attach(u, 0, u->cfg, u->mux_ifc, 0)); ++tries)
+    for (tries = 0; tries < 30 && !g_stop && !u->mux_dev && !(u->mux_dev = attach(u, 0, u->cfg, u->mux_ifc, 0));
+         ++tries)
         usleep(200000);
     if (!u->mux_dev) {
-        say("usb: the multiplexor interface %u is not there", u->mux_ifc);
+        if (g_stop)
+            say("usb: stopped while waiting for the multiplexor interface");
+        else
+            say("usb: the multiplexor interface %u is not there", u->mux_ifc);
         return -1;
     }
     if (open_bulk(u->mux_dev, u->cfg, u->mux_ifc, 0, &u->mux_in, &u->mux_out, 16384))
         return -1;
-    for (tries = 0; tries < 30 && !u->ncm_dev && !(u->ncm_dev = attach(u, 0, u->cfg, u->ncm_data, 0)); ++tries)
+    for (tries = 0; tries < 30 && !g_stop && !u->ncm_dev && !(u->ncm_dev = attach(u, 0, u->cfg, u->ncm_data, 0));
+         ++tries)
         usleep(200000);
     if (!u->ncm_dev) {
-        say("usb: the NCM data interface %u is not there (held by another driver?)", u->ncm_data);
+        if (g_stop)
+            say("usb: stopped while waiting for the NCM data interface");
+        else
+            say("usb: the NCM data interface %u is not there (held by another driver?)", u->ncm_data);
         return -1;
     }
     ncm_parameters(u, u->mux_dev);
