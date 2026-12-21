@@ -22,5 +22,12 @@
 	"The route is too long.": "O percurso é demasiado longo.",
 	"The route could not be written.": "Não foi possível gravar o percurso.",
 	"Leaflet is missing (/static/leaflet/leaflet.js).": "Falta o Leaflet (/static/leaflet/leaflet.js).",
-	"No road between the two points.": "Não há estrada entre os dois pontos."
+	"No road between the two points.": "Não há estrada entre os dois pontos.",
+	"Route": "Percurso",
+	"Right click to pick where it starts (again to clear it).": "Clique com o botão direito para escolher a partida (outra vez para a limpar).",
+	"Start picked: now click where the drive should go.": "Partida escolhida: agora clique para onde deve ir o percurso.",
+	"No position from the car yet: right click the map to pick a start.": "Ainda sem posição do carro: clique no mapa com o botão direito para escolher a partida.",
+	"From the start picked": "A partir da partida escolhida",
+	"the start is": "a partida está a",
+	"km from where the iPhone is: it may not follow a jump that far": "km de onde está o iPhone: pode não acompanhar um salto tão grande"
 }
