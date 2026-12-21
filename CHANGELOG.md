@@ -6,6 +6,8 @@ Settings > About shows it for each slot.
 
 ## Unreleased (fork valinet/nbt-android-auto)
 
+- Android Auto per-frame receive lines and hex dumps require persistent session logging. Normal session diagnostics stay in the RAM log: host.
+
 ### In short: what test/next has that the release 2026.12.14.48 does not
 
 For testers. One line per change; the entries below this list have the details. After each line: **car** = seen
