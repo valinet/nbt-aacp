@@ -103,7 +103,11 @@ async function run(){
     await click('home');await emit({...state,route:'Wi-Fi'});await click('more')
     await click('switch');await click('yes-switch');await sent('switch','b')
     await emit({type:'complete',action:'switch'});await emit({...state,route:'Wi-Fi'})
-    await click('more');await click('uninstall');await click('yes-uninstall')
+    await click('more')
+    const uninstall=page.locator('[data-do="uninstall"]:visible').first()
+    // Scroll past the fixed navigation and the temporary status message on narrow screens.
+    await uninstall.evaluate(button=>button.scrollIntoView({block:'center'}))
+    await uninstall.click();await click('yes-uninstall')
     assert.ok(!await page.evaluate(()=>sent.some(([x])=>x==='uninstall')))
     await click('yes-remove');await sent('uninstall')
     await emit({type:'error',action:'refresh',code:'changed',detail:'changed'})
