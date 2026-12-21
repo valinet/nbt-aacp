@@ -83,7 +83,7 @@ struct NavInfo {
     long long exit_angle;
     int exit_no;        // a roundabout's exit, counted from the way in (0 = none)
     bool has_angle;
-    std::string road, dist_text, road2, lanes, eta_text, dest_dist; // lanes: "4h,1o,1o" (see nav_status)
+    std::string road, dist_text, road2, lanes, branches, eta_text, dest_dist; // lanes: "4h,1o,1o" (see nav_status)
     unsigned seq;       // incremented on every write
     NavInfo() : status(0), type(0), unit(0), type2(-1), dest_unit(0), dist_m(-1), eta_sec(-1), exit_angle(0), exit_no(0), has_angle(false), seq(0) {}
 };
@@ -245,17 +245,17 @@ void step_road(const uint8_t* st, size_t sn, bool cue, std::string& road)
 
 void nav_write()
 {
-    char buf[768];
+    char buf[1024];
     ++g_nav.seq;
     int n = snprintf(buf, sizeof(buf),
                      "seq=%u\nstatus=%d\ntype=%d\nangle=%lld\nhas_angle=%d\ndist_m=%lld\ndist_text=%s\nunit=%d\nroad=%s\n"
-                     "type2=%d\nroad2=%s\nlanes=%s\nexitno=%d\neta_text=%s\neta_sec=%lld\ndest_dist=%s\ndest_unit=%d\n",
+                     "type2=%d\nroad2=%s\nlanes=%s\nbranches=%s\nexitno=%d\neta_text=%s\neta_sec=%lld\ndest_dist=%s\ndest_unit=%d\n",
                      g_nav.seq, g_nav.status, g_nav.type, g_nav.exit_angle, g_nav.has_angle ? 1 : 0, g_nav.dist_m,
                      g_nav.dist_text.c_str(), g_nav.unit, g_nav.road.substr(0, 120).c_str(), g_nav.type2,
-                     g_nav.road2.substr(0, 120).c_str(), g_nav.lanes.c_str(), g_nav.exit_no,
+                     g_nav.road2.substr(0, 120).c_str(), g_nav.lanes.c_str(), g_nav.branches.c_str(), g_nav.exit_no,
                      g_nav.eta_text.substr(0, 32).c_str(), g_nav.eta_sec,
                      g_nav.dest_dist.substr(0, 16).c_str(), g_nav.dest_unit);
-    if (n <= 0)
+    if (n <= 0 || (size_t)n >= sizeof(buf))
         return;
     int fd = open("/fs/ram3/nbt-aa-native/nav.state.tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
@@ -307,22 +307,26 @@ void nav_update(uint16_t id, const uint8_t* b, size_t len)
         // right; per lane the highlighted direction, else the first; shape 1 straight, 2/3 slight, 4/5 normal, 6/7 sharp,
         // 8/9 u-turn left/right; h = highlighted, o = other)
         g_nav.lanes.clear();
+        g_nav.branches.clear();
         {
             const uint8_t* ln;
             size_t lnn;
             for (unsigned li = 0; li < 10 && pb_sub_nth(st, sn, 3, li, &ln, &lnn); ++li) {
                 int shape = -1;
                 bool hl = false;
+                std::string branches;
                 const uint8_t* dd;
                 size_t dn;
                 for (unsigned di = 0; di < 6 && pb_sub_nth(ln, lnn, 1, di, &dd, &dn); ++di) {
                     long long sh = 0, h = 0;
                     pb_int(dd, dn, 1, &sh);
                     pb_int(dd, dn, 2, &h);
-                    if (h) {
+                    if (!branches.empty()) branches += '+';
+                    branches += char('0' + (sh >= 1 && sh <= 9 ? sh : 0));
+                    branches += h ? 'h' : 'o';
+                    if (h && !hl) {
                         shape = (int)sh;
                         hl = true;
-                        break;
                     }
                     if (shape < 0)
                         shape = (int)sh;
@@ -330,6 +334,8 @@ void nav_update(uint16_t id, const uint8_t* b, size_t len)
                 char t[8];
                 snprintf(t, sizeof(t), "%s%d%c", g_nav.lanes.empty() ? "" : ",", shape < 0 ? 0 : shape, hl ? 'h' : 'o');
                 g_nav.lanes += t;
+                if (li) g_nav.branches += ',';
+                g_nav.branches += branches.empty() ? "0o" : branches;
             }
         }
         // second step = the maneuver after the next one

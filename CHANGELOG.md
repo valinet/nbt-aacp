@@ -6,6 +6,8 @@ Settings > About shows it for each slot.
 
 ## Unreleased (fork valinet/nbt-android-auto)
 
+- Optional layout for a plain 6WA with grouped lanes, speed, a limit sign, ETA, Now Playing and an idle view: host.
+
 ### In short: what test/next has that the release 2026.12.14.48 does not
 
 For testers. One line per change; the entries below this list have the details. After each line: **car** = seen
