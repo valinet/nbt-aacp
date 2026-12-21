@@ -20,7 +20,7 @@ public final class Slots {
         }
     }
 
-    public final String running, selected, target, usb;
+    public final String running, selected, target, usb, bootVersion;
     public final boolean androidAuto;
     public final Card a, b;
 
@@ -30,6 +30,10 @@ public final class Slots {
         target = target(running, selected);
         a = card(engine, "a");
         b = card(engine, "b");
+        // The version file may already describe a staged update to the same slot.
+        String boot = engine.run("grep '^version ' '/fs/ram3/nbt-aa-boot.log' | tail -1", false).text();
+        String[] fields = Installer.words(boot);
+        bootVersion = fields.length == 3 && fields[2].equals("(slot-" + running + ")") ? fields[1] : "";
         String state = read(engine, "/fs/ram3/nbt-aa-state");
         androidAuto = "running".equals(field(state, "state")) && "android".equals(field(state, "kind"));
         usb = field(read(engine, "/fs/ram3/nbt-usblink.state"), "state");

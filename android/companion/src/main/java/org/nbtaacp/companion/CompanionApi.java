@@ -170,9 +170,14 @@ public final class CompanionApi implements AutoCloseable {
     }
 
     public void install(Slot slot, boolean force, boolean dryRun, Consumer<String> progress) throws IOException {
+        install(slot, force, dryRun, progress, null);
+    }
+
+    void install(Slot slot, boolean force, boolean dryRun, Consumer<String> progress, String reviewedRunning)
+            throws IOException {
         perform(progress, op -> {
             if (release == null) throw new InstallException("Select and verify a release ZIP first.");
-            installer(op, dryRun).install(release, Objects.requireNonNull(slot), force);
+            installer(op, dryRun).install(release, Objects.requireNonNull(slot), force, reviewedRunning);
             return null;
         });
     }
@@ -280,6 +285,7 @@ public final class CompanionApi implements AutoCloseable {
         if (ssh != null) ssh.close();
         ssh = null;
         transport = null;
+        route = null;
     }
 
     public void cancel() {

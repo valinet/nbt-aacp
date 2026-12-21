@@ -40,6 +40,8 @@ public final class HostTests {
     public static void main(String[] args) throws Exception {
         HostTests tests = new HostTests(Path.of(args[0]), args[1]);
         tests.slots();
+        Operation locked = operation(); locked.commit(); locked.cancel(); locked.check();
+        System.out.println("Commit point ignores late cancellation");
         tests.zipIntake();
         ReleaseTests.run(tests.root);
         tests.installAndUninstall();
@@ -160,6 +162,9 @@ public final class HostTests {
     private void writeFailures() throws Exception {
         try (ReleaseZip release = open("release.zip")) {
             Unit interrupted = unit("interrupted");
+            fails(() -> new Installer(interrupted, operation(), false).install(release, CompanionApi.Slot.B, false, "b"),
+                    "Running slot changed");
+            expect(!interrupted.exists(SLOT_B + "/unproven"), "stale confirmation stopped before mark");
             interrupted.interruptWrite = true;
             fails(() -> new Installer(interrupted, operation(), false).install(release, CompanionApi.Slot.AUTO, false),
                     "Interrupted fixture write");

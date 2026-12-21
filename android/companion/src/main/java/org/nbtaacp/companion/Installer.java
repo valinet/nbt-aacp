@@ -85,6 +85,10 @@ final class Installer {
     }
 
     void install(ReleaseZip release, CompanionApi.Slot slot, boolean force) throws IOException {
+        install(release, slot, force, null);
+    }
+
+    void install(ReleaseZip release, CompanionApi.Slot slot, boolean force, String reviewedRunning) throws IOException {
         if (dryRun) op.log("DRY RUN: only commands that read are sent; everything else is printed");
         op.log("Package " + release.version + ", " + release.files.size() + " files");
         preflight();
@@ -94,8 +98,11 @@ final class Installer {
             if (line.startsWith("running=a") || line.startsWith("running=b")) running = line.substring(8, 9);
         }
         String selected = selectedSlot(run("cat " + quote(SLOT_FILE), false).text());
+        if (reviewedRunning != null && !running.equals(reviewedRunning)) {
+            throw new InstallException("Running slot changed. Review both slots again.");
+        }
         String target = slot == CompanionApi.Slot.AUTO
-                ? (running.isEmpty() ? selected : running.equals("a") ? "b" : "a")
+                ? Slots.target(running, selected)
                 : slot.name().toLowerCase(Locale.ROOT);
         String upper = target.toUpperCase(Locale.ROOT);
         op.log("Installing into slot " + upper + " (running now: " +
