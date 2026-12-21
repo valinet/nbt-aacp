@@ -17,6 +17,7 @@
 #include <string.h>
 #include <time.h>
 #include "mbedtls/base64.h"
+#include "mbedtls/entropy.h"
 #include "mbedtls/error.h"
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/oid.h"
@@ -100,7 +101,7 @@ static int mux_frame(unsigned char* f, unsigned* n, unsigned ms)
         left = until - ms_now();
         if (left <= 0)
             return 0;
-        if (usb_gone())
+        if (usb_gone() || g_stop)   /* the program is ending: not the rest of the wait */
             return -1;
         rc = usb_xfer(&g_mux.u->mux_in, b, sizeof(b), left < 200 ? 200 : left > 1000 ? 1000 : (unsigned)left, &actual);
         if (!actual) {
@@ -572,12 +573,22 @@ static int make_cert(mbedtls_pk_context* subject, mbedtls_pk_context* root, int 
     return r ? -1 : 0;
 }
 
+/* the random numbers of the key generation, which takes long on the head unit and asks for them all the time: once the
+ * program is asked to end the callback fails and the generation returns with an error. Only used there. nbt_keygen
+ * makes the keys in the first start; this is the fallback when they are made while pairing. */
+static int rng_unless_stopped(void* ctx, unsigned char* out, size_t n)
+{
+    if (g_stop)
+        return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+    return cp_rng(ctx, out, n);
+}
+
 static int gen_key(mbedtls_pk_context* k, char* pem, unsigned size)
 {
     const long long t0 = ms_now();
     int r = mbedtls_pk_setup(k, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA));
     if (!r)
-        r = mbedtls_rsa_gen_key(mbedtls_pk_rsa(*k), cp_rng, 0, 2048, 65537);
+        r = mbedtls_rsa_gen_key(mbedtls_pk_rsa(*k), rng_unless_stopped, 0, 2048, 65537);
     if (!r && pem)
         r = mbedtls_pk_write_key_pem(k, (unsigned char*)pem, size);
     if (r)
