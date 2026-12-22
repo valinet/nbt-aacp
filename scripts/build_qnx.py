@@ -349,7 +349,7 @@ CARPLAY = ["nbt_carplay", "cp_util", "cp_acp", "cp_usb", "cp_lockdown", "cp_iap2
            "cp_callplan", "lwip_port/sys_arch", "cp_location", "cp_dr", "cp_loc_feed",
            # local wireless mode (docs/WIRELESS-LOCAL-WIFI.md)
            "cp_wifi", "cp_bt", "cp_mdns", "cp_mdns_msg", "cp_web", "../wifi/wifi_link"]
-# nbt_wifi (src/wifi/): the access point on the USB Wi-Fi stick; rtwn/ is the RTL8821AU code ported from FreeBSD,
+# nbt_wifi (src/wifi/): the access point on the USB Wi-Fi stick; rtwn/ is FreeBSD's RTL8821AU and RTL8192EU code,
 # rtw88/ Linux's driver of the RTL8812BU with our glue (rtw88_glue.c)
 WIFI = ["nbt_wifi", "wifi_usb", "wifi_ap", "wifi_crypto", "wifi_dhcp", "wifi_link", "wifi_conf", "wifi_onboard"]
 # rtw88 and its glue as the kernel compiles them (its Makefile's KBUILD_CFLAGS: char unsigned, no strict aliasing, no
@@ -428,7 +428,7 @@ def keygen(b, tlsinc, tlslibs):
 
 
 def wifi(b, tlsinc, tlslibs):
-    """nbt_wifi: our code with all warnings; the FreeBSD port (rtwn/rtwn_r21au.c) with -Wall (it keeps FreeBSD's
+    """nbt_wifi: our code with all warnings; the FreeBSD ports (rtwn/rtwn_r21au.c, rtwn_r92eu.c) with -Wall (they keep FreeBSD's
     signed / unsigned comparisons as they are); Linux's rtw88 unchanged, without warnings (wifi_deps.py)."""
     w = b.work
     objects = w / "wifi-obj"
@@ -436,8 +436,9 @@ def wifi(b, tlsinc, tlslibs):
     src = w / "src" / "wifi"
     jobs = [(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", "-I.", *tlsinc, "-c", c + ".c",
                   "-o", (objects / (c + ".o")).as_posix()), src) for c in WIFI]
-    jobs.append((b.cc("-O2", "-Wall", "-Wc,-std=gnu99", "-I.", "-c", "rtwn/rtwn_r21au.c",
-                      "-o", (objects / "rtwn_r21au.o").as_posix()), src))
+    for rtwn_src in ("rtwn_r21au", "rtwn_r92eu"):
+        jobs.append((b.cc("-O2", "-Wall", "-Wc,-std=gnu99", "-I.", "-c", f"rtwn/{rtwn_src}.c",
+                          "-o", (objects / f"{rtwn_src}.o").as_posix()), src))
     jobs += [(b.cc(*RTW88_CFLAGS, *(["-Wall", "-Wextra"] if c.name == "rtw88_glue.c" else ["-w"]), "-c",
                    "rtw88/" + c.name, "-o", (objects / ("rtw88-" + c.stem + ".o")).as_posix()), src)
              for c in sorted((src / "rtw88").glob("*.c")) if not c.name.startswith("test_")]

@@ -76,7 +76,7 @@ static int rtwn_efuse_switch_power(struct rtwn_softc *sc);
 int rtwn_efuse_read_next(struct rtwn_softc *sc, uint8_t *val);
 static int rtwn_efuse_read_data(struct rtwn_softc *sc, uint8_t *rom, uint8_t off, uint8_t msk);
 static int rtwn_efuse_read(struct rtwn_softc *sc, uint8_t *rom, uint16_t size);
-static int rtwn_efuse_read_prepare(struct rtwn_softc *sc, uint8_t *rom, uint16_t size);
+int rtwn_efuse_read_prepare(struct rtwn_softc *sc, uint8_t *rom, uint16_t size);
 int rtwn_read_rom(struct rtwn_softc *sc);
 void r12a_parse_rom_common(struct rtwn_softc *sc, uint8_t *buf);
 void r21a_parse_rom(struct rtwn_softc *sc, uint8_t *buf);
@@ -100,17 +100,17 @@ void r12a_save_rf_vals(struct rtwn_softc *sc, uint32_t vals[], const uint8_t reg
 void r12a_restore_rf_vals(struct rtwn_softc *sc, uint32_t vals[], const uint8_t regs[], int size);
 void r21a_iq_calib_sw(struct rtwn_softc *sc);
 void r12a_iq_calib(struct rtwn_softc *sc);
-static void rtwn_usb_setup_queues(struct rtwn_softc *sc);
-static int rtwn_dma_init(struct rtwn_softc *sc);
-static int rtwn_mac_init(struct rtwn_softc *sc);
-static void rtwn_mrr_init(struct rtwn_softc *sc);
-static void rtwn_set_mode(struct rtwn_softc *sc, uint8_t mode, int id);
-static int rtwn_set_bssid(struct rtwn_softc *sc, const uint8_t *bssid, int id);
-static int rtwn_set_macaddr(struct rtwn_softc *sc, const uint8_t *addr, int id);
+void rtwn_usb_setup_queues(struct rtwn_softc *sc);
+int rtwn_dma_init(struct rtwn_softc *sc);
+int rtwn_mac_init(struct rtwn_softc *sc);
+void rtwn_mrr_init(struct rtwn_softc *sc);
+void rtwn_set_mode(struct rtwn_softc *sc, uint8_t mode, int id);
+int rtwn_set_bssid(struct rtwn_softc *sc, const uint8_t *bssid, int id);
+int rtwn_set_macaddr(struct rtwn_softc *sc, const uint8_t *addr, int id);
 void r92c_init_beacon_timer(struct rtwn_softc *sc);
-static void rtwn_init_beacon_reg(struct rtwn_softc *sc);
-static void rtwn_set_ack_preamble(struct rtwn_softc *sc);
-static void rtwn_usb_drop_incorrect_tx(struct rtwn_softc *sc);
+void rtwn_init_beacon_reg(struct rtwn_softc *sc);
+void rtwn_set_ack_preamble(struct rtwn_softc *sc);
+void rtwn_usb_drop_incorrect_tx(struct rtwn_softc *sc);
 int r92cu_set_qmap(struct rtwn_softc *sc);
 void r92c_init_edca(struct rtwn_softc *sc);
 void r12a_init_edca(struct rtwn_softc *sc);
@@ -154,8 +154,8 @@ void r12a_beacon_init(struct rtwn_softc *sc, void *buf, int id);
 void r21a_beacon_init(struct rtwn_softc *sc, void *buf, int id);
 void r21a_beacon_select(struct rtwn_softc *sc, int id);
 void r12a_beacon_set_rate(void *buf, int is5ghz);
-static void rtwn_reset_beacon_valid(struct rtwn_softc *sc, int id);
-static int rtwn_check_beacon_valid(struct rtwn_softc *sc, int id);
+void rtwn_reset_beacon_valid(struct rtwn_softc *sc, int id);
+int rtwn_check_beacon_valid(struct rtwn_softc *sc, int id);
 void rtwn_switch_bcnq(struct rtwn_softc *sc, int id);
 void rtwn_init_cam(struct rtwn_softc *sc);
 void rtwn_init_seccfg(struct rtwn_softc *sc);
@@ -359,7 +359,7 @@ end:
 #undef RTWN_CHK
 }
 
-static int
+int
 rtwn_efuse_read_prepare(struct rtwn_softc *sc, uint8_t *rom, uint16_t size)
 {
 	int error;
@@ -952,7 +952,7 @@ rtwn_load_firmware(struct rtwn_softc *sc)
 
 	if (rtwn_read_1(sc, R92C_MCUFWDL) & R92C_MCUFWDL_RAM_DL_SEL) {
 		rtwn_write_1(sc, R92C_MCUFWDL, 0);
-		r21a_fw_reset(sc, RTWN_FW_RESET_DOWNLOAD);
+		sc->fw_reset(sc, RTWN_FW_RESET_DOWNLOAD);
 	}
 
 	/* Enable firmware download. */
@@ -1002,7 +1002,7 @@ rtwn_load_firmware(struct rtwn_softc *sc)
 	rtwn_setbits_4(sc, R92C_MCUFWDL, R92C_MCUFWDL_WINTINI_RDY,
 	    R92C_MCUFWDL_RDY);
 
-	r21a_fw_reset(sc, RTWN_FW_RESET_CHECKSUM);
+	sc->fw_reset(sc, RTWN_FW_RESET_CHECKSUM);
 
 	/* Wait for firmware readiness. */
 	for (ntries = 0; ntries < 20; ntries++) {
@@ -1236,7 +1236,7 @@ r12a_iq_calib(struct rtwn_softc *sc)
 		rtwn_r12a_iq_calib_sw(sc);
 }
 
-static void
+void
 rtwn_usb_setup_queues(struct rtwn_softc *sc)
 {
 	int hasnq, haslq, nqueues, nqpages, nrempages;
@@ -1270,7 +1270,7 @@ rtwn_usb_setup_queues(struct rtwn_softc *sc)
 	sc->nlqpages = (haslq ? nqpages : 0);
 }
 
-static int
+int
 rtwn_dma_init(struct rtwn_softc *sc)
 {
 #define RTWN_CHK(res) do {	\
@@ -1281,7 +1281,7 @@ rtwn_dma_init(struct rtwn_softc *sc)
 	int error;
 
 	/* Initialize LLT table. */
-	error = r92c_llt_init(sc);
+	error = sc->llt_init(sc);
 	if (error != 0)
 		return (error);
 
@@ -1314,7 +1314,7 @@ rtwn_dma_init(struct rtwn_softc *sc)
 	RTWN_CHK(rtwn_write_1(sc, R92C_TRXFF_BNDY, tx_boundary));
 	RTWN_CHK(rtwn_write_1(sc, R92C_TDECTRL + 1, tx_boundary));
 
-	error = r21a_init_bcnq1_boundary(sc);
+	error = sc->init_bcnq1_boundary ? sc->init_bcnq1_boundary(sc) : 0;
 	if (error != 0)
 		return (error);
 
@@ -1335,7 +1335,7 @@ rtwn_dma_init(struct rtwn_softc *sc)
 	return (0);
 }
 
-static int
+int
 rtwn_mac_init(struct rtwn_softc *sc)
 {
 	int i, error;
@@ -1351,7 +1351,7 @@ rtwn_mac_init(struct rtwn_softc *sc)
 	return (0);
 }
 
-static void
+void
 rtwn_mrr_init(struct rtwn_softc *sc)
 {
 	int i;
@@ -1363,14 +1363,14 @@ rtwn_mrr_init(struct rtwn_softc *sc)
 	}
 }
 
-static void
+void
 rtwn_set_mode(struct rtwn_softc *sc, uint8_t mode, int id)
 {
 
 	rtwn_setbits_1(sc, R92C_MSR, R92C_MSR_MASK << id * 2, mode << id * 2);
 }
 
-static int
+int
 rtwn_set_bssid(struct rtwn_softc *sc, const uint8_t *bssid, int id)
 {
 	int error;
@@ -1383,7 +1383,7 @@ rtwn_set_bssid(struct rtwn_softc *sc, const uint8_t *bssid, int id)
 	return (error);
 }
 
-static int
+int
 rtwn_set_macaddr(struct rtwn_softc *sc, const uint8_t *addr, int id)
 {
 	int error;
@@ -1402,7 +1402,7 @@ r92c_init_beacon_timer(struct rtwn_softc *sc)
 	rtwn_write_1(sc, R92C_DRVERLYINT, 0x05);
 }
 
-static void
+void
 rtwn_init_beacon_reg(struct rtwn_softc *sc)
 {
 	rtwn_write_1(sc, R92C_BCN_CTRL(0), R92C_BCN_CTRL_DIS_TSF_UDT0);
@@ -1413,7 +1413,7 @@ rtwn_init_beacon_reg(struct rtwn_softc *sc)
 	rtwn_write_2(sc, R92C_BCNTCFG, 0x660f);
 }
 
-static void
+void
 rtwn_set_ack_preamble(struct rtwn_softc *sc)
 {
 	uint32_t reg;
@@ -1426,7 +1426,7 @@ rtwn_set_ack_preamble(struct rtwn_softc *sc)
 	rtwn_write_4(sc, R92C_WMAC_TRXPTCL_CTL, reg);
 }
 
-static void
+void
 rtwn_usb_drop_incorrect_tx(struct rtwn_softc *sc)
 {
 
@@ -2732,7 +2732,7 @@ r12a_beacon_set_rate(void *buf, int is5ghz)
 		txd->txdw4 = htole32(SM(R12A_TXDW4_DATARATE, RTWN_RIDX_CCK1));
 }
 
-static void
+void
 rtwn_reset_beacon_valid(struct rtwn_softc *sc, int id)
 {
 
@@ -2747,7 +2747,7 @@ rtwn_reset_beacon_valid(struct rtwn_softc *sc, int id)
 	    __func__, id);
 }
 
-static int
+int
 rtwn_check_beacon_valid(struct rtwn_softc *sc, int id)
 {
 	uint16_t reg;
@@ -2925,6 +2925,11 @@ rtwn_r21au_attach(struct rtwn_softc *sc)
 	sc->bcn_check_interval		= 100;
 	sc->sc_hwcrypto			= RTWN_CRYPTO_SW;	/* WPA2 in nbt_wifi */
 	sc->cur_bcnq_id			= RTWN_VAP_ID_INVALID;
+	sc->rf_read			= r12a_c_cut_rf_read;
+	sc->rf_write			= r12a_rf_write;
+	sc->fw_reset			= r21a_fw_reset;
+	sc->llt_init			= r92c_llt_init;
+	sc->init_bcnq1_boundary		= r21a_init_bcnq1_boundary;
 	/* one hostap vap (rtwn_vap_create: ap_vaps, bcn_vaps) */
 	sc->nvaps = sc->ap_vaps = sc->bcn_vaps = 1;
 	sc->mon_vaps = 0;

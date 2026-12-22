@@ -18,6 +18,8 @@ switched on.
 - With a USB Wi-Fi stick in the car's USB port. TP-Link Archer T2U (RTL8821AU): car. Archer T3U and Mercusys MA30N
   (RTL8812BU, 5 GHz, 40 MHz, two streams): car on an F11; on other cars the stick's chip switched itself off until
   the bit-order fix (dcd766a7), not driven there since.
+- Experimental TP-Link TL-WN823N v2/v3 support (RTL8192EU, 2.4 GHz, USB ID 2357:0109): driver and firmware added;
+  QNX build and hardware test pending.
 - With the head unit's own Wi-Fi module, no extra hardware (2.4 GHz, 802.11g): car, on two head units. **Off by
   default, and it needs the car's Wi-Fi antenna** (without it the signal is too weak, measured on two cars): tick
   Settings > Wireless > "Use the head unit's own Wi-Fi" (`wifi-onboard.on`); it is then used when nothing

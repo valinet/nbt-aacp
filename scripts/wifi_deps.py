@@ -4,13 +4,13 @@ SPDX-License-Identifier: GPL-3.0-only
 Copyright (C) 2026 Valentin Radu
 
   FreeBSD sys/dev/rtwn (BSD-2-Clause, https://github.com/freebsd/freebsd-src, main at commit c87fbaa73f68): the
-  RTL8821AU's register, descriptor, firmware and ROM headers. The port itself (src/wifi/rtwn/rtwn_r21au.c,
-  rtwn_port.h) is in this repository; the headers are not.
+  RTL8821AU and RTL8192EU register, descriptor, firmware and ROM headers. The ports (src/wifi/rtwn/rtwn_r21au.c,
+  rtwn_r92eu.c, rtwn_port.h) are in this repository; the headers are not.
 
 Cloned once into local/freebsd-src-<commit> (only sys/dev/rtwn, without file contents until checked out, without CR LF
 conversion) and must be at the expected commit, unmodified. The headers go into the work folder as src/wifi/rtwn/<name>
-after patches/freebsd-rtwn-headers.patch: their includes as the flat folder has them, and in five of them the parts that
-need FreeBSD's kernel and net80211 (function prototypes, net80211 members, the rate table) left out.
+after patches/freebsd-rtwn-headers.patch: their includes as the flat folder has them, and the parts that need FreeBSD's
+kernel and net80211 (function prototypes, net80211 members, the rate table) left out.
 
   Linux drivers/net/wireless/realtek/rtw88 (GPL-2.0 OR BSD-3-Clause, https://github.com/microsoft/WSL2-Linux-Kernel at
   commit a989171929be, Linux 6.18): the RTL8812BU's driver (TP-Link Archer T3U), compiled unchanged against
@@ -39,6 +39,9 @@ HEADERS = [
     "sys/dev/rtwn/rtl8188e/r88e_fw_cmd.h", "sys/dev/rtwn/rtl8188e/r88e_reg.h", "sys/dev/rtwn/rtl8188e/usb/r88eu_reg.h",
     "sys/dev/rtwn/rtl8192c/r92c_fw_cmd.h", "sys/dev/rtwn/rtl8192c/r92c_reg.h", "sys/dev/rtwn/rtl8192c/r92c_rom_defs.h",
     "sys/dev/rtwn/rtl8192c/r92c_rx_desc.h", "sys/dev/rtwn/rtl8192c/usb/r92cu_reg.h",
+    "sys/dev/rtwn/rtl8192e/r92e.h", "sys/dev/rtwn/rtl8192e/r92e_priv.h", "sys/dev/rtwn/rtl8192e/r92e_reg.h",
+    "sys/dev/rtwn/rtl8192e/r92e_rom_defs.h", "sys/dev/rtwn/rtl8192e/r92e_rom_image.h", "sys/dev/rtwn/rtl8192e/r92e_var.h",
+    "sys/dev/rtwn/rtl8192e/usb/r92eu.h", "sys/dev/rtwn/rtl8192e/usb/r92eu_reg.h",
 ]
 
 

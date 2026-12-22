@@ -188,6 +188,18 @@ def main():
                       (t3u.with_name(t3u.name + '.licence.txt'), 'rt/wifi-firmware/' + t3u.name + '.licence.txt',
                        RT + '/wifi-firmware/' + t3u.name + '.licence.txt', '644')]
             print('including', t3u, '(the Archer T3U\'s firmware)')
+        # the RTL8192EU's (TP-Link TL-WN823N v2/v3), when it is in local/wifi/ too
+        r92e = local_setup.WIFI_FIRMWARE_8192E
+        if r92e.is_file():
+            if not local_setup.wifi_firmware_ok(r92e, local_setup.WIFI_FIRMWARE_8192E_SIZE,
+                                                local_setup.WIFI_FIRMWARE_8192E_SHA256):
+                sys.exit('%s: not %d bytes, SHA-256 %s, or %s.licence.txt missing: see docs/WIRELESS-LOCAL-WIFI.md'
+                         % (r92e, local_setup.WIFI_FIRMWARE_8192E_SIZE, local_setup.WIFI_FIRMWARE_8192E_SHA256,
+                            r92e.name))
+            files += [(r92e, 'rt/wifi-firmware/' + r92e.name, RT + '/wifi-firmware/' + r92e.name, '644'),
+                      (r92e.with_name(r92e.name + '.licence.txt'), 'rt/wifi-firmware/' + r92e.name + '.licence.txt',
+                       RT + '/wifi-firmware/' + r92e.name + '.licence.txt', '644')]
+            print('including', r92e, '(the TL-WN823N v2/v3\'s firmware)')
     shim = args.built.resolve() / 'programs' / 'libnbt_a2i_shim.so' if args.built else None
     if shim and shim.is_file():
         files = list(files) + [(shim, 'slot/libnbt_a2i_shim.so', SLOT + '/libnbt_a2i_shim.so', '755')]

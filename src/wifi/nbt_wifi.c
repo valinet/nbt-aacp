@@ -1,11 +1,13 @@
 /* nbt_wifi: the access point for wireless CarPlay on a USB Wi-Fi stick (WUSB_IDS: TP-Link Archer T2U Nano, RTL8821AU;
- * Archer T3U, RTL8812BU) plugged into the NBT (docs/WIRELESS-LOCAL-WIFI.md).
+ * Archer T3U / Mercusys MA30N, RTL8812BU; TL-WN823N v2/v3, RTL8192EU) plugged into the NBT
+ * (docs/WIRELESS-LOCAL-WIFI.md).
  * SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Valentin Radu
  * (license and the section 7 permission for the head unit's libraries: NOTICE.md, "GPLv3 parts")
  *
  *   wifi_usb.c         the stick (QNX usbdi): registers, bulk pipes, plugged / unplugged
  *   rtwn/rtwn_r21au.c  the RTL8821AU, ported from FreeBSD rtwn: firmware, MAC / BB / RF, channel, beacon queue
+ *   rtwn/rtwn_r92eu.c  the RTL8192EU, ported from FreeBSD rtwn
  *   rtw88/rtw88_glue.c the RTL8812BU / RTL8822BU: Linux's rtw88, unchanged, driven as mac80211 drives it
  *   wifi_ap.c          the access point: beacons, association, WPA2-PSK (CCMP), power save
  *   wifi_dhcp.c        DHCP for the station: 192.168.105.10..99, the car is 192.168.105.1
@@ -51,23 +53,25 @@
 #include "wifi_usb.h"
 
 const struct wusb_id WUSB_IDS[] = {
-    {0x2357, 0x011e, "RTL8821AU", 0},   /* TP-Link Archer T2U Nano (FreeBSD rtwn: RTL8821AU) */
-    {0x2357, 0x012d, "RTL8812BU", 1},   /* TP-Link Archer T3U (Linux rtw88: rtw8822bu) */
-    {0x2357, 0x012e, "RTL8812BU", 1},   /* TP-Link Archer T3U Nano */
-    {0x2c4e, 0x010a, "RTL8812BU", 1},   /* Mercusys MA30N AC1300 Nano (Linux rtw88: rtw8822bu) */
-    {0, 0, 0, 0}};
+    {0x2357, 0x011e, "RTL8821AU", 0, 0},   /* TP-Link Archer T2U Nano (FreeBSD rtwn: RTL8821AU) */
+    {0x2357, 0x012d, "RTL8812BU", 1, 1},   /* TP-Link Archer T3U (Linux rtw88: rtw8822bu) */
+    {0x2357, 0x012e, "RTL8812BU", 1, 1},   /* TP-Link Archer T3U Nano */
+    {0x2c4e, 0x010a, "RTL8812BU", 1, 1},   /* Mercusys MA30N AC1300 Nano (Linux rtw88: rtw8822bu) */
+    {0x2357, 0x0109, "RTL8192EU", 0, 2},   /* TP-Link TL-WN823N v2/v3 (FreeBSD rtwn: RTL8192EU) */
+    {0, 0, 0, 0, 0}};
 /* BMW's media launcher (vdev-medialaunch) probes a USB device it does not know 2 to 3 s after it appears, with a USB
- * reset (usbd_reset_device; car 2026-12-16, three plug-ins of the T3U: in rtw88's first second of starting it). An
- * rtw88 stick is left alone till then, so that the reset does not fall into the start that loads its firmware. */
+ * reset (usbd_reset_device; car 2026-12-16, three plug-ins of the T3U: in rtw88's first second of starting it). Wait
+ * before firmware transfer for rtw88 and RTL8192EU sticks so that the reset does not interrupt initialization. */
 #define LAUNCHER_MS 5000
-/* the firmware: rtwn's, rtw88's (WUSB_IDS[].rtw88) */
+/* the firmware: rtwn's, rtw88's (WUSB_IDS[].chip) */
 #define FIRMWARE_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/wifi-firmware/"
 static const struct {
     const char* file;
     unsigned size;
     const char* sha256;
-} FIRMWARE[2] = {{"rtl8821aufw.bin", 27804u, "3655d83ca6c56ed934f86402c9e3452e4b329ec970b1b07be8c52281a4f55df3"},
-                 {"rtw8822b_fw.bin", 161240u, "a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418"}};
+} FIRMWARE[3] = {{"rtl8821aufw.bin", 27804u, "3655d83ca6c56ed934f86402c9e3452e4b329ec970b1b07be8c52281a4f55df3"},
+                 {"rtw8822b_fw.bin", 161240u, "a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418"},
+                 {"rtl8192eufw.bin", 31818u, "c6e5beeeb2a716ce417a9ede5974d0876b18ebf0368c195da8a181f6ba6d9b4b"}};
 
 static volatile int g_stop;
 static pthread_mutex_t g_log = PTHREAD_MUTEX_INITIALIZER;
@@ -128,6 +132,7 @@ static const char* mac_text(const unsigned char* m, char* b)
 static struct rtwn_softc g_sc;
 static struct wusb* g_usb;
 static int g_rtw88;   /* the stick in use is rtw88's */
+static int g_r92eu;   /* the stick in use is RTL8192EU (rtwn_r92eu) */
 
 static void chip_log(const char* who, const char* fmt, va_list a)
 {
@@ -341,7 +346,10 @@ static void ap_event(void* ctx, int ev, const unsigned char mac[6], unsigned arg
         if (g_rtw88)
             rtw88_nbt_sta(&g_ap.sta, 1);   /* mac80211's sta_add: rate adaptation, media status */
         else
-            rtwn_r21au_media_status(&g_sc, 2, 1);   /* rtwn_newassoc(): the firmware's MSR report for its macid */
+            if (g_r92eu)
+                rtwn_r92eu_media_status(&g_sc, 2, 1);
+            else
+                rtwn_r21au_media_status(&g_sc, 2, 1);   /* rtwn_newassoc(): the firmware's MSR report for its macid */
     } else if (ev == AP_CONNECTED) {
         say("wifi: station %s joined, handshake done", mac_text(mac, m));
         pthread_mutex_lock(&g_link_m);
@@ -358,7 +366,10 @@ static void ap_event(void* ctx, int ev, const unsigned char mac[6], unsigned arg
         if (g_rtw88)
             rtw88_nbt_sta(&g_ap.sta, 0);
         else if (!g_sc.gone)
-            rtwn_r21au_media_status(&g_sc, 2, 0);   /* rtwn_node_free() */
+            if (g_r92eu)
+                rtwn_r92eu_media_status(&g_sc, 2, 0);
+            else
+                rtwn_r21au_media_status(&g_sc, 2, 0);   /* rtwn_node_free() */
         memcpy(b, mac, 6);
         b[6] = (unsigned char)(arg >> 8);
         b[7] = (unsigned char)arg;
@@ -394,7 +405,9 @@ static int push_beacon(void)
     g_beacon_dirty = 0;
     pthread_mutex_unlock(&g_ap_m);
     if (n && (g_rtw88 ? rtw88_nbt_beacon(b, n)
-                      : rtwn_r21au_beacon(&g_sc, b, (int)n, g_chan.ic_flags & IEEE80211_CHAN_5GHZ ? 1 : 0))) {
+                      : (g_r92eu ? rtwn_r92eu_beacon(&g_sc, b, (int)n)
+                                 : rtwn_r21au_beacon(&g_sc, b, (int)n,
+                                                     g_chan.ic_flags & IEEE80211_CHAN_5GHZ ? 1 : 0)))) {
         say("wifi: the beacon could not be put into the chip");
         g_beacon_dirty = 1;   /* again in 200 ms (run) */
         return -1;
@@ -406,6 +419,8 @@ static void beacon_enable(int on)
 {
     if (g_rtw88)
         rtw88_nbt_beacon_enable(on);
+    else if (g_r92eu)
+        rtwn_r92eu_beacon_enable(&g_sc, on);
     else
         rtwn_r21au_beacon_enable(&g_sc, on);
 }
@@ -688,16 +703,22 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
     g_beacon_dirty = 0;
     g_beacons_off_until = 0;
     g_rx_transfers = g_rx_frames = g_rx_c2h = 0;
+    unsigned channel = conf->channel;
     g_rtw88 = id->rtw88;
+    g_r92eu = (id->chip == 2);
+    if (g_r92eu && channel > 14) {
+        channel = 6;
+        say("wifi: %s is 2.4 GHz only, using channel %u instead of %u", id->name, channel, conf->channel);
+    }
     g_usb = wusb_open();
     if (!g_usb)
         return -1;
     memset(&g_chan, 0, sizeof(g_chan));
-    g_chan.ic_ieee = (uint8_t)conf->channel;
-    g_chan.ic_flags = conf->channel > 14 ? IEEE80211_CHAN_5GHZ : IEEE80211_CHAN_2GHZ;
-    g_chan.ic_freq = (uint16_t)(conf->channel > 14 ? 5000 + 5 * conf->channel : 2407 + 5 * conf->channel);
+    g_chan.ic_ieee = (uint8_t)channel;
+    g_chan.ic_flags = channel > 14 ? IEEE80211_CHAN_5GHZ : IEEE80211_CHAN_2GHZ;
+    g_chan.ic_freq = (uint16_t)(channel > 14 ? 5000 + 5 * channel : 2407 + 5 * channel);
     if (g_rtw88) {
-        rc = rtw88_nbt_start(g_usb, fw, fw_size, conf->channel, conf->country, mac);
+        rc = rtw88_nbt_start(g_usb, fw, fw_size, channel, conf->country, mac);
         if (rc) {
             say("wifi: the chip's start failed (%d)", rc);
             goto out;
@@ -707,13 +728,13 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
         g_sc.fw_data = fw;
         g_sc.fw_size = fw_size;
         g_sc.ntx = (int)wusb_nout(g_usb);
-        rc = rtwn_r21au_attach(&g_sc);
+        rc = g_r92eu ? rtwn_r92eu_attach(&g_sc) : rtwn_r21au_attach(&g_sc);
         if (rc) {
             say("wifi: the chip did not answer (%d)", rc);
             goto out;
         }
         memcpy(mac, g_sc.sc_ic.ic_macaddr, 6);
-        rc = rtwn_r21au_init(&g_sc, &g_chan);
+        rc = g_r92eu ? rtwn_r92eu_init(&g_sc, &g_chan) : rtwn_r21au_init(&g_sc, &g_chan);
         if (rc) {
             say("wifi: the chip's start failed (%d)", rc);
             goto out;
@@ -722,17 +743,17 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
     }
     say("wifi %04x:%04x %s, MAC %s, %u bulk-out pipes", id->vendor, id->product, id->name, mac_text(mac, m),
         wusb_nout(g_usb));
-    say("wifi: radio on, channel %u (%u MHz) set; receiving", conf->channel, (unsigned)g_chan.ic_freq);
+    say("wifi: radio on, channel %u (%u MHz) set; receiving", channel, (unsigned)g_chan.ic_freq);
     memset(&cfg, 0, sizeof(cfg));
     snprintf(cfg.ssid, sizeof(cfg.ssid), "%s", conf->ssid);
     snprintf(cfg.passphrase, sizeof(cfg.passphrase), "%s", conf->passphrase);
     snprintf(cfg.country, sizeof(cfg.country), "%s", conf->country);
-    cfg.channel = conf->channel;
+    cfg.channel = channel;
     memcpy(cfg.bssid, mac, 6);
     cfg.beacon_tu = 100;
     if (g_rtw88) {
         cfg.ht_2ss = 1;
-        if (conf->channel == 36)
+        if (channel == 36)
             cfg.ht_40 = 1;
     }
     memset(&io, 0, sizeof(io));
@@ -751,7 +772,9 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
     }
     dhcp_init(&g_dhcp, cfg.bssid, (const unsigned char*)"\xc0\xa8\x69\x01", (const unsigned char*)"\xff\xff\xff\x00",
               10, 99, 3600);
-    rc = g_rtw88 ? 0 : rtwn_r21au_run_ap(&g_sc, cfg.bssid, 100);   /* rtw88's: with the first beacon */
+    rc = g_rtw88 ? 0
+                 : (g_r92eu ? rtwn_r92eu_run_ap(&g_sc, cfg.bssid, 100)
+                            : rtwn_r21au_run_ap(&g_sc, cfg.bssid, 100));   /* rtw88's: with the first beacon */
     if (rc) {
         say("wifi: access point mode could not be set (%d)", rc);
         goto out;
@@ -849,7 +872,10 @@ out:
     if (g_rtw88)
         rtw88_nbt_stop();
     else {
-        rtwn_r21au_stop(&g_sc);
+        if (g_r92eu)
+            rtwn_r92eu_stop(&g_sc);
+        else
+            rtwn_r21au_stop(&g_sc);
         free(g_sc.sc_priv);
         g_sc.sc_priv = 0;
     }
@@ -974,8 +1000,8 @@ int main(int argc, char** argv)
     const char* fw_path = 0;
     struct wifi_conf conf;
     char err[200];
-    unsigned char* fw[2] = {0, 0};
-    unsigned fw_size[2] = {0, 0};
+    unsigned char* fw[3] = {0, 0, 0};
+    unsigned fw_size[3] = {0, 0, 0};
     int i, probe = 0, waiting_said = 0, exit_code = 0;
     long long seen = 0;   /* when the stick was found */
     pthread_t lt;
@@ -1067,19 +1093,19 @@ int main(int argc, char** argv)
         waiting_said = 0;
         if (!seen) {
             seen = ms_now();
-            if (id->rtw88)
+            if (id->rtw88 || id->chip == 2)
                 say("wifi: %s found, started in %d s (after BMW's media launcher has reset it)", id->name,
                     LAUNCHER_MS / 1000);
         }
-        if (!fw[id->rtw88] && !(fw[id->rtw88] = load_firmware(fw_path, id->rtw88, &fw_size[id->rtw88])))
+        if (!fw[id->chip] && !(fw[id->chip] = load_firmware(fw_path, id->chip, &fw_size[id->chip])))
             return 1;
-        if (id->rtw88 && ms_now() - seen < LAUNCHER_MS) {
+        if ((id->rtw88 || id->chip == 2) && ms_now() - seen < LAUNCHER_MS) {
             usleep(100000);
             continue;
         }
         {
             int need_exit = 0;
-            const int rrc = run(&conf, fw[id->rtw88], fw_size[id->rtw88], id, &need_exit);
+            const int rrc = run(&conf, fw[id->chip], fw_size[id->chip], id, &need_exit);
             if (need_exit && !g_stop) {
                 say("wifi: exiting so the USB stack starts fresh on the next run");
                 exit_code = 1;

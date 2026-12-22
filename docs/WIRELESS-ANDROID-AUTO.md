@@ -4,7 +4,7 @@
 > This is an early car-tested prototype proving end-to-end Wireless Android Auto over `nbt_wifi` + `lwIP` without a bridge board. In this test phase it is opt-in (Settings > Wireless > **Android Auto instead of CarPlay**, the flag `wifi-aa`).
 > A phone paired with the car over Bluetooth starts it by itself: it gets the Wi-Fi network over Bluetooth RFCOMM (`4de17a00-52cb-11e6-bdf4-0800200c9a66`, section 3; BainHAMMER's, PR 181, car-tested on his 2014 F34 with a Pixel 8). Android Auto's *Start head unit server* option still works too.
 
-This branch adds native **Wireless Android Auto** over `nbt_wifi`'s 5 GHz access point and `lwIP` (`oneplus_native --wireless-local`), along with a critical QNX 6.5 `rtw88` fix and Wi-Fi throughput improvements.
+This branch adds native **Wireless Android Auto** over `nbt_wifi`'s Wi-Fi access point and `lwIP` (`oneplus_native --wireless-local`), along with a critical QNX 6.5 `rtw88` fix and Wi-Fi throughput improvements.
 
 > Developed with the help of AI and car-tested on a **BMW F11 (NBT)** with a **Mercusys MA30N AC1300 Nano** (`2c4e:010a`, Realtek `RTL8812BU`).
 
@@ -40,7 +40,7 @@ This branch adds native **Wireless Android Auto** over `nbt_wifi`'s 5 GHz access
 
 Wireless Android Auto is **opt-in** so existing Wireless CarPlay behaviour is untouched when the flag is absent.
 
-1. Plug a supported USB Wi-Fi stick (`2357:011e`, `2357:012d`, or `2c4e:010a`) into the NBT USB port.
+1. Plug a supported USB Wi-Fi stick (`2357:011e`, `2357:012d`, `2357:012e`, `2c4e:010a`, or `2357:0109`) into the NBT USB port.
 2. Tick Settings > Wireless > **Android Auto instead of CarPlay** in iDrive (it writes the flag file
    `/var/opt/hmi/data/rw/NbtAndroidAutoRT/wifi-aa`; by hand: `echo 1 >` that file), then write the Wi-Fi config on the head unit:
    ```sh
@@ -54,6 +54,9 @@ Wireless Android Auto is **opt-in** so existing Wireless CarPlay behaviour is un
    - Do not set a simple password: the car takes any phone's certificate, so over Wi-Fi the password is what keeps others out. Over Bluetooth
      the password goes to the phone that asks for the service; whether WICOME passes that request only from paired phones is not checked yet.
 4. Open the Android Auto page in iDrive.
+
+The TL-WN823N v2/v3 (`2357:0109`, RTL8192EU) is 2.4 GHz-only and uses channel 6 when configured for channel 36 or
+`auto`. Its QNX build and hardware test are still pending; see [the adapter support section](WIRELESS-LOCAL-WIFI.md#what-it-needs).
 
 ---
 

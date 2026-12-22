@@ -12,14 +12,15 @@ with a phone on the cable or the board, and the setup over the cable.
 Since 2026-12-17 it also **works in the car without a stick**, over the head unit's own Wi-Fi module
 ([below](#without-a-stick-the-head-units-own-wi-fi-module)).
 
-No board: a USB Wi-Fi stick plugged into the NBT's USB port makes the 5 GHz access point; the car's own Bluetooth (the
+No board: a USB Wi-Fi stick plugged into the NBT's USB port makes the access point; depending on the stick it is 2.4 or
+5 GHz. The car's own Bluetooth (the
 iPhone is paired with the car as usual) carries iAP2. Everything else is the same `nbt_carplay` as with the cable and
 the bridge board ([WIRELESS-BRIDGE.md](WIRELESS-BRIDGE.md)): iAP2 with the car's Apple authentication chip, the
 AirPlay receiver, picture, sound, controller.
 
 ```
 iPhone --car's Bluetooth (iAP2, /dev/IAP1)--> nbt_carplay --wireless-local
-iPhone --Wi-Fi 5 GHz (WPA2)--> stick --USB--> nbt_wifi --socket (Ethernet frames)--> nbt_carplay's lwIP
+iPhone --Wi-Fi (WPA2)--> stick --USB--> nbt_wifi --socket (Ethernet frames)--> nbt_carplay's lwIP
 ```
 
 ## What it needs
@@ -41,7 +42,13 @@ pinned commit (`scripts/wifi_deps.py`) and `src/wifi/rtw88/` gives it what it ta
 register writes match Linux's for the same stick ([Tests](#tests)); an iPhone joined it there with WPA2 and got its
 DHCP address (protected frames come up from the chip with no keys in it and are decrypted in software, as with the T2U).
 Not tried yet: power save, throughput. On a PC it also runs on a USB 2 port (480 Mbit/s, as the car's).
-`nbt_wifi` looks for these two IDs (`WUSB_IDS` in `nbt_wifi.c`).
+
+**The TP-Link TL-WN823N v2/v3 (USB ID 2357:0109, RTL8192EU) is experimental.** It uses the FreeBSD rtwn(4) port
+(`src/wifi/rtwn/`), is limited to 2.4 GHz, and selects channel 6 when configured for channel 36 or `auto`. Its QNX build
+and car test are pending.
+
+`nbt_wifi` recognizes five USB IDs (`WUSB_IDS` in `nbt_wifi.c`): TP-Link 2357:011e, 2357:012d, 2357:012e, and
+2357:0109, plus Mercusys 2c4e:010a.
 
 **The head unit coding `BTAS_IAP` = `aktiv` (iAP over Bluetooth).** Without it the car never opens the iPhone's iAP
 channel over Bluetooth: no `/dev/IAP1`, and carplay-N.log stays at `bt: /dev/IAP1 not open`. The order option 6NR
@@ -244,7 +251,7 @@ The head unit's own Bluetooth address (iAP2's Bluetooth transport component) com
 
 Realtek's firmware binaries and their licence texts are **not in the repository**. `scripts/local_setup.py`
 (`fetch_wifi_firmware()`, called automatically by `scripts/build_all.py` and `installer/make_payload.py`) downloads
-both into `local\wifi\` once from pinned upstream commits and checks their size and SHA-256:
+the firmware and licence files into `local\wifi\` once from pinned upstream commits and checks their size and SHA-256:
 
 - **RTL8821AU (Archer T2U Nano):** `rtl8821aufw.bin` (27804 bytes, SHA-256
   `3655d83ca6c56ed934f86402c9e3452e4b329ec970b1b07be8c52281a4f55df3`, header version 0x16) decoded from FreeBSD's
@@ -254,6 +261,10 @@ both into `local\wifi\` once from pinned upstream commits and checks their size 
   `a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418`, "30.20.0") from `linux-firmware`
   (`rtw88/rtw8822b_fw.bin` at commit `6d3be873e5c1`), with `LICENSES/LICENCE.rtlwifi-firmware.txt` as
   `rtw8822b_fw.bin.licence.txt`.
+- **RTL8192EU (TL-WN823N v2/v3):** `rtl8192eufw.bin` (31818 bytes, SHA-256
+  `c6e5beeeb2a716ce417a9ede5974d0876b18ebf0368c195da8a181f6ba6d9b4b`) decoded from FreeBSD's
+  `sys/contrib/dev/rtwn/rtwn-rtl8192eufw.fw.uu` at commit `c87fbaa73f68`, with the same FreeBSD `LICENSE` as
+  `rtl8192eufw.bin.licence.txt`.
 
 `installer\make_payload.py` puts them, unmodified, into the package: `NbtAndroidAutoRT/wifi-firmware/`; if offline on a
 fresh clone without `local\wifi\`, `make_payload.py` leaves `nbt_wifi` and `nbt_iapgate` out instead of failing.
@@ -271,7 +282,8 @@ netmask), `WL_LINK_DOWN` (reason), `WL_FRAME_TO_STACK` (an Ethernet frame from t
 
 ## The radio
 
-Channel 36 (5180 MHz) by default, 20 MHz, 802.11a + HT (MCS 0..7, short GI), WMM. Beacons every 100 TU, DTIM 1.
+Channel 36 (5180 MHz) by default, 20 MHz, 802.11a + HT (MCS 0..7, short GI), WMM. The WN823N is 2.4 GHz-only and
+uses channel 6 when the config requests channel 36 or `auto`. Beacons every 100 TU, DTIM 1.
 With the T3U, rtw88 and its firmware do what Linux does with the same stick: Tx power from the stick's calibration
 within the country's limits, the firmware's rate adaptation for frames to the iPhone, the access point's own EDCA as
 hostapd's defaults; the rest of this section is the T2U's.
