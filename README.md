@@ -210,6 +210,8 @@ How to get there:
 | Color scheme | Light or dark maps. Automatic follows the headlights. | Automatic |
 | Trip / Vehicle overlay position | Which side the trip box sits on. | Right |
 | Audio source \* | Which of the car's sources plays the phone's sound: F3 (Online Entertainment) or F6. Try F6 only if CarPlay / Android Auto plays no music in your car (see [Troubleshooting](#troubleshooting)). | F3 |
+| Head-up display arrow \* | The arrow of the phone's navigation in a 6WA's head-up display: Off, HUD and cluster (the arrow is drawn for both), or HUD only (for cars that show two arrows, such as the F36). See [docs/CLUSTER-GUIDANCE.md](docs/CLUSTER-GUIDANCE.md). | Off |
+| HUD arrow size \* / HUD arrow height \* | The size (30–90 %) and height of the HUD arrow, for a HUD that cuts it off. | 63 % / 0 |
 | Forward to CarPlay / Android Auto | While a phone is connected, <kbd>MEDIA</kbd>, <kbd>TEL</kbd> or <kbd>NAV</kbd> open the phone's music, phone or navigation app instead of iDrive's. <kbd>TEL</kbd> only when no phone is connected to iDrive over Bluetooth. | None |
 | Logging > Enable persistent logging \* | Keeps the logs after a restart, for bug reports (up to 20 MB). | Off |
 | Resume playback when connected | When the phone connects, the car switches to its sound and starts playing. | On |

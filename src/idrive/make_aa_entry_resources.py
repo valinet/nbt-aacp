@@ -109,6 +109,12 @@ GERMAN = {
     193: 'Audioquelle *: F6 (wie 2026.12.04)',
     194: 'Audioquelle',
     195: 'CarPlay / Android Auto als Quelle abspielen',
+    # the head-up display arrow (Advanced, page 58, 2026-12-23): the row by the choice, the page's title and question
+    196: 'Pfeil im Head-up-Display *: Aus',
+    197: 'Pfeil im Head-up-Display *: HUD und Kombi',
+    198: 'Pfeil im Head-up-Display *: Nur HUD',
+    199: 'Pfeil im Head-up-Display',
+    200: 'Pfeil der Telefon-Navigation im HUD',
     # About (Settings, user 2026-12-06)
     144: 'Info',
     145: 'NBT AACP, CarPlay und Android Auto fuer BMW NBT',
@@ -214,6 +220,11 @@ ENGLISH = {
     193: 'Audio source *: F6 (as in 2026.12.04)',
     194: 'Audio source',
     195: 'Play CarPlay / Android Auto sound as source',
+    196: 'Head-up display arrow *: Off',
+    197: 'Head-up display arrow *: HUD and cluster',
+    198: 'Head-up display arrow *: HUD only',
+    199: 'Head-up display arrow',
+    200: "Arrow of the phone's navigation in the HUD",
     # About (Settings, user 2026-12-06; 145..148 the user's words, 2026-12-07)
     144: 'About',
     145: 'NBT AACP, CarPlay and Android Auto for BMW NBT',
@@ -253,6 +264,18 @@ for texts, prefix in ((ENGLISH, 'Audio gain'), (GERMAN, 'Lautstaerke')):
     for i in range(17):
         db = -24 + 3 * i
         texts[GAIN_FIRST + i] = '%s: %s dB' % (prefix, '0' if db == 0 else '%+d' % db)
+# The head-up display arrow's gauges (Advanced, 2026-12-23): its size, 30 .. 90 % in 3 % steps (texts 201 .. 221,
+# 212 = 63 %, nbt_cluster's default), and its height, -10 .. +20 up in steps of 2 (texts 222 .. 237, 227 = 0)
+# (aa_entry_plugin.cpp kHudScale, kHudHeight: FIRST + step)
+HUD_SCALE_FIRST = 201
+HUD_HEIGHT_FIRST = 222
+for texts, size, height in ((ENGLISH, 'HUD arrow size *: %d %%', 'HUD arrow height *: %s'),
+                            (GERMAN, 'HUD-Pfeil Groesse *: %d %%', 'HUD-Pfeil Hoehe *: %s')):
+    for i in range(21):
+        texts[HUD_SCALE_FIRST + i] = size % (30 + 3 * i)
+    for i in range(16):
+        up = -10 + 2 * i
+        texts[HUD_HEIGHT_FIRST + i] = height % ('0' if up == 0 else '%+d' % up)
 # The status lines once more for the full-screen page (state 13, iDrive's TerminalUI type; user 2026-12-04): there an
 # element of iDrive's covers the line's start, so these copies start with HOLD_PAD spaces. Ids HOLD_FIRST.. in the
 # order of HOLD_STATUS; the plugin maps them the same way (aa_entry_plugin.cpp, kHoldPadFirst).

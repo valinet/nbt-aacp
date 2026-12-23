@@ -170,7 +170,9 @@ unsigned holdText(unsigned text) {
 //       Automatic / Day / Night (page 49, color-scheme "day" / "night"), Trip / Vehicle overlay position: Right / Left (page 51,
 //       decoder.altoverlay "left": nbt_decoder's trip box on that side, clear of the phone's navigation bar; a checkbox
 //       until 2026-12-06), Audio source *: F3 (Online Entertainment) / F6 (page 57, audio-source "f6", native_service;
-//       2026-12-13, see kAudioSourceChoice), [ ] Always mute audio when announcing navigation (prompts-mute: prompts always go over b8,
+//       2026-12-13, see kAudioSourceChoice), Head-up display arrow *: Off / HUD and cluster / HUD only (page 58,
+//       hud-arrow "hud" / "only", boot.sh -> nbt_cluster; 2026-12-23, see kHudArrow), HUD arrow size * and HUD arrow
+//       height * (gauges, hud-scale / hud-height, boot.sh), [ ] Always mute audio when announcing navigation (prompts-mute: prompts always go over b8,
 //       muting CarPlay / Android Auto music instead of mixing and ducking it), [ ] Use large Trip / Vehicle overlay (decoder.panelsize "full"),
 //       [x] Use entire display width * (no split800), [ ] Decode picture from device in software * (decoder.sw),
 //       [ ] Limit display rate to 30 FPS * (decoder.30fps: the phone is asked for 30 fps), [ ] Show frame rate overlay
@@ -321,13 +323,20 @@ const char* const kSideValues[]={"auto","left","right"};                        
 const char* const kSchemeValues[]={"auto","day","night"};                           // patch 57: night mode
 const char* const kOverlayValues[]={"right","left"};                                // nbt_decoder: the trip box
 const char* const kAudioSourceValues[]={"f3","f6"};                                 // native_service (audio_source_f6)
+const char* const kHudArrowValues[]={"off","hud","only"};                           // boot.sh -> nbt_cluster (kHudArrow)
 const Choice kChoices[]={{"open-on-connect","Open when connected",3,1,917,920,912,81,kOpenValues},
                          {"drive-side","Driver side",3,0,968,971,963,93,kSideValues},
                          {"color-scheme","Color scheme",3,0,981,984,976,96,kSchemeValues},
                          {"decoder.altoverlay","Trip / Vehicle overlay",2,0,1018,1020,1013,140,kOverlayValues},
-                         {"audio-source","Audio source",2,0,1126,1128,1120,192,kAudioSourceValues}};
+                         {"audio-source","Audio source",2,0,1126,1128,1120,192,kAudioSourceValues},
+                         {"hud-arrow","Head-up display arrow",3,0,1139,1142,1132,196,kHudArrowValues}};
 const int kChoiceCount=sizeof(kChoices)/sizeof(kChoices[0]);
-const int kChoiceSlots=3+3+3+2+2;
+const int kChoiceSlots=3+3+3+2+2+3;
+// "Head-up display arrow" (Advanced, 2026-12-23; page 58): the arrow of the phone's navigation in a 6WA's head-up
+// display. Off (the default, no file), HUD and cluster ("hud": nbt_cluster --6wa-hud, the arrow scaled into the HUD's
+// buffers 0x07/0x08 as well as the cluster's 0x05/0x06), HUD only ("only": --6wa-hud --6wa-hud-only, for cars whose
+// display shows both pairs, F36: one arrow instead of two). boot.sh reads it when it starts nbt_cluster (so: *).
+// The files hud-6wa / hud-6wa-only made over SSH still work as before.
 // "Audio source" (Advanced, 2026-12-13; page 57): F3 (iDrive's Online Entertainment 1, input_multich_0, the default)
 // or F6 (input_stereo_1, as until 2026-12-06), so a car without sound on F3 can try F6. native_service reads the
 // package file audio-source once at its start (so: * after a reboot). With F6 this plugin leaves Multimedia's Online
@@ -357,6 +366,21 @@ const unsigned kDpiAction=1105, kDpiModel=1107;
 const int kDpiMin=100, kDpiStep=10;
 const char* const kDpiBoot="/fs/ram3/nbt-aa-dpi-boot";
 const char* const kReconnectFile="/fs/ram3/nbt-aa-reconnect";   // native_service: end the session, connect again
+// The HUD arrow's size and height (Advanced, 2026-12-23): gauges as Android Auto DPI's, committed on their raAction,
+// read by boot.sh at nbt_cluster's start (*), no live preview. Size: 30 .. 90 % in 3 % steps (raGaugeModel 1147, raAction
+// 1146, text model 1148, texts 201 .. 221), 63 % = no file (nbt_cluster's default scale 0.63); package file hud-scale in
+// percent, boot.sh passes "0.<percent>". Height: -10 .. +20 in steps of 2 up from nbt_cluster's centre y 51 (raGaugeModel
+// 1151, raAction 1150, text model 1152, texts 222 .. 237), 0 = no file; package file hud-height, boot.sh passes y 51 - it.
+// (F36: the HUD shows down to about y 58, so a smaller arrow, a bit higher.)
+const char* const kHudScaleValues[]={"30","33","36","39","42","45","48","51","54","57","60","63","66","69","72","75",
+                                     "78","81","84","87","90"};
+const Choice kHudScale={"hud-scale","HUD arrow size",21,11,0,0,1148,201,kHudScaleValues};
+const unsigned kHudScaleAction=1146, kHudScaleModel=1147;
+const int kHudScaleMin=30, kHudScaleStep=3;
+const char* const kHudHeightValues[]={"-10","-8","-6","-4","-2","0","2","4","6","8","10","12","14","16","18","20"};
+const Choice kHudHeight={"hud-height","HUD arrow height",16,5,0,0,1152,222,kHudHeightValues};
+const unsigned kHudHeightAction=1150, kHudHeightModel=1151;
+const int kHudHeightMin=-10, kHudHeightStep=2;
 // a gauge's value to its step: clamped to the gauge, then the nearest step
 int gaugeStep(int v,int min,int step,int n) {
     const int max=min+(n-1)*step;
@@ -924,6 +948,7 @@ public:
     int shownChoice[kChoiceCount];
     int shownGain;   // the Audio gain gauge's step as last set (-1: not yet)
     int shownDpi;    // the Android Auto DPI gauge's step as last set (-1: not yet)
+    int shownHudScale, shownHudHeight;   // the HUD arrow's gauges, as shownDpi
     unsigned shownRedirectText; int shownFavEnabled;
     bmw::PluginApp* app;
     bool stopping, polling, running;
@@ -947,7 +972,7 @@ public:
         for(int i=0;i<kBoxCount;++i){shownBox[i]=-1;boxSlots[i].e=this;boxSlots[i].i=i;}
         int k=0;
         for(int c=0;c<kChoiceCount;++c){shownChoice[c]=-1;for(int i=0;i<kChoices[c].n;++i,++k){choiceSlots[k].e=this;choiceSlots[k].c=c;choiceSlots[k].i=i;}}
-        shownRedirectText=0;shownFavEnabled=-1;shownGain=-1;shownDpi=-1;
+        shownRedirectText=0;shownFavEnabled=-1;shownGain=-1;shownDpi=-1;shownHudScale=shownHudHeight=-1;
     }
     bool holdFocused() const { return focusMask!=0; }
     bool holdVisible() const { return visibleMask!=0; }
@@ -989,7 +1014,7 @@ public:
             shownListenText=shownRedirectText=0;shownListen=shownListenEnabled=shownFavEnabled=-1;
             for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;
             for(int c=0;c<kChoiceCount;++c)shownChoice[c]=-1;
-            shownGain=shownDpi=-1;
+            shownGain=shownDpi=shownHudScale=shownHudHeight=-1;
         }
         const unsigned lt=g_phoneKind==2?kTxtListenCarPlay:g_phoneKind==1?kTxtListenAndroid:kTxtListenAny;
         if(lt!=shownListenText){bmw::TextID tl(lt);app->updateModel(kListenTextModel,tl);shownListenText=lt;}
@@ -1020,6 +1045,20 @@ public:
                 app->updateModel(kDpiModel,kDpiMin+v*kDpiStep);
                 bmw::TextID td(kDpi.firstText+v);app->updateModel(kDpi.rowModel,td);
                 shownDpi=v;
+            }
+        }
+        {   // the HUD arrow's size and height: the gauges' values and texts
+            const int vs=choiceGet(kHudScale);
+            if(vs!=shownHudScale){
+                app->updateModel(kHudScaleModel,kHudScaleMin+vs*kHudScaleStep);
+                bmw::TextID ts(kHudScale.firstText+vs);app->updateModel(kHudScale.rowModel,ts);
+                shownHudScale=vs;
+            }
+            const int vh=choiceGet(kHudHeight);
+            if(vh!=shownHudHeight){
+                app->updateModel(kHudHeightModel,kHudHeightMin+vh*kHudHeightStep);
+                bmw::TextID th(kHudHeight.firstText+vh);app->updateModel(kHudHeight.rowModel,th);
+                shownHudHeight=vh;
             }
         }
         const int favEn=flagSet(kFlagBtOn)?0:1;   // "Show Favourites before Recents": the CarPlay-only call mode only
@@ -1274,6 +1313,25 @@ public:
         if(i!=before)e->reconnectForDpi(kDpiMin+i*kDpiStep);
         return true;
     }
+    // the HUD arrow's size and height gauges (see kHudScale): the step in the package, for nbt_cluster's next start
+    static bool hudScaleAction(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        int v;
+        if(!gaugeValue(p,"HUD arrow size gauge, %",&v))return true;
+        choiceSet(kHudScale,gaugeStep(v,kHudScaleMin,kHudScaleStep,kHudScale.n));
+        e->shownHudScale=-1;
+        e->showModels(false);
+        return true;
+    }
+    static bool hudHeightAction(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        int v;
+        if(!gaugeValue(p,"HUD arrow height gauge, up",&v))return true;
+        choiceSet(kHudHeight,gaugeStep(v,kHudHeightMin,kHudHeightStep,kHudHeight.n));
+        e->shownHudHeight=-1;
+        e->showModels(false);
+        return true;
+    }
     // Android Auto's DPI changed (the gauge, Reset): during an Android Auto session native_service connects the phone
     // again, which takes the DPI then (see kDpi); otherwise the next session takes it
     void reconnectForDpi(int dpi) {
@@ -1314,6 +1372,8 @@ public:
         for(int c=0;c<kChoiceCount;++c){pkgPath(kChoices[c].file,path,sizeof(path));unlink(path);}
         pkgPath(kGain.file,path,sizeof(path));unlink(path);
         unlink(kGainLive);
+        pkgPath(kHudScale.file,path,sizeof(path));unlink(path);
+        pkgPath(kHudHeight.file,path,sizeof(path));unlink(path);
         const Choice dpi=dpiChoice();
         const int dpiBefore=choiceGet(dpi);
         pkgPath(kDpi.file,path,sizeof(path));unlink(path);
@@ -3107,6 +3167,10 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kGainChangeAction,onGainChange);
     bmw::ActionDelegate onDpi={&entry,&Entry::dpiAction};
     app->addHandler(kDpiAction,onDpi);
+    bmw::ActionDelegate onHudScale={&entry,&Entry::hudScaleAction};
+    app->addHandler(kHudScaleAction,onHudScale);
+    bmw::ActionDelegate onHudHeight={&entry,&Entry::hudHeightAction};
+    app->addHandler(kHudHeightAction,onHudHeight);
     bmw::ActionDelegate onAbout={&entry,&Entry::aboutFocus};
     app->addHandler(kAboutState,kFocus,onAbout);
     bmw::ActionDelegate onSlotNo={&entry,&Entry::slotNo};

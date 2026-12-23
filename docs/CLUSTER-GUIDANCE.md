@@ -11,6 +11,7 @@ in [CLUSTER-LISTS.md](CLUSTER-LISTS.md).
 | **6WB** cluster (the whole cluster is one display) | Arrow or roundabout with its exits, street, distance, a bar that counts down the last 300 m, the lane row, the road number as a sign (A blue, B yellow) | On by itself | F10, F07 |
 | **6WA** cluster (a display between the dials) | Arrow or roundabout, distance and unit. The 6WA has no place for a street, lanes or a bar | On by itself | F10, F31 |
 | **Head-up display with a 6WA**, F10 / F31 | The arrow. With iDrive's "HUD navigation" setting on it is in the HUD, off in the cluster, like BMW's own navigation | `hud-6wa` (below) | F31, F10 |
+| **Head-up display with a 6WA**, F36 | Two arrows on whichever display iDrive's "HUD navigation" setting picks: that display shows both the cluster's arrow (full size, cut off at the bottom in the HUD) and the HUD's. `hud-6wa` plus `hud-6wa-only` leaves only the HUD's | `hud-6wa` + `hud-6wa-only` (not in a release yet) | F36 (two arrows seen; the fix not driven yet) |
 | **Head-up display with a 6WA**, F15 / F11 | Only every second arrow, no texts: this HUD takes the arrow from other buffers | Not in a release yet: [#10](https://github.com/valinet/nbt-aacp/pull/10) is being tested | - |
 | **Head-up display with a 6WB** | Nothing yet | - | - |
 
@@ -54,6 +55,11 @@ area's size, or not at all. If the line is wrong for your car, decide it yoursel
 
 ## Options
 
+**Settings > Advanced** (not in a release yet): **Head-up display arrow \***: Off / HUD and cluster / HUD only, and
+**HUD arrow size \*** (30–90 %, default 63 %) and **HUD arrow height \*** (−10 … +20 up, default 0). They write the
+files `hud-arrow` (`hud` / `only`), `hud-scale` and `hud-height`, and take effect after a reboot. Size and height win
+over a geometry line in `hud-6wa`. For an F36 whose HUD cuts the arrow at about y 58: HUD only, 42 %, +8.
+
 Files in `/var/opt/hmi/data/rw/NbtAndroidAutoRT/`, read at the start of the service. Create one over SSH with `touch`,
 remove it with `rm`, then restart the head unit.
 
@@ -63,6 +69,7 @@ remove it with `rm`, then restart the head unit.
 | `cluster-6wb` | The cluster is a 6WB, don't ask |
 | `cluster-off` | No turn-by-turn in the cluster or the HUD (the cluster's call and track lists stay) |
 | `hud-6wa` | 6WA with a head-up display: the arrow is also drawn into the HUD. One line `0.63,60,51` in the file (scale, centre x, centre y) sizes and moves it; empty means those values |
+| `hud-6wa-only` | With `hud-6wa`: only the HUD's arrow is drawn, the cluster's buffers stay empty. For cars whose display shows both (two arrows, as on an F36). With iDrive's "HUD navigation" off the cluster then shows the smaller HUD arrow |
 
 ## Reporting a problem
 

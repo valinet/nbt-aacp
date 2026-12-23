@@ -42,6 +42,15 @@
       <hmiAction id="1119" target="57"/>
       <raAction id="1126"/>
       <raAction id="1127"/>
+      <!-- "Head-up display arrow" (Advanced, 2026-12-23): page 58, Off / HUD and cluster / HUD only, package file
+           hud-arrow "hud" / "only" (boot.sh: nbt_cluster's 6wa-hud and 6wa-hud-only options); two gauges for the HUD
+           arrow's size and height, package files hud-scale and hud-height (boot.sh: its hud option). After a reboot. -->
+      <hmiAction id="1131" target="58"/>
+      <raAction id="1139"/>
+      <raAction id="1140"/>
+      <raAction id="1141"/>
+      <raAction id="1146"/>
+      <raAction id="1150"/>
       <raAction id="1018"/>
       <raAction id="1019"/>
       <!-- "Prefer rounded corners" (Advanced, 2026-12-03): off by default (square corners), flag carplay.rounded, read
@@ -180,6 +189,16 @@
       <textIdModel id="1120" textId="192" preinst="false"/>
       <textIdModel id="1121" textId="194" preinst="false"/>
       <textIdModel id="1122" textId="195" preinst="false"/>
+      <!-- "Head-up display arrow": the row by the choice (196 .. 198, plugin), page 58's title and grey question -->
+      <textIdModel id="1132" textId="196" preinst="false"/>
+      <textIdModel id="1133" textId="199" preinst="false"/>
+      <textIdModel id="1135" textId="200" preinst="false"/>
+      <!-- the HUD arrow's size (30 .. 90 % in 3 % steps, texts 201 .. 221) and height (-10 .. +20 up in steps of 2,
+           texts 222 .. 237): their texts by the value (plugin) and their values -->
+      <textIdModel id="1148" textId="212" preinst="false"/>
+      <raGaugeModel id="1147" increment="3" max="90" min="30" value="63"/>
+      <textIdModel id="1152" textId="227" preinst="false"/>
+      <raGaugeModel id="1151" increment="2" max="20" min="-10" value="0"/>
       <textIdModel id="1015" textId="143" preinst="false"/>
       <textIdModel id="912" textId="82" preinst="false"/>
       <textIdModel id="913" textId="105" preinst="false"/>
@@ -225,6 +244,9 @@
       <raBoolModel id="1021"/>
       <raBoolModel id="1128"/>
       <raBoolModel id="1129"/>
+      <raBoolModel id="1142"/>
+      <raBoolModel id="1143"/>
+      <raBoolModel id="1144"/>
       <raBoolModel id="788"/>
       <raBoolModel id="780"/>
       <raBoolModel id="781"/>
@@ -321,6 +343,11 @@
           <!-- the main audio source the phone's sound plays as (2026-12-13): F3 (Online Entertainment, the default) or F6
                (as 2026.12.04); after a reboot, native_service -->
           <button id="1118" action="1119" model="1120" text="Audio source *: F3 (Online Entertainment)"/>
+          <!-- the arrow of the phone's navigation in a 6WA's head-up display (2026-12-23): page 58, then its size and
+               height (gauges as Audio gain's, without a live preview: nbt_cluster reads them at its start) -->
+          <button id="1130" action="1131" model="1132" text="Head-up display arrow *: Off"/>
+          <gauge action="1146" id="1145" model="1147" textModel="1148"/>
+          <gauge action="1150" id="1149" model="1151" textModel="1152"/>
           <!-- the controller's MEDIA / TEL / NAV open the phone's own app (page 50; TEL and NAV were rows here until
                2026-12-06); its text says which (plugin: texts 113..120) -->
           <button id="991" action="992" model="993" text="Forward to CarPlay / Android Auto: None"/>
@@ -402,6 +429,16 @@
           <label id="1123" model="1122" text="Play CarPlay / Android Auto sound as source"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <radiobutton id="1124" action="1126" model="1128" text="F3 (Online Entertainment)"/>
           <radiobutton id="1125" action="1127" model="1129" text="F6 (as in 2026.12.04)"/>
+        </components>
+      </hmiState>
+      <!-- the head-up display arrow (2026-12-23): radiobuttons as the other selection pages -->
+      <hmiState id="58" parentId="42" textModel="1133" text="Head-up display arrow">
+        <components>
+          <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
+          <label id="1134" model="1135" text="Arrow of the phone's navigation in the HUD"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <radiobutton id="1136" action="1139" model="1142" text="Off"/>
+          <radiobutton id="1137" action="1140" model="1143" text="HUD and cluster"/>
+          <radiobutton id="1138" action="1141" model="1144" text="HUD only"/>
         </components>
       </hmiState>
       <!-- the forwarded buttons (2026-12-06; renamed and described 2026-12-08): checkboxes, each its own -->

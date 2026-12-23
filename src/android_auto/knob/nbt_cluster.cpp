@@ -60,6 +60,10 @@ bool g_6wa = false;
 // (nbt-aa-boot.sh: when $P/hud-6wa exists), --hud S,CX,CY also sets the geometry (the file's one line, if any).
 const unsigned k6waHudA = 0x07, k6waHudB = 0x08;
 bool g_hud = false;
+// F36 (L15184A, 2026-12-23): iDrive's "HUD navigation" setting moves the whole navigation area between HUD and cluster
+// and the chosen display shows BOTH pairs, 0x05/0x06 and 0x07/0x08: two arrows, the full-size cluster one cut off at
+// the bottom in the HUD. --6wa-hud-only (nbt-aa-boot.sh: when $P/hud-6wa-only exists) draws only the scaled HUD pair.
+bool g_hudOnly = false;
 double g_hudScale = 0.63, g_hudCx = 60, g_hudCy = 51;
 const double k6waCx = 86, k6waCy = 72;
 bool g_xf = false;                                   // polyline(): map the 6WA cluster geometry onto the HUD surface
@@ -641,6 +645,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--6wa")) forceCluster = 1;
         else if (!strcmp(argv[i], "--6wb")) forceCluster = 2;
         else if (!strcmp(argv[i], "--6wa-hud")) g_hud = true;   // 6WA: mirror the arrow into the HUD buffers 0x07/0x08
+        else if (!strcmp(argv[i], "--6wa-hud-only")) g_hud = g_hudOnly = true;   // ...and leave 0x05/0x06 empty (see g_hudOnly)
         else if (!strcmp(argv[i], "--hud") && i + 1 < argc) {    // --hud S,CX,CY  e.g. --hud 0.63,60,51 (tuning on the car)
             double s = 0, cx = 0, cy = 0;
             if (sscanf(argv[++i], "%lf,%lf,%lf", &s, &cx, &cy) == 3 && s > 0) { g_hudScale = s; g_hudCx = cx; g_hudCy = cy; }
@@ -667,7 +672,7 @@ int main(int argc, char** argv) {
     if (forceCluster == 1) { g_6wa = true; printf("[cluster] forced 6WA\n"); }
     else if (forceCluster == 2) { g_6wa = false; printf("[cluster] forced 6WB\n"); }
     else detectCluster();
-    if (g_6wa) printf("[cluster] 6WA HUD mirror %s (scale %.2f, centre %.0f,%.0f)\n", g_hud ? "on" : "off", g_hudScale, g_hudCx, g_hudCy);
+    if (g_6wa) printf("[cluster] 6WA HUD mirror %s (scale %.2f, centre %.0f,%.0f)\n", g_hud ? (g_hudOnly ? "on, HUD pair only" : "on") : "off", g_hudScale, g_hudCx, g_hudCy);
     if (doBench) { bench(); fflush(stdout); _exit(0); }
     if (doBench2) { bench2(); fflush(stdout); _exit(0); }
     if (doMapDemo) { mapDemo(seconds ? seconds : 40, mapInst); fflush(stdout); _exit(0); }
@@ -752,14 +757,16 @@ int main(int argc, char** argv) {
             const long long ang = n.hasAngle ? n.angle : -999;
             if (g_6wa) {
                 if (big != drawn || ang != drawnAngle || n.exits != drawnExits) {
-                    const unsigned nextBuf = (cur6waBuf == k6waDrawA) ? k6waDrawB : k6waDrawA;
-                    printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
-                    g_inst = nextBuf; g_item = 0;
-                    clearInst(nextBuf);
-                    drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
-                    swapInst(cur6waBuf, nextBuf);
-                    clearInst(cur6waBuf);
-                    cur6waBuf = nextBuf;
+                    if (!g_hudOnly) {   // the cluster pair; with --6wa-hud-only it stays empty (cleared at show)
+                        const unsigned nextBuf = (cur6waBuf == k6waDrawA) ? k6waDrawB : k6waDrawA;
+                        printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
+                        g_inst = nextBuf; g_item = 0;
+                        clearInst(nextBuf);
+                        drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
+                        swapInst(cur6waBuf, nextBuf);
+                        clearInst(cur6waBuf);
+                        cur6waBuf = nextBuf;
+                    } else printf("[cluster] 6WA HUD arrow only: type %d (%lld m)\n", big, n.dist);
                     if (g_hud) {   // the same maneuver into the HUD double-buffer, scaled onto its surface
                         const unsigned nextHud = (curHudBuf == k6waHudA) ? k6waHudB : k6waHudA;
                         g_inst = nextHud; g_item = 0;
