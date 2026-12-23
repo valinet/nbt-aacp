@@ -10,13 +10,12 @@ Settings > About shows it for each slot.
   "HUD navigation" setting moves the whole navigation area between the HUD and the cluster, and that display shows both
   the cluster's arrow (0x05/0x06; in the HUD cut off at the bottom by about a third) and, with `hud-6wa`, the scaled HUD
   arrow (0x07/0x08). With `hud-6wa-only` next to `hud-6wa`, nbt_cluster draws only the HUD pair. Two arrows and the cut
-  seen in the car; the option itself not built or driven yet.
+  seen in the car; the option itself is not built or tested yet.
 - **Settings > Advanced: Head-up display arrow \*** (Off / HUD and cluster / HUD only, page 58) and two gauges,
   **HUD arrow size \*** (30–90 %) and **HUD arrow height \*** (−10 … +20), so the HUD arrow can be turned on and fitted
   without SSH. The plugin writes `hud-arrow`, `hud-scale` and `hud-height`; boot.sh turns them into nbt_cluster's
   `--6wa-hud`, `--6wa-hud-only` and `--hud S,CX,CY` (the files `hud-6wa` / `hud-6wa-only` keep working). After a reboot,
-  no live preview. XML checked (ids unique, every reference defined), boot.sh's choice of options tested with each
-  combination of files; the plugin not built or tried in the car.
+  no live preview. Not built or tested yet.
 
 - **Log:** the iPhone's power update (`ae01`) is logged when it changes, for the sessions where the iPhone leaves USB
   right after authentication (JayJay #157). No change in behaviour.
