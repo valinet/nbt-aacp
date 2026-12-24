@@ -78,11 +78,12 @@ void drop(const std::string& path) { unlink(real(path.c_str()).c_str()); g_mtime
 const char* const kPkg = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
 const char* const kNavFile = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kSpeedFile = "/fs/ram3/nbt-aa-speedlimit";
-struct Step { long at; std::string label, nav, speed, speedWord; bool keepNav, foreign, lights, stale; };
+struct Step { long at; std::string label, nav, speed, speedWord; const char* key; bool keepNav, foreign, lights, stale, reconnect; };
 std::vector<Step> g_script;
 size_t g_next = 0;
 long g_end = 0;
 void (*g_foreign)() = 0;            // injects results the program did not ask for (set after the stub exists)
+void reconnect();
 
 void runScript() {
     while (g_next < g_script.size() && g_script[g_next].at <= g_iter) {
@@ -95,6 +96,8 @@ void runScript() {
         if (s.speed == "-") drop(kSpeedFile);
         else if (!s.speed.empty()) put(kSpeedFile, s.speed);
         if (s.lights) put("/fs/ram3/nbt-aa-headlights", "on\n");
+        if (s.key) put("/fs/ram3/nbt-aa-keyposition", s.key);
+        if (s.reconnect) reconnect();
         if (s.stale) g_mtime[kNavFile] = -1;   // an hour old from here on
         if (s.foreign && g_foreign) g_foreign();
     }
@@ -113,10 +116,42 @@ std::string nav(int type, long long dist, const char* extra = "", int unit = 1, 
     return b;
 }
 void step(long len, const std::string& label, const std::string& navText, const char* speed = "", const char* word = "") {
-    Step s; s.at = g_end; s.label = label; s.nav = navText; s.speed = speed; s.speedWord = word;
-    s.keepNav = s.foreign = s.lights = s.stale = false;
+    Step s = {}; s.at = g_end; s.label = label; s.nav = navText; s.speed = speed; s.speedWord = word;
     g_script.push_back(s);
     g_end += len;
+}
+void keyStep(long ticks, const char* label, const char* key) {
+    step(ticks, std::string("ignition ") + label, "");
+    g_script.back().keepNav = true;
+    g_script.back().key = key;
+}
+void ignitionScript() {
+    const char* off = "{\"keyPosition\":{\"running\":0,\"starting\":0,\"accessory\":1}}\n";
+    const char* start = "{\"keyPosition\":{\"running\":1,\"starting\":1,\"accessory\":1}}\n";
+    const char* on = "{\"keyPosition\":{\"running\":1,\"starting\":0,\"accessory\":1}}\n";
+    keyStep(50, "first reading", on);
+    keyStep(10, "empty file", "");
+    keyStep(10, "partial file", "{\"keyPosition\":{\"running\":0");
+    keyStep(50, "unchanged", on);
+    // F35: the radio and CarPlay stay on for the whole stop. The same turn still needs a new picture.
+    keyStep(2670, "off for 267 s", off);
+    keyStep(10, "on before crank", on);
+    keyStep(10, "cranking", start);
+    keyStep(30, "settling", on);
+    keyStep(10, "resumed", on);
+    keyStep(60, "still running", on);
+    keyStep(10, "off again", off);
+    keyStep(10, "on again", on);
+    keyStep(30, "MOST settling", on); g_script.back().reconnect = true;
+    keyStep(50, "MOST also returned", on);
+    keyStep(10, "off before cancel", off);
+    keyStep(10, "on before cancel", on);
+    step(50, "ignition guidance ended", "status=0\n");
+    step(10, "new route", nav(8, 100));
+    keyStep(10, "off before expiry", off);
+    keyStep(10, "on before expiry", on);
+    step(50, "ignition stale", nav(8, 100)); g_script.back().stale = true;
+    step(10, "fresh guidance", nav(7, 400));
 }
 void buildScript(bool brief) {
     static const long long kDist[] = { 1500, 500, 200, 40 };   // far, PREPARE, MAIN, NOW
@@ -176,6 +211,7 @@ void buildScript(bool brief) {
     step(90, "destination reached", nav(39, 10));
     step(8, "on the right, reached", nav(42, 10));
     step(8, "next manoeuvre", nav(7, 400));
+    if (!strcmp(g_setup->name, "6wa")) ignitionScript();
     // day / night, no guidance, a stale file, the iDrive navigation drawing
     { step(8, "lights on", nav(7, 390)); g_script.back().keepNav = true; g_script.back().lights = true; }
     step(12, "guidance ended (status 0)", "status=0\ntype=0\n");
@@ -222,10 +258,13 @@ namespace nbt {
 namespace most {
 enum LinkState { kDetached, kRegistering, kRefused, kCommNotOk, kUp };
 typedef void (*TapCb)(const View& m, MsgClass c, void* user);
+typedef void (*LinkCb)(LinkState s, void* user);
 class Client {
 public:
-    Client() : tap_(0), user_(0) {}
+    Client() : tap_(0), user_(0), link_(0), linkUser_(0) {}
     bool setTap(TapCb cb, void* user) { tap_ = cb; user_ = user; return true; }
+    bool addLinkListener(LinkCb cb, void* user) { link_ = cb; linkUser_ = user; return true; }
+    void reconnect() { if (link_) { link_(kCommNotOk, linkUser_); link_(kUp, linkUser_); } }
     bool start(const char*) { return true; }
     LinkState state() const { return kUp; }
     uint16_t deviceId() const { return 0x0162; }
@@ -265,6 +304,7 @@ public:
     }
 private:
     TapCb tap_; void* user_;
+    LinkCb link_; void* linkUser_;
 };
 }  // namespace most
 }  // namespace nbt
@@ -295,6 +335,7 @@ private:
 #undef _exit
 
 static void foreignResults() { g_most.foreign(); }
+void host::reconnect() { g_most.reconnect(); }
 
 // one setup's stream into out; shapes: the navigation's bin folder, or "-" for a head unit without the files
 static int runSetup(const host::Setup& s, const std::string& shapes, const std::string& out, bool brief) {
@@ -337,6 +378,7 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
     char* line = 0; size_t cap = 0;   // a road sign picture's line is some 10 KB
     std::string label;
     long lines = 0, polys = 0, badPolys = 0, texts = 0, shows = 0, hides = 0, strayPolys = 0;
+    long resumed = 0, withMost = 0, unexpected = 0, swaps = 0, distances = 0;
     bool sawEnd = false;
     // a plain 6WA's near roundabout: BMW's own (its ring's red, fill colour 02) for Waze's picture with the way out,
     // ours (grey arcs, the number in the middle: no red) for one with its exit's number
@@ -359,8 +401,19 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
             if (label.find("ring c") == 0 || label.find("type 34,") == 0) redNumbered.insert(label);
         }
         if (fkt == 0x210) ++texts;
+        if (inst == 0 && label == "ignition resumed\n") {
+            if (fkt == 0x20E && d.size() == 4 && (d[1] == 9 || d[1] == 10)) ++swaps;
+            if (fkt == 0x210 && d.size() > 4 && d[1] == 3) ++distances;
+        }
         // the guidance area, on the cluster or (a HUD in auto mode leaves the cluster free) its HUD
-        if (fkt == 0x204 && (inst == 0 || inst == 2) && d.size() == 3 && ((d[0] << 8) | d[1]) == area) (d[2] ? shows : hides)++;
+        if (fkt == 0x204 && (inst == 0 || inst == 2) && d.size() == 3 && ((d[0] << 8) | d[1]) == area) {
+            (d[2] ? shows : hides)++;
+            if (d[2] && label.find("ignition ") == 0) {
+                if (label == "ignition resumed\n") ++resumed;
+                else if (label == "ignition MOST also returned\n") ++withMost;
+                else ++unexpected;
+            }
+        }
     }
     free(line);
     fclose(f);
@@ -369,6 +422,12 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
     check(who + ": distance and street texts", texts > 100);
     check(who + ": shown 4 times or more (the start, after no guidance, a stale file and the iDrive navigation), hidden 3 times",
           shows >= 4 && hides >= 3);
+    if (!strcmp(s.name, "6wa")) {
+        check(who + ": one redraw 3 s after starting", resumed == 1);
+        check(who + ": resumed the same arrow buffer and distance", swaps == 1 && distances == 1);
+        check(who + ": one redraw when ignition and MOST both return", withMost == 1);
+        check(who + ": no premature, repeated or inactive ignition redraws", unexpected == 0);
+    }
     if (shapes) check(who + ": manoeuvres drawn", polys > 100);
     else check(who + ": without the shape files no manoeuvre is drawn", strayPolys == 0);
     if (shapes && (!strcmp(s.name, "6wa") || !strcmp(s.name, "6wa-hud05"))) {

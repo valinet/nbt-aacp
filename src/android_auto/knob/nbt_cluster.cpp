@@ -138,6 +138,7 @@ int g_gvSet[2][0x40][3];
 void gvForget(unsigned inst) { for (int t = 0; inst < 0x40 && t < 2; ++t) memset(g_gvSet[t][inst], 0, sizeof(g_gvSet[t][inst])); }
 const char* const kNav = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kAaState = "/fs/ram3/nbt-aa-state";
+const char* const kKeyPosition = "/fs/ram3/nbt-aa-keyposition";
 const char* const kNavOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-nav-off";
 // A plain 6WA's drawing (g_wide6wa), tried live in the car (owner 2026-12-19: the arrows too far left, over the car's own
 // sign column, and a little big; where the speed sign and the alert go), from nbt_remote's Cluster page:
@@ -1034,6 +1035,20 @@ bool aaRunning() {
     if (!f) return false;
     char buf[160]; size_t n = fread(buf, 1, sizeof(buf) - 1, f); fclose(f); buf[n] = 0;
     return strstr(buf, "state=running") != 0;
+}
+// The 6WA can clear its areas while the head unit, CarPlay and even MOST stay up. The plugin
+// writes CDS driving.keyPosition as a single line. Ignore a missing or partly rewritten file.
+bool keyPosition(int& running, int& starting) {
+    FILE* f = fopen(kKeyPosition, "r");
+    if (!f) return false;
+    char buf[160];
+    const bool complete = fgets(buf, sizeof(buf), f) && strchr(buf, '\n');
+    fclose(f);
+    if (!complete) return false;
+    const char* r = strstr(buf, "\"running\"");
+    const char* s = strstr(buf, "\"starting\"");
+    return r && s && sscanf(r, "\"running\" : %d", &running) == 1 && (running == 0 || running == 1) &&
+           sscanf(s, "\"starting\" : %d", &starting) == 1 && (starting == 0 || starting == 1);
 }
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
@@ -2021,6 +2036,8 @@ int main(int argc, char** argv) {
     // the 6WA's arrow and lane pairs' shown buffers
     int drawnKind = gv::kFar, hudStep = 0; long long arrivedAt = 0; unsigned curDec = 0, curLane = 0;
     long long linkAt = 0; g_linkChanged = 0;   // the network's last change; the start's own left out
+    long long nextKey = 0, ignitionAt = 0;
+    bool sawOff = false;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
         Nav n;
@@ -2098,13 +2115,30 @@ int main(int argc, char** argv) {
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || liveDemo || aaRunning()) &&
                           access(kNavOff, F_OK) != 0;
+        // Only reissue a picture that was already on the 6WA across an ignition cycle. Accessory
+        // may stay on. running can go high before the starter, so wait until cranking has ended.
+        if (!want || !shown || !g_6wa || demo || liveDemo) {
+            sawOff = false;
+            ignitionAt = 0;
+        } else if (t >= nextKey) {
+            nextKey = t + 500;
+            int running, starting;
+            if (keyPosition(running, starting)) {
+                if (!running) sawOff = true;
+                if (!running || starting) ignitionAt = 0;
+                else if (sawOff && !ignitionAt) ignitionAt = t;
+            }
+        }
         // the MOST network went away and came back (ignition off, engine start; the head unit stays on): the KOMBI hides
         // every area and empties it then (16E6 0x801709CC) and waits for its navigation to draw anew: everything drawn
         // again 3 s after the last change (the KOMBI sends its own data again within 1 s: car log 2026-12-18)
         if (g_linkChanged) { g_linkChanged = 0; linkAt = t; }
-        if (want && linkAt && t - linkAt >= 3000) {
-            printf("%9.3f [cluster] the MOST network was away: everything drawn again\n", t / 1000.0);
-            linkAt = 0; shown = false;
+        if (want && (linkAt || ignitionAt) && t - std::max(linkAt, ignitionAt) >= 3000) {
+            printf("%9.3f [cluster] %s: everything drawn again\n", t / 1000.0,
+                   ignitionAt ? (linkAt ? "ignition and MOST returned" : "ignition returned") : "the MOST network was away");
+            linkAt = ignitionAt = 0;
+            sawOff = false;
+            shown = false;
         }
         if (g_hudProbe) {   // asked at the start, 3 s and 10 s later; an answer: the mirror on, everything drawn again
             static int asked = 0; static long long next = 0;
