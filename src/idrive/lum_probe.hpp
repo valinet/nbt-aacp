@@ -277,7 +277,7 @@ inline bool shouldForceHome(const SaveContext& c)
 // iDrive's event dispatcher in one of its virtual functions, enable(bool): decodeKeys reads from that function what
 // another handler in its place needs.
 
-// code against a pattern of hex bytes in which '?' is any 32-bit value; those go to w[] in their order
+// code against a pattern of hex bytes in which '?' is any 32-bit value, those go to w[] in their order, and '.' any byte
 inline bool matchCode(const unsigned char* c, const char* p, unsigned int* w)
 {
     for (; *p; ++p) {
@@ -286,6 +286,10 @@ inline bool matchCode(const unsigned char* c, const char* p, unsigned int* w)
         if (*p == '?') {
             *w++ = readU32LE(c);
             c += 4;
+            continue;
+        }
+        if (*p == '.') {
+            ++c;
             continue;
         }
         unsigned int b = 0;
@@ -308,10 +312,10 @@ const size_t kKeysCode = 119;      // bytes decodeKeys looks at
 const size_t kHandlerCode = 0x200; // bytes keysHandler looks at
 inline bool decodeKeys(const unsigned char* c, unsigned int va, KeysInfo* k)
 {
-    unsigned int w[7];
+    unsigned int w[7];   // '..': two pushes that only align the stack, of ecx or edx (003_005 has them the other way round)
     if (!matchCode(c, "5589e5575653 83ec1c 8b5d08 8a550c 3893? 7460 84d2 0fb705? 8945e4 7424 "
-                      "8855e0 e8? 31ff be? 5151 8b08 68ffff0000 ff75e4 57565350 ff5124 eb22 "
-                      "8855e0 e8? 31ff be? 5252 8b08 68ffff0000 ff75e4 57565350 ff5128 83c420 8a55e0 8893?", w))
+                      "8855e0 e8? 31ff be? .. 8b08 68ffff0000 ff75e4 57565350 ff5124 eb22 "
+                      "8855e0 e8? 31ff be? .. 8b08 68ffff0000 ff75e4 57565350 ff5128 83c420 8a55e0 8893?", w))
         return false;
     k->flag = w[0];
     k->type = w[1];

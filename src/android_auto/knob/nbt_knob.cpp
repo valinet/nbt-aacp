@@ -2444,10 +2444,6 @@ void onTelephone(const nbt::most::View& m, void*) {
     const int prevLive = g_telLive[m.inst];
     g_telConn[m.inst] = val;
     g_telLive[m.inst] = val;
-    if (val != prevLive) {
-        if (!idriveTelephoneConnected()) unlink(kTelIdrive);
-        else if (FILE* f = fopen(kTelIdrive, "w")) fclose(f);
-    }
     if (prevConn == -1 || val != prevLive)
         printf("[Tel] 50/%02X PhoneConnectionStatus: %s %02x\n", m.inst, m.op == 0xC ? "status" : "error",
                m.len >= 1 ? m.data[0] : 0);
@@ -2461,9 +2457,20 @@ bool telToCpSet(long long now) {   // main thread
     if (now - at >= 1000) { at = now; set = access(kTelToCp, F_OK) == 0; }
     return set;
 }
+// For aa_entry_plugin (keysEvent): leave TEL to iDrive only during CarPlay when a telephone is connected in iDrive.
+// On Android Auto the phone stays on BMW's Bluetooth HFP, so Forward buttons -> TEL still opens Android Auto's dialer.
+void syncTelIdrive() {
+    static int last = -1;
+    const int want = (carPlaySession() && idriveTelephoneConnected()) ? 1 : 0;
+    if (want == last) return;
+    last = want;
+    if (!want) unlink(kTelIdrive);
+    else if (FILE* f = fopen(kTelIdrive, "w")) fclose(f);
+}
 // main thread: subscribe to 50/01..02 PhoneConnectionStatus on link up (and poll every 10 s while TEL forwarding is on
 // during a session as a fallback if 50/xx does not push notifications), keeping g_telLive fresh without touching g_telConn
 void telStatusIfNeeded(nbt::most::Client& most) {
+    syncTelIdrive();
     if (most.state() != nbt::most::kUp) { g_telNotifyAsk = true; return; }
     const unsigned unit = g_telUnit;
     const uint16_t me = (uint16_t)most.deviceId();
@@ -3512,7 +3519,7 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
         if (!strcmp(ev.what, "MEDIA") && access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/media-to-phone", F_OK) == 0 &&
             redirectKey("MEDIA", nbt::AAK_MEDIA)) return;
         if (!strcmp(ev.what, "MAP") && access(kTelToCp, F_OK) == 0) {
-            if (idriveTelephoneConnected()) {
+            if (carPlaySession() && idriveTelephoneConnected()) {
                 printf("[Forward] TEL: telephone connected in iDrive (%d/%d), leaving TEL to iDrive\n",
                        (int)g_telLive[1], (int)g_telLive[2]);
             } else if (redirectKey("TEL", nbt::AAK_TEL)) {

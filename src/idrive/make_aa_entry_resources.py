@@ -247,6 +247,7 @@ ENGLISH = {
     300: 'Uninstall',
     301: 'Uninstall CarPlay / Android Auto support?',
     302: 'Could not queue the uninstall',
+    303: '(no entries)',
 }
 # "Android Auto DPI" (Developer Options, user 2026-12-08): the gauge's text by its value, 100 .. 200 in 10 DPI steps
 # (aa_entry_plugin.cpp kDpi: DPI_FIRST + step)

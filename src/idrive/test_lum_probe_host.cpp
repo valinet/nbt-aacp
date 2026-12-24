@@ -227,6 +227,10 @@ int main()
         check(lumprobe::decodeKeys(enable013, 0x81a44de, &k) && k.flag == 0x558 && k.type == 0x9906d8c &&
               k.unit == 0x89bb9fd && k.handler == 0x81a532c,
               "emu_013 enable(bool): flag +0x558, type 0x9906d8c, unit 0x89bb9fd, controllerEvent 0x81a532c");
+        enable013[52] = enable013[53] = 0x52;   // 003_005 (0x8166924): the same code, its aligning pushes the other way round
+        enable013[88] = enable013[89] = 0x51;
+        check(lumprobe::decodeKeys(enable013, 0x81a44de, &k) && k.unit == 0x89bb9fd && k.handler == 0x81a532c,
+              "003_005's aligning pushes: taken too");
         enable013[84] ^= 4;     // removes another function than it adds
         check(!lumprobe::decodeKeys(enable013, 0x81a44de, &k), "two different handlers -> not taken");
         enable013[84] ^= 4;
