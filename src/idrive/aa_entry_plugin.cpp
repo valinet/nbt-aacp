@@ -211,6 +211,8 @@ unsigned holdText(unsigned text) {
 //       MEDIA, TEL, NAV, the controller's long press: nbt_knob; see redirectJump), BMW app should (76,
 //       bmw-app)
 //     Navigation (58): Show directions in cluster / HUD (no cluster-nav-off), Show speed limit (decoder.speedlimit),
+//       Arrival time and distance in the cluster (cluster-arrival: the Android Auto session adds the destination's metres
+//       to nav.state beside its seconds and nbt_cluster sends them with the cluster's clock to its on-board computer),
 //       the car's GPS (car-gps-on, see CdsSubscribe; after a reboot), Dead reckoning (61, see kDrState)
 //     System (42): Developer Options (77: Logging, 56; the web server, web-server: web-server.sh of the slot starts
 //       nbt_remote or ends it; Hide image; software decoding and 30 FPS, after a reboot; Android Auto DPI, a gauge,

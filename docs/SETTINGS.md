@@ -54,6 +54,7 @@ Options marked **\*** take effect after a restart (**System** > **Reboot**). You
 |---|---|---|
 | Show directions in cluster / HUD | Turn arrow, distance and street in the instrument cluster and the head-up display ([docs/CLUSTER-GUIDANCE.md](CLUSTER-GUIDANCE.md)). | On |
 | Show speed limit | Waze only: the speed limit sign on Waze's map next to the arrow, while the map is on screen. It's the map's limit, not the car's own sign. | Off |
+| Arrival time and distance in the cluster | Android Auto: while the phone guides, the arrival time and the distance to the destination in the cluster's on-board computer, and the cluster's arrival mark beside the fuel gauge. The time is the cluster's clock plus the phone's time to the destination, so it can differ from the phone's by a minute. Seen on one car (F10, 6WB cluster); not tested: imperial units, a 12-hour clock, a 6WA cluster. Greyed out without "Show directions in cluster / HUD". | Off |
 | Mute audio when announcing navigation | The same option as in Sound. | Off |
 | Offer CarPlay / Android Auto data from vehicle's GPS \* | The phone's maps take the car's position instead of the phone's GPS. CarPlay also gets the car's speed and, where the car gives wheel and yaw data, a position in tunnels ([details](CARPLAY.md#the-cars-gps)). | Off |
 | Dead reckoning | What was learned of your car's wheels and turns for tunnels. **Reset dead reckoning learning** starts again. Greyed out without the option above. | |
