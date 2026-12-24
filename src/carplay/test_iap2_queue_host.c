@@ -954,11 +954,12 @@ static void reviewed(void)
     check("probe: titles and ids at the same time", strstr(g_said, "25 songs, 25 with a title") &&
                                                         strstr(g_said, "16 bytes, 2 songs, their ids only") && count(p, 1) == 4);
 
-    files(0, 0);   /* the switch off since, a list left by a session that did not end well */
+    files(0, 1);   /* a list left by a session that did not end well */
     file_write(QUEUE_FILE, "1 0 1 1\nold\n", 12);
     p = fresh(&q, 4);
+    p->silent = 1;
     run(p, IAP2_WIRED, 100);
-    check("off: a list left over is taken away", !shown()[0]);
+    check("a list left over is taken away", !shown()[0]);
 }
 
 /* the place in the queue beside the title (nbt-cp-nowplaying's third line) */
@@ -996,16 +997,32 @@ static void places(struct phone* p, int step)
     } else if (step == 15)
         check("place: known again", !strcmp(g_now, "Podcast\n\n0 25\n"));
 }
+/* without song-list the file is what it was before any of this: nobody shows the place, and the old one stays in it */
+static void places_off(struct phone* p, int step)
+{
+    if (step == 0) {
+        check("place, off: as it comes", !strcmp(g_now, "Song 4\n\n4 25\n"));
+        g_np.place_at -= 60000;
+        title_only(p, "Podcast");
+    } else if (step == 3)
+        check("place, off: another title leaves it", !strcmp(g_now, "Podcast\n\n4 25\n"));
+}
 static void place(void)
 {
     static const struct queue q = {25, 0, 25, 0, 0, 0, 0};
     struct phone* p;
-    files(0, 0);
+    files(0, 1);
     p = fresh(&q, 4);
     p->silent = 1;
     p->step = places;
     run(p, IAP2_WIRED, 600);
     check("place: every step ran", p->steps > 15);
+    files(0, 0);
+    p = fresh(&q, 4);
+    p->silent = 1;
+    p->step = places_off;
+    run(p, IAP2_WIRED, 600);
+    check("place, off: every step ran", p->steps > 3);
 }
 
 /* wireless: only the link that stays asks (as for the car's position) */

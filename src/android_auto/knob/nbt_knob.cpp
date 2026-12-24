@@ -3694,9 +3694,9 @@ namespace {
 namespace kl {
 const char* const kFavFirst = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/favourites-first";
 const char* const kRt = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
-enum Kind { kNone, kRecents, kFavs, kRing, kDial, kCall, kEnded, kMedia, kMenu };
+enum Kind { kNone, kRecents, kFavs, kRing, kDial, kCall, kEnded, kMedia, kMenu, kSongs };
 const char* const kKindName[] = { "none", "recent calls", "favourites", "incoming call", "dialling", "call",
-                                  "call ended", "track", "overlay menu" };
+                                  "call ended", "track", "overlay menu", "songs" };
 enum { kTimeoutMs = 5000, kMediaMs = 10000, kEndedMs = 3000, kMaxRows = 30, kHmiAfterMs = 40, kAgainMs = 250,
        kLateMs = 3400, kSubscribeMs = 10000 };
 
@@ -3749,6 +3749,10 @@ struct Call { int st, dir; std::string number, name; };
 Call g_call;
 long long g_callPollMs = 0, g_titlePollMs = 0;
 std::string g_title;
+songs::Queue g_songs;           // kSongs: the queue as read, ...
+unsigned g_songFirst = 0;       // ... the song in the list's first row
+int g_songPlaying = -1;         // ... and the one playing (0-based)
+int g_songsGone = 0;            // polls without the file
 
 bool readText(const char* path, std::string& out) {
     out.clear();
@@ -3830,7 +3834,11 @@ void show(nbt::most::Client& most, const char* why) {
     listFile(true);
     c.sentMs = nowMs();
     std::string t;
-    for (size_t i = 0; i < c.rows.size(); ++i) {
+    if (c.kind == kSongs) {   // not the titles: testers post the log
+        char b[64];
+        snprintf(b, sizeof(b), "%u to %u of %u", g_songFirst + 1, g_songFirst + (unsigned)c.rows.size(), g_songs.total);
+        t = b;
+    } else for (size_t i = 0; i < c.rows.size(); ++i) {
         if (i) t += " | ";
         t += c.rows[i].text.empty() ? (c.rows[i].sym == 1 ? "<prev>" : c.rows[i].sym == 2 ? "<next>" : "") : c.rows[i].text;
     }
@@ -3865,7 +3873,8 @@ void add(const kombi::Row& r, const std::string& act) { g_cur.rows.push_back(r);
 void addText(const std::string& t, const std::string& act) { add(kombi::textRow(t, !act.empty()), act); }
 void extend() {
     if (g_cur.until)
-        g_cur.until = nowMs() + (g_cur.kind == kEnded ? kEndedMs : g_cur.kind == kMedia ? kMediaMs : kTimeoutMs);
+        g_cur.until = nowMs() + (g_cur.kind == kEnded ? kEndedMs : g_cur.kind == kMedia || g_cur.kind == kSongs ? kMediaMs
+                                                         : kTimeoutMs);
 }
 
 // the phone's signal bars: the iPhone's signal strength (nbt_carplay, 0..5)
@@ -3941,12 +3950,16 @@ void command(const std::string& c) {
 // the track playing: nbt_carplay's file with CarPlay, the Android Auto session's (patches/nbt-aad-aa_session-media-
 // title.patch, the phone's media metadata) otherwise; the same lines (title, artist, queue position)
 const char* nowFile() { return carPlaySession() ? "/fs/ram3/nbt-cp-nowplaying" : "/fs/ram3/nbt-aa-nowplaying"; }
-// the title and its place in the phone's queue ("Title 5/25", songs::withPlace), where the phone gives one
+// the package file song-list: the play queue as a list (below) and the song's place in it beside its title ("Title 5/25",
+// songs::withPlace, where the phone gives one). Without it both lists are as they were. Looked at while a list is open or
+// opens, so it counts from the next turn on; nbt_carplay reads it when the iPhone connects.
+bool songsOn() { return access(rt("song-list").c_str(), F_OK) == 0; }
 std::string nowTitle(bool paused) {
     std::string s;
     readText(nowFile(), s);
     const std::vector<std::string> l = split(s, '\n');
-    return songs::withPlace((paused ? "|| " : "") + l[0], songs::place(l.size() > 2 ? l[2] : ""));
+    const std::string t = (paused ? "|| " : "") + l[0];
+    return songsOn() ? songs::withPlace(t, songs::place(l.size() > 2 ? l[2] : "")) : t;
 }
 // the title as the track list shows it: "|| " before it while paused (user 2026-12-04; the cluster's font has no
 // play / pause signs, car 2026-12-04: ASCII is safe), nothing while playing; /fs/ram3/nbt-aa-media (2 playing,
@@ -3971,6 +3984,89 @@ void mediaKey(unsigned key, const char* what) {
     if (!key) return;
     wheelKeyLine(key, 1, what);
     wheelKeyLine(key, 0, what);
+}
+
+// --- songs ---
+// The phone's queue to choose from (discussion 134): only while nbt_carplay has it (/fs/ram3/nbt-cp-queue, its switch
+// song-list; cp_iap2.c), the track list otherwise. The radio's station list as the form: the song playing marked, the
+// focus on it. A push plays the song in focus (on the one playing: play / pause). At most kMaxRows go to the cluster,
+// the next ones when the focus leaves them. Closes like the track list.
+const char* const kSongFile = "/fs/ram3/nbt-cp-queue";
+int playingSong() {
+    std::string s;
+    readText("/fs/ram3/nbt-cp-nowplaying", s);
+    const std::vector<std::string> l = split(s, '\n');
+    return songs::place(l.size() > 2 ? l[2] : "").index;
+}
+// the rows around song focus out of g_songs; the song playing marked when it is among them
+void songRows(unsigned focus) {
+    const songs::Page p = songs::page(g_songs, focus, kMaxRows);
+    begin(kSongs, kombi::stationListInfo(), kMediaMs);
+    for (unsigned i = p.first; i < p.first + p.rows; ++i) add(kombi::stationRow(songs::row(g_songs, i)), "song");
+    g_songFirst = p.first;
+    g_cur.focus = focus - p.first + 1;
+    g_cur.active = g_songPlaying >= (int)p.first && g_songPlaying < (int)(p.first + p.rows) ? g_songPlaying - p.first + 1 : 0;
+}
+bool songList() {
+    std::string s;
+    if (!songsOn() || !carPlaySession() || !readText(kSongFile, s) || !songs::parse(s, g_songs)) return false;
+    g_songPlaying = playingSong();
+    g_songsGone = 0;
+    if (g_songPlaying < 0 || !g_songs.has((unsigned)g_songPlaying)) return false;
+    songRows((unsigned)g_songPlaying);
+    return true;
+}
+unsigned songFocus() { return g_songFirst + g_cur.focus - 1; }
+void songMove(nbt::most::Client& most, int dir) {
+    const unsigned to = songFocus() + (unsigned)dir;
+    if (!g_songs.has(to)) return;
+    if (to >= g_songFirst && to - g_songFirst < g_cur.rows.size()) {
+        g_cur.focus = to - g_songFirst + 1;
+        position(most);
+        return;
+    }
+    songRows(to);
+    show(most, "the next rows");
+}
+void songPush() {
+    const unsigned song = songFocus();
+    if ((int)song == g_songPlaying) { mediaKey(g_wheelPush, "CLUSTER_PLAY_PAUSE"); return; }
+    char b[48];
+    snprintf(b, sizeof(b), "%u %u\n", song, g_songs.list);
+    touchFile("/fs/ram3/nbt-cp-song.new", b);
+    rename("/fs/ram3/nbt-cp-song.new", "/fs/ram3/nbt-cp-song");
+    printf("[Cluster] to the iPhone: song %u of %u\n", song + 1, g_songs.total);
+}
+// every 300 ms while it is open: another song plays, another list or part of it. The file goes away for a moment at a
+// change of song or queue; the list closes when it stays away
+void songPoll(nbt::most::Client& most) {
+    std::string s;
+    songs::Queue q;
+    const int playing = playingSong();
+    if (!readText(kSongFile, s) || !songs::parse(s, q)) {
+        if (++g_songsGone >= 10) close(most, "no queue any more");
+        return;
+    }
+    g_songsGone = 0;
+    if (playing < 0 || !q.has((unsigned)playing)) return;
+    if (q.head == g_songs.head && playing == g_songPlaying) return;
+    const long long until = g_cur.until;
+    const bool onIt = (int)songFocus() == g_songPlaying;   // the focus goes with the song playing while it is on it
+    const unsigned focus = onIt ? (unsigned)playing : songs::keepFocus(g_songs, q, songFocus(), (unsigned)playing);
+    const bool same = q.head == g_songs.head;
+    g_songs = q;
+    g_songPlaying = playing;
+    if (same && focus >= g_songFirst && focus - g_songFirst < g_cur.rows.size()) {
+        g_cur.active = 0;   // a new mark: 0 first, then the row, as the HMI marks a new station
+        position(most);
+        g_cur.focus = focus - g_songFirst + 1;
+        if (playing >= (int)g_songFirst && playing - g_songFirst < g_cur.rows.size()) g_cur.active = playing - g_songFirst + 1;
+        position(most);
+        return;
+    }
+    songRows(focus);
+    g_cur.until = until;
+    show(most, same ? "another song" : "the queue changed");
 }
 
 // --- overlay menu ---
@@ -4044,6 +4140,7 @@ void act(nbt::most::Client& most, const std::string& a) {
     else if (a == "prev") mediaKey(88, "CLUSTER_PREVIOUS");
     else if (a == "next") mediaKey(87, "CLUSTER_NEXT");
     else if (a == "playpause") mediaKey(g_wheelPush, "CLUSTER_PLAY_PAUSE");
+    else if (a == "song") songPush();
     else if (a == "avg") {
         const char* const file = "/fs/ram3/nbt-aa-avgspeed";
         if (unlink(file) == 0) printf("[Cluster] average speed off\n");
@@ -4084,14 +4181,15 @@ void callAgain(nbt::most::Client& most, const char* why) {
 // title yet: the skip at once, as before (trackList).
 void onTurn(nbt::most::Client& most, int dir) {
     if (g_cur.kind != kNone && g_cur.kind != kEnded) {
-        if (moveFocus(dir)) position(most);
+        if (g_cur.kind == kSongs) songMove(most, dir);
+        else if (moveFocus(dir)) position(most);
         extend();
         return;
     }
     if (callNow()) { callAgain(most, "turn"); return; }   // no track skips during the iPhone's call
     if (!wheelAllowed(dir > 0 ? "WHEEL_DOWN" : "WHEEL_UP")) return;
     if (trackList()) {
-        mediaList(dir > 0 ? 3 : 1);
+        if (!songList()) mediaList(dir > 0 ? 3 : 1);   // the songs: the focus on the one playing, whichever way
         show(most, "turn");
         // an HMI that never answers our notification request: its own empty list ("no result") came ~100 ms later and
         // stayed till a push (bartekbilin, discussion 40, F10 6WA): ours again over it, as the phone list does
@@ -4232,13 +4330,18 @@ void step(nbt::most::Client& most) {
             return;
         }
     }
+    if (g_cur.kind == kSongs && now - g_titlePollMs >= 300) {
+        g_titlePollMs = now;
+        songPoll(most);
+        if (g_cur.kind == kNone) return;
+    }
     if (hmi > g_cur.sentMs && now - hmi >= kHmiAfterMs) {
         // the HMI's close cleared our track list too; sent again, it blinked back, more than once when the HMI opened and
         // closed its own again (SFGtoha and jacksonattwood, discussion 58, F15 6WA + HUD): it ends with the HMI's. The
         // phone lists the same (SFGtoha, discussion 58, 2026-12-16: recent calls blinked back 4-6 s after the last turn)
         // Unless the last key was the web page's: the HMI never saw it, so its close is the timer of the car's last key,
         // not this list's end (owner 2026-12-19: the phone list scrolled from the page closed ~5 s after PHONE)
-        if ((g_cur.kind == kMedia || g_cur.kind == kRecents || g_cur.kind == kFavs) && hmiClosed && g_carKeyMs >= g_webKeyMs)
+        if ((g_cur.kind == kMedia || g_cur.kind == kSongs || g_cur.kind == kRecents || g_cur.kind == kFavs) && hmiClosed && g_carKeyMs >= g_webKeyMs)
             close(most, "with the HMI's");
         else show(most, "again, over the HMI's");
         return;

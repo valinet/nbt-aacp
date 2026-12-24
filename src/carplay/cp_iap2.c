@@ -50,8 +50,9 @@ enum { CONTROL = 10, FILES = 12, QUEUE = 64 };
 /* The iPhone's play queue (cp_queue.h; discussion 134), off unless one of these files is there when the link starts:
  *   queue-probe   only looks and logs: asks the iPhone for the list once and says what comes (never a title: testers
  *                 post the log); the latest file as it came in QUEUE_RAW (RAM, with the titles)
- *   song-list     the list for the cluster: QUEUE_FILE for nbt_knob, and its choice (QUEUE_SONG) to the iPhone
- * Neither: every byte sent is as before (test_iap2_location_golden.h). */
+ *   song-list     the list for the cluster: QUEUE_FILE for nbt_knob, and its choice (QUEUE_SONG) to the iPhone; the
+ *                 place in the queue beside the title too, nbt_knob's part (and here that it is not a stale one)
+ * Neither: every byte sent and every file written is as before (test_iap2_location_golden.h, test_iap2_queue_host.c). */
 #ifndef QUEUE_RT
 #define QUEUE_RT "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
 #endif
@@ -725,10 +726,11 @@ static void cluster_write(const char* path, const char* text)
 static struct {
     char title[128], artist[128];
     unsigned index, count;
-    long long place_at;   /* index or count came last then */
-    int elsewhere;        /* another title since, with neither: the place may be another app's queue */
+    int places;           /* song-list: nbt_knob shows the place, so it is looked after; without it all as before */
+    long long place_at;   /* ... index or count came last then */
+    int elsewhere;        /* ... another title since, with neither: the place may be another app's queue */
     char written[300];
-} g_np = {"", "", ~0u, 0, 0, 0, ""};
+} g_np = {"", "", ~0u, 0, 0, 0, 0, ""};
 
 static void now_playing_file(void)
 {
@@ -766,7 +768,9 @@ static void now_playing(struct link* l, const unsigned char* p, unsigned n)
         g_np.index = get32(v);
     /* the iPhone names only what changed. The next song of a queue comes with its index (in the same update, or in one
      * just before or after); another title without one is not known to be at the old place */
-    if (g && ((prm_find(g, len, 2, &l2) && l2 == 4) || (prm_find(g, len, 3, &l2) && l2 == 4))) {
+    if (!g_np.places)
+        g_np.elsewhere = 0;
+    else if (g && ((prm_find(g, len, 2, &l2) && l2 == 4) || (prm_find(g, len, 3, &l2) && l2 == 4))) {
         g_np.place_at = ms_now();
         g_np.elsewhere = 0;
     } else if (strcmp(was, g_np.title) && ms_now() - g_np.place_at > 3000)
@@ -2001,10 +2005,11 @@ int iap2_run(const struct iap2_io* io, const struct iap2_carplay* cp, int mode)
     l->peer_window = 1;
     l->marker_at = t0;
     l->q.file = -1;
-    if (location_link(l)) {   /* the link that stays: the list comes for the whole session */
-        l->q.mode = (access(QUEUE_RT "queue-probe", F_OK) == 0 ? QUEUE_PROBE : 0) |
-                    (access(QUEUE_RT "song-list", F_OK) == 0 ? QUEUE_LIST : 0);
-        flag_clear(QUEUE_FILE);   /* of a session that ended without queue_end, also with the switch off since */
+    g_np.places = access(QUEUE_RT "song-list", F_OK) == 0;
+    if (location_link(l))   /* the link that stays: the list comes for the whole session */
+        l->q.mode = (access(QUEUE_RT "queue-probe", F_OK) == 0 ? QUEUE_PROBE : 0) | (g_np.places ? QUEUE_LIST : 0);
+    if (l->q.mode & QUEUE_LIST) {   /* of a session that ended without queue_end */
+        flag_clear(QUEUE_FILE);
         unlink(QUEUE_SONG);
     }
     if (wire(l, marker, sizeof(marker)) || (mode != IAP2_BLUETOOTH && send_syn(l))) {

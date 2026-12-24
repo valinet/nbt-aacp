@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the NBT Android Auto contributors
 //
-// Host test of song_list.hpp: the title with its place in the queue. All titles are made up.
+// Host test of song_list.hpp: the title with its place in the queue, the queue to choose from. All titles are made up.
 //   g++ -std=gnu++0x -Wall -Wextra -I. test_song_list_host.cpp -o /tmp/ts && /tmp/ts
 #include "song_list.hpp"
 #include <stdio.h>
@@ -67,8 +67,61 @@ static void places() {
     same("a very long title", withPlace(std::string(5000, 'a'), place("4 25")), std::string(19, 'a') + "\xe2\x80\xa6 5/25");
 }
 
+// nbt_carplay's file: list, first song, songs in the queue, titles
+static std::string file(unsigned list, unsigned start, unsigned total, unsigned rows, const char* name = "Song") {
+    char b[80];
+    snprintf(b, sizeof(b), "%u %u %u %u\n", list, start, total, rows);
+    std::string o = b;
+    for (unsigned i = 0; i < rows; ++i) { snprintf(b, sizeof(b), "%s %u\n", name, start + i); o += b; }
+    return o;
+}
+
+static void queues() {
+    using namespace songs;
+    Queue q, w;
+    check("25 songs", parse(file(3, 0, 25, 25), q) && q.titles.size() == 25 && q.list == 3 && q.total == 25 && q.head == "3 0 25 25");
+    same("the last row", row(q, 24), "Song 24");
+    check("has", q.has(0) && q.has(24) && !q.has(25));
+    check("one song", parse(file(1, 0, 1, 1), q) && q.has(0) && !q.has(1));
+    check("none", !parse(file(1, 0, 0, 0), q) && q.titles.empty());
+    check("nothing", !parse("", q));
+    check("only a header", !parse("1 0 5 5\n", q) && q.titles.empty() && q.head.empty());
+    check("cut off", !parse("1 0 2 2\nSong 0\nSong", q));
+    check("more here than in the queue", !parse(file(1, 20, 25, 6), q));
+    check("a first song past the end", !parse(file(1, 25, 25, 1), q));
+    check("not numbers", !parse("Song\nSong\n", q));
+    check("a queue without titles in it", parse("1 8 20 3\n\n\nLast\n", q));
+    same("... shows its numbers", row(q, 8), "9");
+    same("... and the title there is", row(q, 10), "Last");
+
+    // 200 of 5,000, 30 at a time
+    check("200 of 5,000", parse(file(7, 2400, 5000, 200), q));
+    Page p = page(q, 2500, 30);
+    check("around the focus", p.first == 2485 && p.rows == 30);
+    p = page(q, 2400, 30);
+    check("the beginning", p.first == 2400 && p.rows == 30);
+    p = page(q, 2599, 30);
+    check("the end", p.first == 2570 && p.rows == 30);
+    bool ok = true;
+    for (unsigned f = 2400; f < 2600; ++f) {
+        p = page(q, f, 30);
+        ok = ok && f >= p.first && f < p.first + p.rows && p.first >= 2400 && p.first + p.rows <= 2600;
+    }
+    check("every song can be reached", ok);
+    parse(file(1, 0, 12, 12), w);
+    p = page(w, 5, 30);
+    check("a short queue whole", p.first == 0 && p.rows == 12);
+
+    parse(file(8, 2450, 5000, 200), w);
+    check("the list moved: the focus stays on its song", keepFocus(q, w, 2510, 2520) == 2510);
+    check("the song is not in it any more: the one playing", keepFocus(q, w, 2410, 2520) == 2520);
+    parse(file(9, 2400, 5000, 200, "Other"), w);
+    check("another queue: the one playing", keepFocus(q, w, 2510, 2520) == 2520);
+}
+
 int main() {
     places();
+    queues();
     printf("%d of %d checks passed\n", g_n - g_fail, g_n);
     return g_fail != 0;
 }

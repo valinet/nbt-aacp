@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 the NBT Android Auto contributors
 //
-// song_list.hpp - the songs in the instrument cluster's track list: the title with its place in the queue ("Title 5/25").
+// song_list.hpp - the songs in the instrument cluster's lists: the title with its place in the queue ("Title 5/25"), and
+// the phone's queue to choose from (nbt_carplay's nbt-cp-queue, cp_iap2.c queue_show).
 // No car code in here; test_song_list_host.cpp runs it on a PC. The lists themselves: nbt_knob.cpp (kl), kombi_list.hpp.
 #pragma once
 #include <stdint.h>
@@ -43,6 +44,56 @@ inline std::string withPlace(const std::string& title, const Place& p) {
     while (have > room && keep && u[2 * keep - 2] == 0 && u[2 * keep - 1] == ' ') --keep;   // no space before the ellipsis
     for (size_t i = 0; i < keep; ++i) cscene::utf8(out, (unsigned)(u[2 * i] << 8 | u[2 * i + 1]));
     return out + (have > room ? "\xe2\x80\xa6" : "") + b;
+}
+
+// the queue: "list number, index of the first song here (0-based), songs in the queue, songs here", then a title a line
+struct Queue {
+    std::string head;                  // the first line: another one = another list, or another part of it
+    unsigned list, start, total;
+    std::vector<std::string> titles;
+    Queue() : list(0), start(0), total(0) {}
+    bool has(unsigned song) const { return song >= start && song - start < titles.size(); }
+};
+inline bool parse(const std::string& text, Queue& q) {
+    q = Queue();
+    size_t a = text.find('\n');
+    unsigned rows = 0;
+    if (a == std::string::npos || sscanf(text.c_str(), "%u %u %u %u", &q.list, &q.start, &q.total, &rows) != 4 || !rows ||
+        q.start >= q.total || rows > q.total - q.start) { q = Queue(); return false; }
+    q.head = text.substr(0, a);
+    while (q.titles.size() < rows) {
+        const size_t b = text.find('\n', a + 1);
+        if (b == std::string::npos) { q = Queue(); return false; }   // not whole
+        q.titles.push_back(text.substr(a + 1, b - a - 1));
+        a = b;
+    }
+    return true;
+}
+
+// the rows the cluster gets: at most most songs around the one in focus (songs of the queue, 0-based)
+struct Page { unsigned first, rows; };
+inline Page page(const Queue& q, unsigned focus, unsigned most) {
+    Page p = { q.start, (unsigned)q.titles.size() };
+    if (p.rows <= most) return p;
+    const unsigned end = q.start + p.rows;
+    p.rows = most;
+    p.first = focus < q.start + most / 2 ? q.start : focus - most / 2;
+    if (p.first + most > end) p.first = end - most;
+    return p;
+}
+
+// a song's row: its title, or its number where the phone gave none
+inline std::string row(const Queue& q, unsigned song) {
+    if (!q.titles[song - q.start].empty()) return q.titles[song - q.start];
+    char b[24];
+    snprintf(b, sizeof(b), "%u", song + 1);
+    return b;
+}
+
+// the focus after the list changed under it: the same song where it is still at that place; else the song playing
+inline unsigned keepFocus(const Queue& was, const Queue& now, unsigned focus, unsigned playing) {
+    return was.has(focus) && now.has(focus) && was.titles[focus - was.start] == now.titles[focus - now.start] ? focus
+                                                                                                              : playing;
 }
 
 }  // namespace songs
