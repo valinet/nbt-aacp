@@ -100,6 +100,7 @@ double g_hudScale = 0.63, g_hudCx = 60, g_hudCy = 51;
 const double k6waCx = 86, k6waCy = 72;
 bool g_xf = false;                                   // polyline(): map the 6WA cluster geometry onto the HUD surface
 volatile int g_probeFktDone = 0, g_probeFktHasC01 = 0, g_probeC04 = -1, g_probeC04Op = -1;
+volatile int g_probeTxFail = 0;                      // kTxStatus for 0x0101 (no MOST cluster, e.g. MINI BKombi)
 volatile int g_probe15 = -1;                         // C04 on 0x15 (cdetect::colourLayout): -2 asked, 0 / 1 its answer
 // A 6WB's HUD without hud.on (owner 2026-12-21: used whenever it is there): its terminal 82/02 is asked for its guidance
 // area's size at the start; once it answers, the mirror is on as with an empty hud.on (cluster and HUD)
@@ -138,6 +139,7 @@ int g_gvSet[2][0x40][3];
 void gvForget(unsigned inst) { for (int t = 0; inst < 0x40 && t < 2; ++t) memset(g_gvSet[t][inst], 0, sizeof(g_gvSet[t][inst])); }
 const char* const kNav = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kAaState = "/fs/ram3/nbt-aa-state";
+const char* const kClusterNone = "/fs/ram3/nbt-cluster-none";
 const char* const kNavOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-nav-off";
 // A plain 6WA's drawing (g_wide6wa), tried live in the car (owner 2026-12-19: the arrows too far left, over the car's own
 // sign column, and a little big; where the speed sign and the alert go), from nbt_remote's Cluster page:
@@ -503,6 +505,12 @@ struct OneTerminal {
 // --bench: time from sending an ImageAddBitmap to its answer
 volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long long g_benchT = 0;
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
+    // Non-MOST clusters (e.g. MINI BKombi / kombi_low) bounce 0x0101 requests back as kTxStatus with swapped addresses
+    // (0101 -> our device). Check both src and dst.
+    if (cls == nbt::most::kTxStatus && (m.src == kKombi || m.dst == kKombi) && m.fblock == kFb) {
+        g_probeTxFail = 1;
+        return;
+    }
     if (m.fblock == kFb && m.src == kKombi && m.fkt == 0x000 && m.op == 0xC && !g_probeFktDone) {
         g_probeFktHasC01 = cdetect::listsC01(m.data, m.len) ? 1 : 0;   // a 6WA lists C01 too (cluster_detect.hpp)
         g_probeFktLen = m.len < sizeof(g_probeFktRaw) ? m.len : sizeof(g_probeFktRaw);
@@ -711,7 +719,8 @@ void polyline(const carrow::Shape& s) {
     for (size_t i = 0; i < s.p.size(); ++i) p.push_back(P(s.p[i].x, s.p[i].y));
     polyline(p, s.type);
 }
-void detectCluster() {
+// Returns false when MOST 0x0101 is unreachable (kTxStatus with no reply), e.g. MINI BKombi / base KOMBI.
+bool detectCluster() {
     nbt::most::Msg q;
     q.txType = 0; q.varTag = 1; q.varVal = 0;
     q.dst = kKombi; q.src = 0; q.fblock = kFb; q.inst = 0; q.fkt = 0x000; q.opType = 1; q.hdrTag = 0xFFFFu;
@@ -720,7 +729,15 @@ void detectCluster() {
     const long long tq = nowMs();
     send(0xC04, b);
     // a 6WA answers this C04 with op=F 05 only ~3.3 s later; the old 2 s wait gave up before that (cluster_detect.hpp)
-    while (cdetect::waiting(g_probeFktDone != 0, g_probeC04, nowMs() - tq) && !g_stop) usleep(cdetect::kStepMs * 1000);
+    while (cdetect::waiting(g_probeFktDone != 0, g_probeC04, nowMs() - tq) && !g_stop) {
+        if (g_probeTxFail && !g_probeFktDone && g_probeC04 < 0) break;
+        usleep(cdetect::kStepMs * 1000);
+    }
+    if (g_probeTxFail && !g_probeFktDone && g_probeC04 < 0) {
+        if (FILE* f = fopen(kClusterNone, "w")) { fputs("no-most-0101\n", f); fclose(f); }
+        printf("[cluster] MOST 0101 not reachable (txstatus) -> no MOST cluster (e.g. MINI BKombi / base KOMBI), guidance disabled\n");
+        return false;
+    }
     if (cdetect::is6wa(g_probeFktDone != 0, g_probeFktHasC01 != 0, g_probeC04)) g_6wa = true;
     printf("[cluster] detected %s (FktIDs=%d C01=%d C04(17)=%d, its op %d, after %lld ms)\n",
            g_6wa ? "6WA" : "6WB", g_probeFktDone, g_probeFktHasC01, g_probeC04, g_probeC04Op,
@@ -729,6 +746,7 @@ void detectCluster() {
     printf("[cluster] FktIDs answer, %u bytes:", (unsigned)g_probeFktLen);
     for (size_t i = 0; i < g_probeFktLen; ++i) printf(" %02X", g_probeFktRaw[i]);
     printf("\n");
+    return true;
 }
 // ---- nav.state's lanes: per lane its shape and whether to take it ------------------------------------------------------
 struct Lane { int shape; bool take; };
@@ -1828,9 +1846,10 @@ int main(int argc, char** argv) {
     for (int w = 0; w < 50 && g_most.state() != nbt::most::kUp && !g_stop; ++w) usleep(100000);
     if (g_most.state() != nbt::most::kUp) { printf("[cluster] MOST link not up\n"); return 3; }
     printf("[cluster] v2 up, own device 0x%04X\n", g_most.deviceId());
+    unlink(kClusterNone);
     if (forceCluster == 1) { g_6wa = true; printf("[cluster] forced 6WA\n"); }
     else if (forceCluster == 2) { g_6wa = false; printf("[cluster] forced 6WB\n"); }
-    else detectCluster();
+    else if (!detectCluster()) { fflush(stdout); _exit(0); }
     g_fastTx = true;
     // the colour layout by itself (owner 2026-12-21; cdetect::colourLayout): asked once on a 6WA, its answer waited for
     // as the detection's; cluster-f15-hud (--f15-hud) forces the layout without asking

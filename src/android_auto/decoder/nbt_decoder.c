@@ -87,6 +87,7 @@
 #include "nbt_picture_stale.h"
 #include "nbt_screen_nav.h"
 #include "nbt_sn_readback.h"
+#include "../../wifi/vin7.h"
 
 #define RT_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
 #define HIDDEN_FILE "/fs/ram3/nbt-aa-hidden"
@@ -1405,7 +1406,7 @@ static void panel_geometry(void)
             x = g_lay.left ? in : fw - in - g_panel.w;
             y = PANEL_Y + ALT_TRIP_DROP;
         }
-        g_mini = g_opt.width == 1280 && access(RT_DIR "/mini-screen", F_OK) == 0 ? 40 : 0;
+        g_mini = g_opt.width == 1280 && car_mini_screen() && access(RT_DIR "/split800", F_OK) != 0 ? 40 : 0;
         x += x + g_panel.w / 2 < fw / 2 ? g_mini : -g_mini;   /* towards the middle, into the picture */
         g_sub.x = (int)read_number(RT_DIR "/decoder.panelx", x);
         g_sub.y = (int)read_number(RT_DIR "/decoder.panely", y);

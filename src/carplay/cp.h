@@ -77,6 +77,7 @@ struct cp_options {
                                           (docs/WIRELESS-LOCAL-WIFI.md); wireless is set too */
     int pause_hidden;                  /* NBT_AA_BG_FOCUS=1: no frames to the decoder while the page is not on screen */
     char car_name[33];                 /* what the iPhone calls the car ("": "BMW NBT") */
+    char car_make[24];                 /* "BMW" (default) or "MINI" (auto-detected / car-make) */
     char device_id[18], bt_id[18];     /* AirPlay deviceID and bluetoothIDs (wireless: the board's Wi-Fi / BT) */
     int right_hand_drive;              /* /info rightHandDrive: NBT_DRIVE_SIDE=right (native_service, the car's side) */
     int rounded;                       /* "Prefer rounded corners" (carplay.rounded in the package): else square ones */
@@ -84,6 +85,7 @@ struct cp_options {
 };
 extern struct cp_options g_opt;
 #define CAR_NAME (g_opt.car_name[0] ? g_opt.car_name : "BMW NBT")
+#define CAR_MAKE (g_opt.car_make[0] ? g_opt.car_make : "BMW")
 extern volatile int g_stop;            /* the whole program ends */
 void cp_reached(int step);             /* a --stop-after step is done */
 

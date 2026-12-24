@@ -275,7 +275,7 @@ static int send_identification(struct link* l)
     l->loc_offer = location_enabled() && location_link(l) && l->loc_less < 2 ? LOC_GGA | LOC_RMC | (l->loc_less ? 0 : location_offers()) : 0;
     at = prm_str(b, at, 0, CAR_NAME);
     at = prm_str(b, at, 1, "NBT");
-    at = prm_str(b, at, 2, "BMW");
+    at = prm_str(b, at, 2, CAR_MAKE);
     at = prm_str(b, at, 3, "nbt-android-auto");
     at = prm_str(b, at, 4, "1.0");
     at = prm_str(b, at, 5, "1.0");
