@@ -1147,6 +1147,25 @@ struct gain_lim {
 
 static struct gain_lim g_main_lim, g_prompt_lim;
 
+/* The limiter's state that only decays (both envelopes after the gain was above 0 dB, the crossover in silence above
+ * 0 dB) went on into the double's subnormal range and stayed there: x (1 - 1/1920) rounds a value of under 960 of its
+ * steps back to itself. Every operation on such a value is a microcode assist on x87, paid in every frame from then on.
+ * A state below LIM_TINY is 0 (an envelope below 16000 does nothing); a filter's two states only together (one alone
+ * set to 0 rings the other up again, and it never comes to rest). */
+#define LIM_TINY 1e-20
+
+static void lim_rest(double* v)
+{
+    if (*v < LIM_TINY && *v > -LIM_TINY)
+        *v = 0.0;
+}
+
+static void lim_rest2(double* a, double* b)
+{
+    if (*a < LIM_TINY && *a > -LIM_TINY && *b < LIM_TINY && *b > -LIM_TINY)
+        *a = *b = 0.0;
+}
+
 static void lim_reset(struct gain_lim* lim, double init_gain)
 {
     memset(lim, 0, sizeof(*lim));
@@ -1195,6 +1214,8 @@ static void lim_process(struct gain_lim* lim, int* l, int* r, int gain_q12)
         }
         lim->env_l *= (1.0 - 1.0 / 1920.0);
         lim->env_h *= (1.0 - 1.0 / 1920.0);
+        lim_rest(&lim->env_l);
+        lim_rest(&lim->env_h);
         if (lim->gain_smooth == 1.0)
             return;   /* x 1: the samples as they are (and no float to int, two x87 control word switches each) */
         fl = in_l * lim->gain_smooth;
@@ -1220,9 +1241,15 @@ static void lim_process(struct gain_lim* lim, int* l, int* r, int gain_q12)
     r_hp = -(LR2_B0H * in_r + lim->rh1);
     lim->rh1 = LR2_B1H * in_r + LR2_A1 * r_hp + lim->rh2;
     lim->rh2 = LR2_B2H * in_r + LR2_A2 * r_hp;
+    lim_rest2(&lim->ll1, &lim->ll2);
+    lim_rest2(&lim->lh1, &lim->lh2);
+    lim_rest2(&lim->rl1, &lim->rl2);
+    lim_rest2(&lim->rh1, &lim->rh2);
     if (lim->gain_smooth <= 1.0) {
         lim->env_l *= (1.0 - 1.0 / 1920.0);
         lim->env_h *= (1.0 - 1.0 / 1920.0);
+        lim_rest(&lim->env_l);
+        lim_rest(&lim->env_h);
         fl = in_l * lim->gain_smooth;
         fr = in_r * lim->gain_smooth;
     } else {
@@ -1242,6 +1269,8 @@ static void lim_process(struct gain_lim* lim, int* l, int* r, int gain_q12)
             lim->env_h = ah;
         else
             lim->env_h += (ah - lim->env_h) * (1.0 / 1920.0);
+        lim_rest(&lim->env_l);
+        lim_rest(&lim->env_h);
         gl = lim->env_l > 16000.0 ? sqrt(16000.0 / lim->env_l) : 1.0;
         gh = lim->env_h > 16000.0 ? sqrt(16000.0 / lim->env_h) : 1.0;
         bl_l = lim_softclip(xl_l * gl, 20000.0, 0.60);
