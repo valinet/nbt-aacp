@@ -17,7 +17,8 @@ volatile int g_stop;
 void say(const char* fmt, ...) { (void)fmt; }
 void hexdump(const char* w, const void* b, unsigned n) { (void)w; (void)b; (void)n; }
 void cp_step(int rank, const char* fmt, ...) { (void)rank; (void)fmt; }
-long long ms_now(void) { return 0; }
+static long long g_now;
+long long ms_now(void) { return g_now; }
 void put16(unsigned char* p, unsigned v) { p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; }
 void put32(unsigned char* p, unsigned v) { put16(p, v >> 16); put16(p + 2, v & 0xffff); }
 unsigned get16(const unsigned char* p) { return (unsigned)p[0] << 8 | p[1]; }
@@ -55,15 +56,33 @@ static int g_fresh = 1;   /* 0: the next manoeuvre goes into the slot as the las
 static void add(unsigned id, const unsigned char* d, unsigned n) { g_len = prm(g_msg, g_len, id, d, n); }
 static void add16(unsigned id, int v) { unsigned char b[2]; put16(b, (unsigned)v & 0xffff); add(id, b, 2); }
 
+static void expect_field(const char* what, const char* key, const char* want)
+{
+    char got[512] = "", line[128];
+    FILE* f = fopen(NAV_STATE, "r");
+    if (!f) { perror(NAV_STATE); exit(2); }
+    int found = 0;
+    while (fgets(line, sizeof(line), f))
+        if (!strncmp(line, key, strlen(key)) && line[strlen(key)] == '=') {
+            snprintf(got, sizeof(got), "%s", line + strlen(key) + 1);
+            found = 1;
+        }
+    fclose(f);
+    got[strcspn(got, "\n")] = 0;
+    ++g_checks;
+    if (!found || strcmp(got, want)) {
+        printf("FAIL %s: %s=%s, want %s\n", what, key, found ? got : "(missing field)", want);
+        g_failed = 1;
+    }
+}
+
 /* one 5202 (index 0; no angle / side when NONE), then a 5201 guiding to it; nav.state's line key= */
 #define NONE 9999
 static void check(const char* what, int type, int angle, int side, const char* key, const char* want)
 {
     unsigned char b[4] = {1, 0, 0, 0};
-    char got[512] = "", line[128];
-    FILE* f;
     if (g_fresh)
-        memset(&g_man, 0, sizeof(g_man));   /* a fresh route */
+        nav_reset();   /* a fresh route */
     g_fresh = 1;
     g_len = 0;
     add16(1, 0);
@@ -85,18 +104,96 @@ static void check(const char* what, int type, int angle, int side, const char* k
     add(10, b, 4);
     add16(13, 0);
     route_guidance(g_msg, g_len);
-    if ((f = fopen(NAV_STATE, "r")) != 0) {
-        while (fgets(line, sizeof(line), f))
-            if (!strncmp(line, key, strlen(key)) && line[strlen(key)] == '=')
-                snprintf(got, sizeof(got), "%s", line + strlen(key) + 1);
-        fclose(f);
+    expect_field(what, key, want);
+}
+
+static void send_turn(unsigned index, unsigned char type, const char* road)
+{
+    g_len = 0;
+    add16(1, index);
+    add(3, &type, 1);
+    add(4, (const unsigned char*)road, (unsigned)strlen(road));
+    manoeuvre(g_msg, g_len);
+}
+
+static void guide(unsigned char state, int cur, int next)
+{
+    unsigned char b[4];
+    g_len = 0;
+    add(1, &state, 1);
+    if (cur >= 0) {
+        put16(b, cur);
+        put16(b + 2, (unsigned)next);
+        add(13, b, next < 0 ? 2 : 4);
     }
-    got[strcspn(got, "\n")] = 0;
+    route_guidance(g_msg, g_len);
+}
+
+static void long_route(void)
+{
+    guide(0, -1, -1);
+    /* Preloaded 5202s must survive even when their indices differ by a multiple of 64. */
+    for (unsigned i = 0; i < 130; ++i)
+        send_turn(i, i == 63 ? 48 : i == 64 ? 2 : 1, i == 0 ? "First" : i == 64 ? "Second" : "Other");
+    guide(1, 0, 64);
+    expect_field("first turn retained", "road", "First");
+    expect_field("next turn across 64", "road2", "Second");
+    guide(1, 63, 64);
+    expect_field("before stop", "type", "10");
+    expect_field("before stop", "type2", "8");
+    /* The F35 log: accessory stayed on. A possible next 5201 arrives 132 s into a 267 s stop. */
+    for (int sec = 1; sec <= 267; ++sec) {
+        g_now += 1000;
+        if (sec == 132) guide(1, 64, 65);
+        nav_refresh();
+        if (!iap2_nav_active() || g_now - g_rg.written > 5000) {
+            printf("FAIL lost guidance at %d s\n", sec);
+            g_failed = 1;
+            break;
+        }
+    }
     ++g_checks;
-    if (strcmp(got, want)) {
-        printf("FAIL %s: %s=%s, want %s\n", what, key, got, want);
-        g_failed = 1;
-    }
+    expect_field("past 63", "status", "1");
+    expect_field("past 63", "type", "8");
+    expect_field("past 63", "road", "Second");
+    expect_field("past 63", "type2", "7");
+    guide(1, -1, -1);
+    expect_field("partial update keeps index", "road", "Second");
+    guide(6, 129, 130);
+    expect_field("proceed to route", "type", "7");
+    expect_field("missing next", "type2", "-1");
+    send_turn(130, 2, "Later");
+    expect_field("late next", "road2", "Later");
+    guide(1, 65535, -1);
+    expect_field("5201 before 5202", "status", "1");
+    expect_field("no stale arrow", "type", "-1");
+    g_len = 0;
+    add16(1, 65535);
+    manoeuvre(g_msg, g_len);
+    expect_field("incomplete 5202 stays pending", "type", "-1");
+    send_turn(65535, 48, "Last");
+    expect_field("late current", "type", "10");
+    expect_field("full 16-bit index", "road", "Last");
+    g_len = 0;
+    add16(1, 65535);
+    manoeuvre(g_msg, g_len);
+    expect_field("incomplete update keeps turn", "type", "10");
+    guide(0, -1, -1);
+    g_now += 20000;
+    nav_refresh();
+    expect_field("route ended", "status", "0");
+    guide(1, 64, -1);
+    expect_field("new route, no old road", "road", "");
+    expect_field("new route, no old arrow", "type", "-1");
+    send_turn(64, 1, "New");
+    expect_field("new route", "road", "New");
+    guide(0, -1, -1);
+    FILE* f = fopen(NAV_STATE, "w");
+    if (!f) { perror(NAV_STATE); exit(2); }
+    fputs("status=1\nsrc=screen\n", f);
+    fclose(f);
+    guide(0, -1, -1);
+    expect_field("idle iAP2 leaves Waze alone", "src", "screen");
 }
 
 int main(void)
@@ -136,6 +233,7 @@ int main(void)
     check("ring exit to the left", 28, -90, 1, "type", "32");
     g_fresh = 0;
     check("off-ramp (8) in a used slot", 8, NONE, NONE, "type", "22");
+    long_route();
     printf("%d checks, %s\n", g_checks, g_failed ? "FAILED" : "all passed");
     return g_failed;
 }

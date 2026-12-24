@@ -981,13 +981,32 @@ static int np_text(const unsigned char* g, unsigned len, unsigned id, char* out,
 #ifndef NAV_STATE
 #define NAV_STATE "/fs/ram3/nbt-aa-native/nav.state"
 #endif
-static struct {
-    int type, angle, has_angle, lht;   /* lht: 5202's driving side says left-hand traffic */
+struct nav_man {
+    int valid, type, angle, has_angle, lht;   /* lht: 5202's driving side says left-hand traffic */
     char road[124];
     char exits[36];   /* the junction's other roads, as nav.state's exits= */
-} g_man[64];
+};
+/* 5201 and 5202 use 16-bit indices. The phone may send the whole route up front, so a later
+ * turn must not evict an earlier one. Allocate only the pages the route actually uses. */
+enum { MAN_PAGE = 64 };
+static struct nav_man* g_man[65536 / MAN_PAGE];
+static pthread_mutex_t g_nav_lock = PTHREAD_MUTEX_INITIALIZER;   /* Bluetooth and the tunnel share one route */
+
+static struct nav_man* nav_man_at(unsigned index, int create)
+{
+    if (index > 0xffff)
+        return 0;
+    struct nav_man** page = &g_man[index / MAN_PAGE];
+    if (!*page && create)
+        *page = calloc(MAN_PAGE, sizeof(**page));
+    if (!*page)
+        return 0;
+    struct nav_man* m = *page + index % MAN_PAGE;
+    return create || m->valid ? m : 0;
+}
+
 static struct {
-    unsigned seq, state, unit, cur, next, has_next, lane, lanes_on;
+    unsigned seq, state, unit, cur, has_cur, next, has_next, lane, lanes_on;
     int active;   /* 1 while iAP2 has written status=1 to nav.state */
     long long dist, written;
     char dist_text[16];
@@ -997,6 +1016,18 @@ static char g_lanes[16][40];   /* per lane picture: "4h,1o,1o" as nbt_cluster re
 /* 1 = on the route, 6 = "proceed to the route" (parked beside the road: the first manoeuvre is already given; car
  * 2026-11-25) */
 #define GUIDING (g_rg.state == 1 || g_rg.state == 6)
+
+static void nav_reset(void)
+{
+    const unsigned seq = g_rg.seq;
+    for (unsigned i = 0; i < sizeof(g_man) / sizeof(g_man[0]); ++i) {
+        free(g_man[i]);
+        g_man[i] = 0;
+    }
+    memset(&g_rg, 0, sizeof(g_rg));
+    g_rg.seq = seq;
+    memset(g_lanes, 0, sizeof(g_lanes));
+}
 
 /* iAP2 manoeuvre type -> Android Auto's (as nbt_cluster draws it). An off-ramp (8) turns to the side of its exit angle,
  * without one to the driving side's; a U-turn to the driving side's (its angle is about +-180, the sign tells no side);
@@ -1029,33 +1060,42 @@ static int nav_type(unsigned t, int angle, int lht)
 static void nav_write(void)
 {
     char buf[768];   /* at most about 500: two roads of 123 bytes, lanes, exits, exitno */
-    const int on = GUIDING && g_rg.cur < 64, two = on && g_rg.has_next && g_rg.next < 64;
+    const int on = GUIDING;
     /* Do not clobber another source's nav.state (e.g. nbt_decoder's Waze src=screen reader) with status=0
      * when iAP2 itself was not guiding; iOS sends non-guiding 0x5201 updates while Waze runs or starts a route. */
     if (!on && !g_rg.active)
         return;
     g_rg.active = on;
-    const int type = on ? nav_type((unsigned)g_man[g_rg.cur].type, g_man[g_rg.cur].angle, g_man[g_rg.cur].lht) : 0;
+    /* A 5201 can arrive before its 5202. Keep guiding with the cluster's unknown icon until
+     * the turn arrives, without inventing a straight ahead arrow or reusing the last turn. */
+    const struct nav_man* cur = on && g_rg.has_cur ? nav_man_at(g_rg.cur, 0) : 0;
+    const struct nav_man* next = on && g_rg.has_next ? nav_man_at(g_rg.next, 0) : 0;
+    const int type = cur ? nav_type((unsigned)cur->type, cur->angle, cur->lht) : on ? -1 : 0;
     const int ring = type == 34 || type == 32;
-    const int raw = on ? g_man[g_rg.cur].type : 0;
+    const int raw = cur ? cur->type : -1;
     const int exit_number = raw >= 28 && raw <= 46 ? raw - 27 : 0;
     const int m = snprintf(buf, sizeof(buf),
                            "seq=%u\nstatus=%d\ntype=%d\nangle=%d\nhas_angle=%d\ndist_m=%lld\ndist_text=%s\nunit=%u\nroad=%s\n"
                            "type2=%d\nroad2=%s\nlanes=%s\nexits=%s\nexitno=%d\n",
                            ++g_rg.seq, on, type,
-                           !on ? 0 : type == 32 ? 180 + g_man[g_rg.cur].angle : 180 - g_man[g_rg.cur].angle,
-                           ring && g_man[g_rg.cur].has_angle, g_rg.dist,
-                           g_rg.dist_text, g_rg.unit, on ? g_man[g_rg.cur].road : "",
-                           two ? nav_type((unsigned)g_man[g_rg.next].type, g_man[g_rg.next].angle, g_man[g_rg.next].lht) : -1,
-                           two ? g_man[g_rg.next].road : "",
+                           !cur ? 0 : type == 32 ? 180 + cur->angle : 180 - cur->angle,
+                           ring && cur->has_angle, g_rg.dist,
+                           g_rg.dist_text, g_rg.unit, cur ? cur->road : "",
+                           next ? nav_type((unsigned)next->type, next->angle, next->lht) : -1,
+                           next ? next->road : "",
                            on && g_rg.lanes_on && g_rg.lane < 16 ? g_lanes[g_rg.lane] : "",
-                           ring ? g_man[g_rg.cur].exits : "", exit_number);
-    static int logged = -1;   /* the manoeuvre the cluster gets, when it changes (discussion 40: wrong arrows on close
-                               * turns); no road names */
-    if (on && (int)(g_rg.cur << 8 | (unsigned)g_man[g_rg.cur].type) != logged) {
-        logged = (int)(g_rg.cur << 8 | (unsigned)g_man[g_rg.cur].type);
-        say("iap2: manoeuvre %u for the cluster: iPhone type %d -> %d, %lld m; then %d (type %d)", g_rg.cur,
-            g_man[g_rg.cur].type, type, g_rg.dist, two ? (int)g_rg.next : -1, two ? g_man[g_rg.next].type : -1);
+                           ring ? cur->exits : "", exit_number);
+    static int logged = -1, logged_type;   /* log only changes, without road names */
+    if (!on)
+        logged = -1;
+    else if (g_rg.has_cur && ((int)g_rg.cur != logged || raw != logged_type)) {
+        logged = (int)g_rg.cur;
+        logged_type = raw;
+        if (cur)
+            say("iap2: manoeuvre %u for the cluster: iPhone type %d -> %d, %lld m; then %d (type %d)", g_rg.cur,
+                raw, type, g_rg.dist, next ? (int)g_rg.next : -1, next ? next->type : -1);
+        else
+            say("iap2: waiting for manoeuvre %u (state %u)", g_rg.cur, g_rg.state);
     }
     const int fd = open(NAV_STATE ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
@@ -1070,48 +1110,60 @@ static void nav_write(void)
  * (cp_alt.c) leaves nav.state to it, owner 2026-12-19 */
 int iap2_nav_active(void)
 {
-    return g_rg.active;
+    pthread_mutex_lock(&g_nav_lock);
+    const int active = g_rg.active;
+    pthread_mutex_unlock(&g_nav_lock);
+    return active;
 }
 
 static void manoeuvre(const unsigned char* p, unsigned n)
 {
     unsigned l, i, at = 0, len = 0;
     const unsigned char* v = prm_find(p, n, 1, &l);
-    if (!v || l < 2 || (i = get16(v)) >= 64)
+    if (!v || l < 2)
         return;
-    g_man[i].angle = g_man[i].has_angle = g_man[i].lht = 0;   /* the slot's last manoeuvre may have had them, this one may not */
+    i = get16(v);
+    v = prm_find(p, n, 3, &l);
+    if (!v || !l)
+        return;   /* an incomplete update must not replace a known turn with a straight arrow */
+    struct nav_man* m = nav_man_at(i, 1);
+    if (!m) {
+        say("iap2: no memory for manoeuvre %u", i);
+        return;
+    }
+    memset(m, 0, sizeof(*m));
+    m->valid = 1;
+    m->type = v[0];
     while (at + 4 <= n) {   /* every parameter 10 is another road of the junction; the one we came from is left out */
         const unsigned pl = get16(p + at);
         if (pl < 4 || at + pl > n)
             break;
-        if (get16(p + at + 2) == 10 && pl >= 6 && len + 6 < sizeof(g_man[i].exits)) {
+        if (get16(p + at + 2) == 10 && pl >= 6 && len + 6 < sizeof(m->exits)) {
             const int a = (short)get16(p + at + 4);
             if (a > -160 && a < 160)
-                len += (unsigned)snprintf(g_man[i].exits + len, sizeof(g_man[i].exits) - len, "%s%d", len ? "," : "",
+                len += (unsigned)snprintf(m->exits + len, sizeof(m->exits) - len, "%s%d", len ? "," : "",
                                           180 - a);
         }
         at += pl;
     }
-    g_man[i].exits[len] = 0;
-    if ((v = prm_find(p, n, 3, &l)) != 0 && l >= 1)
-        g_man[i].type = v[0];
+    m->exits[len] = 0;
     if ((v = prm_find(p, n, 11, &l)) != 0 && l >= 2) {
-        g_man[i].angle = (short)get16(v);
-        g_man[i].has_angle = 1;
+        m->angle = (short)get16(v);
+        m->has_angle = 1;
     }
     if ((v = prm_find(p, n, 8, &l)) != 0 && l >= 1)
-        g_man[i].lht = v[0] == 1;
+        m->lht = v[0] == 1;
     /* Yandex supplies the street in the manoeuvre title. Never reuse the previous slot's road. */
-    g_man[i].road[0] = 0;
-    np_text(p, n, 4, g_man[i].road, sizeof(g_man[i].road));
-    if (!g_man[i].road[0])
-        np_text(p, n, 2, g_man[i].road, sizeof(g_man[i].road));
-    const int t = nav_type((unsigned)g_man[i].type, 0, g_man[i].lht);
-    if (g_man[i].type >= 28 && g_man[i].type <= 46 && !g_man[i].has_angle)
-        say("iap2: manoeuvre %u: roundabout exit %d, no angle", i, g_man[i].type - 27);
+    np_text(p, n, 4, m->road, sizeof(m->road));
+    if (!m->road[0])
+        np_text(p, n, 2, m->road, sizeof(m->road));
+    const int t = nav_type((unsigned)m->type, 0, m->lht);
+    if (m->type >= 28 && m->type <= 46 && !m->has_angle)
+        say("iap2: manoeuvre %u: roundabout exit %d, no angle", i, m->type - 27);
     else if (t == 34 || t == 32)
-        say("iap2: manoeuvre %u: roundabout type %d, exit at %d degrees, others %s", i, g_man[i].type, g_man[i].angle,
-            g_man[i].exits);
+        say("iap2: manoeuvre %u: roundabout type %d, exit at %d degrees, others %s", i, m->type, m->angle, m->exits);
+    if (GUIDING && ((g_rg.has_cur && g_rg.cur == i) || (g_rg.has_next && g_rg.next == i)))
+        nav_write();
 }
 
 /* an angle (clockwise from straight on) -> the lane arrow's shape in nav.state */
@@ -1157,6 +1209,7 @@ static void lane_guidance(const unsigned char* p, unsigned n)
 static void route_guidance(const unsigned char* p, unsigned n)
 {
     static const unsigned char units[5] = {3, 5, 1, 7, 6};   /* -> nav.state: km, mi, m, yd, ft */
+    const unsigned was = g_rg.state;
     unsigned l;
     const unsigned char* v;
     if ((v = prm_find(p, n, 1, &l)) != 0 && l >= 1) {
@@ -1171,6 +1224,7 @@ static void route_guidance(const unsigned char* p, unsigned n)
     np_text(p, n, 11, g_rg.dist_text, sizeof(g_rg.dist_text));
     if ((v = prm_find(p, n, 13, &l)) != 0 && l >= 2) {
         g_rg.cur = get16(v);
+        g_rg.has_cur = 1;
         g_rg.has_next = l >= 4;
         if (g_rg.has_next)
             g_rg.next = get16(v + 2);
@@ -1180,6 +1234,17 @@ static void route_guidance(const unsigned char* p, unsigned n)
     if ((v = prm_find(p, n, 18, &l)) != 0 && l >= 1)
         g_rg.lanes_on = v[0];
     nav_write();
+    if (was && !g_rg.state)
+        nav_reset();
+}
+
+/* The cluster expires nav.state after 15 s. The phone can be quiet for much longer at a stop. */
+static void nav_refresh(void)
+{
+    pthread_mutex_lock(&g_nav_lock);
+    if (GUIDING && ms_now() - g_rg.written > 5000)
+        nav_write();
+    pthread_mutex_unlock(&g_nav_lock);
 }
 
 /* StartLocationInformation (fffa): its parameters' ids are the sentences asked for. An iPhone's (iOS 27.0.1, DiPlay
@@ -1270,11 +1335,12 @@ static void on_message(struct link* l, unsigned id, const unsigned char* p, unsi
             sv && sl ? sv[0] : -1);
     }
     switch (id) {
-    case 0x5201:   /* route guidance for the instrument cluster (JayJay3071): nav.state for nbt_cluster */
-        route_guidance(p, n);
-        break;
-    case 0x5202:
-        manoeuvre(p, n);
+    case 0x5201: case 0x5202: case 0x5204:   /* route guidance for the instrument cluster (JayJay3071) */
+        pthread_mutex_lock(&g_nav_lock);
+        if (id == 0x5201) route_guidance(p, n);
+        else if (id == 0x5202) manoeuvre(p, n);
+        else lane_guidance(p, n);
+        pthread_mutex_unlock(&g_nav_lock);
         break;
     case 0xae01: {   /* the iPhone's power update, logged when it changes: some iPhones leave USB 0.1 s after our ae03
                       * (1000 mA, charging); offered 500 mA one stayed (start_control) */
@@ -1289,9 +1355,6 @@ static void on_message(struct link* l, unsigned id, const unsigned char* p, unsi
         }
         break;
     }
-    case 0x5204:
-        lane_guidance(p, n);
-        break;
     case 0x1d00:
         send_identification(l);
         break;
@@ -1599,11 +1662,7 @@ int iap2_run(const struct iap2_io* io, const struct iap2_carplay* cp, int mode)
         }
         commands(l);
         location_send(l);
-        /* nbt_cluster shows the guidance only while nav.state is younger than 15 s; the iPhone sends nothing while
-         * nothing changes (standing at a light), so the file is written again every 5 s (car 2026-11-24: the arrow
-         * went on and off) */
-        if (GUIDING && ms_now() - g_rg.written > 5000)
-            nav_write();
+        nav_refresh();
         if (l->rg_at && now >= l->rg_at) {
             l->rg_at = 0;
             if (!l->rg_seen && l->authenticated && l->rg_tries < 3) {
@@ -1692,8 +1751,10 @@ int iap2_run(const struct iap2_io* io, const struct iap2_carplay* cp, int mode)
         l->carplay_sent);
     if (mode != IAP2_BLUETOOTH) {
         flag_clear("/fs/ram3/nbt-aa-media");
+        pthread_mutex_lock(&g_nav_lock);
         unlink(NAV_STATE);
-        g_rg.active = 0;
+        nav_reset();
+        pthread_mutex_unlock(&g_nav_lock);
         flag_clear("/fs/ram3/nbt-cp-nowplaying");
         flag_clear("/fs/ram3/nbt-cp-signal");
         flag_clear("/fs/ram3/nbt-cp-call");

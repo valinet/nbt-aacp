@@ -170,11 +170,11 @@ static void guidance(void)
     }
     if (a.reset) {   /* a new session, or this reader fell behind: the route as it stands now */
         if (g_session && g_session != a.session) say("ChairPlay: a new CarPlay session");
-        memset(&g_man, 0, sizeof(g_man));
         if (GUIDING) {
             g_rg.state = 0;
             nav_write();   /* status=0 for nbt_cluster */
         }
+        nav_reset();
     }
     g_session = a.session;
     g_after = a.seq;
@@ -338,7 +338,7 @@ int main(int argc, char** argv)
     for (;;) {
         const long long began = ms_now();
         guidance();
-        if (GUIDING && ms_now() - g_rg.written > 5000) nav_write();   /* as nbt_carplay: fresh for nbt_cluster */
+        nav_refresh();
         altscreen();
         g_waze = g_pub.have_shown && g_pub.shown.status == 1 && !iap2_nav_active();
         if (ms_now() - began < 100) usleep(100000);   /* never a tight loop, whatever ChairPlay answers */
