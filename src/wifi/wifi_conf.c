@@ -76,7 +76,7 @@ int wifi_conf_parse(const char* text, struct wifi_conf* c, char* err, unsigned e
         trim(val);
         if (!strcmp(key, "ssid")) {
             if (strlen(val) > 32) {
-                snprintf(err, err_size, "line %u: ssid: at most 32 bytes (empty: \"BMW \" and the VIN's last 5)", line);
+                snprintf(err, err_size, "line %u: ssid: at most 32 bytes (empty: car make and the VIN's last 5)", line);
                 return -1;
             }
             snprintf(c->ssid, sizeof(c->ssid), "%s", val);

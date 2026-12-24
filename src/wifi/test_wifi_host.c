@@ -195,6 +195,21 @@ static void test_conf(void)
         check("a name that is set stays", !strcmp(c.ssid, "BMW 56985"));
         check("an empty ssid line: automatic; without the VIN", !wifi_conf_parse("ssid=\n", &c, err, sizeof(err)) &&
               !c.ssid[0] && (wifi_ssid_auto(&c, ""), !strcmp(c.ssid, "BMW NBT")));
+        check("car_make_is_mini", car_make_is_mini("MINI") && car_make_is_mini("mini") &&
+              !car_make_is_mini("BMW") && !car_make_is_mini("MINIs"));
+#ifndef _WIN32
+        setenv("NBT_CAR_MAKE", "MINI", 1);
+        c.ssid[0] = 0;
+        wifi_ssid_auto(&c, "3A16354");
+        check("MINI automatic name", !strcmp(c.ssid, "MINI 16354"));
+        c.ssid[0] = 0;
+        wifi_ssid_auto(&c, "");
+        check("MINI fallback name without VIN", !strcmp(c.ssid, "MINI NBT"));
+        unsetenv("NBT_CAR_MAKE");
+        c.ssid[0] = 0;
+        wifi_ssid_auto(&c, "F256985");
+        check("BMW name restored after unsetting NBT_CAR_MAKE", !strcmp(c.ssid, "BMW 56985"));
+#endif
         wifi_conf_defaults(&c);
     }
     check("a full file", !wifi_conf_parse("# comment\n\nssid = My Car \npassphrase=abcdefgh1\ncountry=GB\n"

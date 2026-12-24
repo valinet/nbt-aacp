@@ -381,10 +381,16 @@ static int wireless(struct iap2_carplay* cp)
     cp_step(STEP_WAIT_PHONE, "Wireless: waiting for the iPhone over Bluetooth");
     say("wireless: board Bluetooth %s, Wi-Fi \"%s\" (%s), channel %u", g_opt.bt_id, ssid, g_opt.device_id,
         cp->channel);
-    if (relay_printf("deviceid %s\nfeatures 0x%x,0x%x\npk %s\npi %s\nsrcvers %s\nmodel NBT\nname BMW NBT\n"
+    if (!g_opt.car_name[0]) {
+        char vin7[8] = "";
+        if (!vin7_read(VIN7_FILE, vin7))
+            vin7_read(VIN7_KEPT, vin7);
+        car_name(vin7, g_opt.car_name, sizeof(g_opt.car_name));
+    }
+    if (relay_printf("deviceid %s\nfeatures 0x%x,0x%x\npk %s\npi %s\nsrcvers %s\nmodel NBT\nname %s\n"
                      "address %s\nport %u\nend\n",
                      g_opt.device_id, (unsigned)(f & 0xffffffffu), (unsigned)(f >> 32), cp->public_key,
-                     airplay_pairing_id(), cp->source_version, cp->address, cp->port))
+                     airplay_pairing_id(), cp->source_version, CAR_NAME, cp->address, cp->port))
         return 1;
     g_relay_up = 1;
     do {
@@ -682,8 +688,9 @@ int main(int argc, char** argv)
     /* "Prefer rounded corners" (iDrive's Advanced page, 2026-12-03): read once per run, so it applies at the next
      * connection (cp_airplay.c, info_plist) */
     g_opt.rounded = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.rounded", F_OK) == 0;
+    car_make_get(g_opt.car_make, sizeof(g_opt.car_make));
     /* "Enable MINI screen": not in split screen; the safe area is left out, the MINI's corners are in the black margins */
-    g_opt.mini = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/mini-screen", F_OK) == 0 &&
+    g_opt.mini = car_mini_screen() &&
                  access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/split800", F_OK) != 0;
     if (g_opt.mini)
         g_opt.rounded = 0;

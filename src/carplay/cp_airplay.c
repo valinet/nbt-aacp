@@ -34,6 +34,7 @@
 #include "cp_clock.h"
 #include "cp_crypto.h"
 #include "cp_tel.h"
+#include "../wifi/vin7.h"
 #include "mbedtls/platform_util.h"
 
 #define MAIN_UUID "e5f7a68d-7b0f-4305-984b-974f677a150b"
@@ -665,15 +666,19 @@ static unsigned char* oem_icon_drawn(unsigned size, unsigned* out_n)
  * size x size, 4 x 4 samples per pixel. 0 when there is no such file or no dark ring in it. */
 static unsigned char* oem_icon_car(unsigned size, unsigned* out_n)
 {
-    static const char* const files[] = {"/fs/sda0/opt/mm/data/ipodlogo/bmw_310_168.logo",
-                                        "/fs/sda0/opt/mm/data/ipodlogo/bmw_166_76.logo"};
+    static const char* const bmw_files[] = {"/fs/sda0/opt/mm/data/ipodlogo/bmw_310_168.logo",
+                                            "/fs/sda0/opt/mm/data/ipodlogo/bmw_166_76.logo"};
+    static const char* const mini_files[] = {"/fs/sda0/opt/mm/data/ipodlogo/mini_310_168.logo",
+                                             "/fs/sda0/opt/mm/data/ipodlogo/mini_166_76.logo"};
+    const char* const* files = car_make_is_mini(CAR_MAKE) ? mini_files : bmw_files;
+    const unsigned nfiles = 2;
     unsigned char* f = (unsigned char*)malloc(160 * 1024);
     unsigned char *px = 0, *png = 0;
     unsigned k, w = 0, h = 0, stride = 0, x, y;
     int n = -1, x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
     if (!f)
         return 0;
-    for (k = 0; k < sizeof(files) / sizeof(files[0]); ++k) {
+    for (k = 0; k < nfiles; ++k) {
         n = file_read(files[k], f, 160 * 1024);
         if (n < 8)
             continue;
@@ -752,16 +757,18 @@ static void oem_icon(struct bp* d)
 {
     static unsigned char* png;
     static unsigned png_n, w, h;
-    char label[64] = "BMW";
+    char label[64];
     struct bp *icons, *icon;
-    int n = file_read(OEM_DIR "carplay.oem-label", label, sizeof(label) - 1);
+    int n;
+    snprintf(label, sizeof(label), "%s", CAR_MAKE);
+    n = file_read(OEM_DIR "carplay.oem-label", label, sizeof(label) - 1);
     if (n > 0) {
         label[n] = 0;
         label[strcspn(label, "\r\n")] = 0;
         if (!label[0])
-            strcpy(label, "BMW");
+            snprintf(label, sizeof(label), "%s", CAR_MAKE);
     } else
-        strcpy(label, "BMW");
+        snprintf(label, sizeof(label), "%s", CAR_MAKE);
     if (!png) {
         unsigned char* f = (unsigned char*)malloc(200 * 1024);
         n = f ? file_read(OEM_DIR "carplay.oem-icon.png", f, 200 * 1024) : -1;
@@ -814,7 +821,7 @@ static struct bp* info_plist(const struct session* s)
     bp_set(d, "features", bp_uint(FEATURES));
     bp_set(d, "statusFlags", bp_int(4));
     bp_set(d, "model", bp_str("NBT"));
-    bp_set(d, "manufacturer", bp_str("BMW"));
+    bp_set(d, "manufacturer", bp_str(CAR_MAKE));
     bp_set(d, "deviceID", bp_str(DEVICE_ID));
     list = bp_set(d, "bluetoothIDs", bp_array());
     bp_add(list, bp_str(BT_ID));
@@ -939,9 +946,19 @@ static struct bp* info_plist(const struct session* s)
         alt_display(displays);
     say("airplay: /info AltScreen (turn card for the cluster): %s", g_alt ? "1280x200 declared" : "not declared");
     list = bp_set(d, "hidDevices", bp_array());
-    bp_add(list, hid_device(HID_KNOB, "BMW iDrive Controller", KNOB_DESCRIPTOR, sizeof(KNOB_DESCRIPTOR)));
-    bp_add(list, hid_device(HID_MEDIA, "BMW Media Keys", MEDIA_DESCRIPTOR, sizeof(MEDIA_DESCRIPTOR)));
-    bp_add(list, hid_device(HID_PHONE, "BMW Telephony", PHONE_DESCRIPTOR, sizeof(PHONE_DESCRIPTOR)));
+    if (!strcmp(CAR_MAKE, "BMW")) {
+        bp_add(list, hid_device(HID_KNOB, "BMW iDrive Controller", KNOB_DESCRIPTOR, sizeof(KNOB_DESCRIPTOR)));
+        bp_add(list, hid_device(HID_MEDIA, "BMW Media Keys", MEDIA_DESCRIPTOR, sizeof(MEDIA_DESCRIPTOR)));
+        bp_add(list, hid_device(HID_PHONE, "BMW Telephony", PHONE_DESCRIPTOR, sizeof(PHONE_DESCRIPTOR)));
+    } else {
+        char hknob[48], hmedia[48], hphone[48];
+        snprintf(hknob, sizeof(hknob), "%s Controller", CAR_MAKE);
+        snprintf(hmedia, sizeof(hmedia), "%s Media Keys", CAR_MAKE);
+        snprintf(hphone, sizeof(hphone), "%s Telephony", CAR_MAKE);
+        bp_add(list, hid_device(HID_KNOB, hknob, KNOB_DESCRIPTOR, sizeof(KNOB_DESCRIPTOR)));
+        bp_add(list, hid_device(HID_MEDIA, hmedia, MEDIA_DESCRIPTOR, sizeof(MEDIA_DESCRIPTOR)));
+        bp_add(list, hid_device(HID_PHONE, hphone, PHONE_DESCRIPTOR, sizeof(PHONE_DESCRIPTOR)));
+    }
     oem_icon(d);
     return d;
 }
