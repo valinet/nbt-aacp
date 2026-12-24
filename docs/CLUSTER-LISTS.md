@@ -36,6 +36,9 @@ checkbox is "Favourites before Recent calls" now (`favourites-first`).
 
 The title follows the phone's now playing, with "|| " before it while paused (nothing while playing): CarPlay's (nbt_carplay), or Android Auto's media metadata (the session
 writes it to `/fs/ram3/nbt-aa-nowplaying`, patches/nbt-aad-aa_session-media-title.patch; 2026-12-04, not car-tested).
+With CarPlay its place in the queue stands beside it, "Title 5/25", where the iPhone gives one (queue index and count of
+its now playing; Android Auto gives none here); a title too long for the row is shortened with "…" so that the place
+is whole (`song_list.hpp`, `songs::withPlace`; host only).
 An Android Auto phone that has sent no title yet keeps the old keys: a turn skips, a push plays / pauses. The overlay
 menu (a long push) works with both.
 

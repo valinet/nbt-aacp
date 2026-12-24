@@ -102,6 +102,7 @@
 #include "most/client.hpp"
 #include "kombi_list.hpp"
 #include "cluster_scene.hpp"
+#include "song_list.hpp"
 #include "car/ccs_config.hpp"
 #include "car/ccs_input.hpp"
 #include <dirent.h>
@@ -3940,15 +3941,17 @@ void command(const std::string& c) {
 // the track playing: nbt_carplay's file with CarPlay, the Android Auto session's (patches/nbt-aad-aa_session-media-
 // title.patch, the phone's media metadata) otherwise; the same lines (title, artist, queue position)
 const char* nowFile() { return carPlaySession() ? "/fs/ram3/nbt-cp-nowplaying" : "/fs/ram3/nbt-aa-nowplaying"; }
-std::string nowTitle() {
+// the title and its place in the phone's queue ("Title 5/25", songs::withPlace), where the phone gives one
+std::string nowTitle(bool paused) {
     std::string s;
     readText(nowFile(), s);
-    return split(s, '\n')[0];
+    const std::vector<std::string> l = split(s, '\n');
+    return songs::withPlace((paused ? "|| " : "") + l[0], songs::place(l.size() > 2 ? l[2] : ""));
 }
 // the title as the track list shows it: "|| " before it while paused (user 2026-12-04; the cluster's font has no
 // play / pause signs, car 2026-12-04: ASCII is safe), nothing while playing; /fs/ram3/nbt-aa-media (2 playing,
 // 3 paused) comes from either phone. A change of either redraws the list (step).
-std::string shownTitle() { return (mediaState() == 3 ? "|| " : "") + nowTitle(); }
+std::string shownTitle() { return nowTitle(mediaState() == 3); }
 // a track list can be shown: a session runs and its title comes (CarPlay always; Android Auto once the phone has sent
 // a title: before that, and with a phone that sends none, the roller keeps its keys)
 bool trackList() {

@@ -662,14 +662,16 @@ static void cluster_write(const char* path, const char* text)
 static struct {
     char title[128], artist[128];
     unsigned index, count;
+    long long place_at;   /* index or count came last then */
+    int elsewhere;        /* another title since, with neither: the place may be another app's queue */
     char written[300];
-} g_np = {"", "", ~0u, 0, ""};
+} g_np = {"", "", ~0u, 0, 0, 0, ""};
 
 static void now_playing_file(void)
 {
     char b[300];
-    snprintf(b, sizeof(b), "%s\n%s\n%d %u\n", g_np.title, g_np.artist, g_np.index == ~0u ? -1 : (int)g_np.index,
-             g_np.count);
+    snprintf(b, sizeof(b), "%s\n%s\n%d %u\n", g_np.title, g_np.artist,
+             g_np.index == ~0u || g_np.elsewhere ? -1 : (int)g_np.index, g_np.count);
     if (!strcmp(b, g_np.written))
         return;
     strcpy(g_np.written, b);
@@ -684,7 +686,9 @@ static void now_playing(struct link* l, const unsigned char* p, unsigned n)
     const unsigned char* g = prm_find(p, n, 1, &len);
     const unsigned char* item = prm_find(p, n, 0, &ln);
     const unsigned char *st, *v;
+    char was[sizeof(g_np.title)];
     int track = 0;
+    strcpy(was, g_np.title);
     if (item && (v = prm_find(item, ln, 1, &l2)) != 0 && l2 && strncmp(title, (const char*)v, sizeof(title) - 1)) {
         snprintf(title, sizeof(title), "%.*s", (int)l2, (const char*)v);
         track = 1;
@@ -697,6 +701,13 @@ static void now_playing(struct link* l, const unsigned char* p, unsigned n)
         g_np.count = get32(v);
     if (g && (v = prm_find(g, len, 2, &l2)) != 0 && l2 == 4)
         g_np.index = get32(v);
+    /* the iPhone names only what changed. The next song of a queue comes with its index (in the same update, or in one
+     * just before or after); another title without one is not known to be at the old place */
+    if (g && ((prm_find(g, len, 2, &l2) && l2 == 4) || (prm_find(g, len, 3, &l2) && l2 == 4))) {
+        g_np.place_at = ms_now();
+        g_np.elsewhere = 0;
+    } else if (strcmp(was, g_np.title) && ms_now() - g_np.place_at > 3000)
+        g_np.elsewhere = 1;
     now_playing_file();
     if (g && (v = prm_find(g, len, 2, &l2)) != 0 && l2 == 4 && get32(v) != index) {
         index = get32(v);
