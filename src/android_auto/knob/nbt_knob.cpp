@@ -101,6 +101,7 @@
 //              NBT_KNOB_INVERT=1, NBT_KEY_<MENU|BACK|OPTIONS|COM|MEDIA|NAV|MAP>=keycode (0 = keep for iDrive)
 #include "most/client.hpp"
 #include "kombi_list.hpp"
+#include "kombi_basic.hpp"
 #include "cluster_scene.hpp"
 #include "car/ccs_config.hpp"
 #include "car/ccs_input.hpp"
@@ -3705,6 +3706,13 @@ long long g_hmiMs = 0;      // the HMI's last list or close to the cluster (a no
 uint16_t g_hmiDev = 0;      // ... and the device it came from
 bool g_hmiHeard = false;    // any FBlock CA message from the HMI: the subscription works
 bool g_hmiClosed = false;   // that last one closed the HMI's list (its info, format 00; SFGtoha's fork 8536bc5)
+// the base cluster (BKOMBI, KOMBI low: no 0101): its lists go as one line to 3002 E0/02 (kombi_basic.hpp). Found by a
+// FktIDs Get to 0101 E0/00 and to 3002 E0/02 at each link up; the answers under g_mx, the rest main thread only
+bool g_kombiAnswered = false, g_basicAnswered = false;
+bool g_basic = false;
+long long g_probeMs = 0;    // the Gets went then (0: not yet on this link)
+bool g_probeAgain = false;  // ... and once more, half way to the decision (a lost answer must not make a 6WA "basic")
+int g_kind = kbasic::kWait;
 
 void event(int ev, int arg) {
     pthread_mutex_lock(&g_mx);
@@ -3723,6 +3731,16 @@ void onKombi(const nbt::most::View& m, void*) {
     g_hmiMs = nowMs();
     g_hmiDev = m.src;
     g_hmiClosed = m.fkt == kombi::kInfo && m.len >= 2 && m.data[1] == 0;
+    pthread_mutex_unlock(&g_mx);
+}
+// the cluster's answers (kbasic::answerFrom): any FBlock E0 message from 0101, so the trip poll's every 30 s too (a 6WA
+// slow to answer the FktIDs Get still goes back to CA lists); the FktIDs status from 3002 E0/02
+void onFktIds(const nbt::most::View& m, void*) {
+    const int from = kbasic::answerFrom(m.src, m.inst, m.fkt, m.op);
+    if (!from) return;
+    pthread_mutex_lock(&g_mx);
+    if (from == kbasic::kFromSix) g_kombiAnswered = true;
+    if (from == kbasic::kFromBasic) g_basicAnswered = true;
     pthread_mutex_unlock(&g_mx);
 }
 
@@ -3779,6 +3797,26 @@ void send(nbt::most::Client& most, uint16_t fkt, const std::vector<uint8_t>& d, 
     m.data = d;
     most.send(m);
 }
+// the base cluster's line: a Set of C04 to the ZGW (car 2026-12-23)
+void sendLine(nbt::most::Client& most, const std::vector<uint8_t>& d) {
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 1; m.varVal = 0; m.hdrTag = 0xFFFFu;
+    m.dst = 0x3002; m.src = (uint16_t)most.deviceId(); m.fblock = 0xE0; m.inst = 0x02; m.fkt = kbasic::kLine;
+    m.opType = 0x0;
+    m.data = d;
+    most.send(m);
+}
+// which cluster: FktIDs Gets to 0101 E0/00 and 3002 E0/02 (see kbasic::decide)
+void probe(nbt::most::Client& most) {
+    static const uint16_t dst[] = { 0x0101, 0x3002 };
+    static const uint8_t inst[] = { 0x00, 0x02 };
+    for (size_t i = 0; i < 2; ++i) {
+        nbt::most::Msg q;
+        q.txType = 0; q.varTag = 1; q.varVal = 0; q.hdrTag = 0xFFFFu;
+        q.dst = dst[i]; q.src = (uint16_t)most.deviceId(); q.fblock = 0xE0; q.inst = inst[i]; q.fkt = 0x000; q.opType = 0x1;
+        most.send(q);
+    }
+}
 uint8_t newId() {
     const uint8_t id = g_nextId;
     g_nextId = g_nextId >= 0xFE ? 0x80 : (uint8_t)(g_nextId + 1);
@@ -3821,9 +3859,12 @@ void listFile(bool open) {
 void show(nbt::most::Client& most, const char* why) {
     List& c = g_cur;
     c.id = newId();
-    send(most, kombi::kContent, kombi::content(c.id, c.rows), 1);
-    send(most, kombi::kPosition, kombi::position(c.id, (unsigned)c.rows.size(), c.active, c.focus), 0);
-    send(most, kombi::kInfo, kombi::info(c.id, c.info), 0);
+    if (g_basic) sendLine(most, kbasic::listLine(c.rows, c.focus, c.act));
+    else {
+        send(most, kombi::kContent, kombi::content(c.id, c.rows), 1);
+        send(most, kombi::kPosition, kombi::position(c.id, (unsigned)c.rows.size(), c.active, c.focus), 0);
+        send(most, kombi::kInfo, kombi::info(c.id, c.info), 0);
+    }
     listFile(true);
     c.sentMs = nowMs();
     std::string t;
@@ -3835,15 +3876,19 @@ void show(nbt::most::Client& most, const char* why) {
            c.active ? ", marked" : "");
 }
 void position(nbt::most::Client& most) {
-    send(most, kombi::kPosition, kombi::position(g_cur.id, (unsigned)g_cur.rows.size(), g_cur.active, g_cur.focus), 0);
+    if (g_basic) sendLine(most, kbasic::listLine(g_cur.rows, g_cur.focus, g_cur.act));
+    else send(most, kombi::kPosition, kombi::position(g_cur.id, (unsigned)g_cur.rows.size(), g_cur.active, g_cur.focus), 0);
     listFile(true);
 }
 void close(nbt::most::Client& most, const char* why) {
     if (g_cur.kind == kNone) return;
     const uint8_t id = newId();
-    send(most, kombi::kContent, kombi::content(id, std::vector<kombi::Row>()), 1);
-    send(most, kombi::kPosition, kombi::position(id, 0, 0, 0), 0);
-    send(most, kombi::kInfo, kombi::info(id, kombi::closedInfo((uint16_t)g_signal)), 0);
+    if (g_basic) sendLine(most, kbasic::clear());
+    else {
+        send(most, kombi::kContent, kombi::content(id, std::vector<kombi::Row>()), 1);
+        send(most, kombi::kPosition, kombi::position(id, 0, 0, 0), 0);
+        send(most, kombi::kInfo, kombi::info(id, kombi::closedInfo((uint16_t)g_signal)), 0);
+    }
     listFile(false);
     printf("[Cluster] %s closed (%s)\n", kKindName[g_cur.kind], why);
     g_cur.kind = kNone;
@@ -4170,11 +4215,18 @@ void subscribe(nbt::most::Client& most, bool set) {
 }
 
 void step(nbt::most::Client& most) {
-    if (most.state() != nbt::most::kUp) { g_subscribeAt = 0; g_subscribeTries = 0; return; }
+    if (most.state() != nbt::most::kUp) {
+        g_subscribeAt = 0; g_subscribeTries = 0;
+        pthread_mutex_lock(&g_mx);
+        g_kombiAnswered = g_basicAnswered = false;
+        pthread_mutex_unlock(&g_mx);
+        g_basic = false; g_probeMs = 0; g_probeAgain = false; g_kind = kbasic::kWait;
+        return;
+    }
     Event q[32];
     int n;
     long long hmi;
-    bool heard, hmiClosed;
+    bool heard, hmiClosed, kombiAnswered, basicAnswered;
     pthread_mutex_lock(&g_mx);
     n = g_qn;
     for (int i = 0; i < n; ++i) q[i] = g_q[i];
@@ -4182,8 +4234,23 @@ void step(nbt::most::Client& most) {
     hmi = g_hmiMs;
     heard = g_hmiHeard;
     hmiClosed = g_hmiClosed;
+    kombiAnswered = g_kombiAnswered;
+    basicAnswered = g_basicAnswered;
     pthread_mutex_unlock(&g_mx);
     const long long now = nowMs();
+    if (!g_probeMs) { probe(most); g_probeMs = now; }
+    else if (!g_probeAgain && !kombiAnswered && now - g_probeMs >= kbasic::kDecideMs / 2) { probe(most); g_probeAgain = true; }
+    const int kind = kbasic::decide(kombiAnswered, basicAnswered, now - g_probeMs);
+    if (kind != g_kind) {
+        const bool basic = kind == kbasic::kBasic;
+        if (basic != g_basic) close(most, "cluster mode");   // the way the list went
+        if (basic) printf("[Cluster] base cluster (KOMBI low): lists as one line to 3002 E0/02\n");
+        else if (kind == kbasic::kSixWa && g_basic) printf("[Cluster] the cluster at 0101 answered: lists to it again\n");
+        else if (kind == kbasic::kNone)
+            printf("[Cluster] no cluster answered the function list request: lists to 0101 as before\n");
+        g_basic = basic;
+        g_kind = kind;
+    }
     // the HMI's notifications: asked for until it answers (it sends its lists' state at once), again every 10 s (car
     // 2026-12-03: asked once at start, right after boot, the HMI's "Connect telephone" stayed over ours)
     if (!heard && now >= g_subscribeAt) {
@@ -4204,6 +4271,10 @@ void step(nbt::most::Client& most) {
         else if (q[i].ev == kPush) onPush(most);
         else if (q[i].ev == kLong) onLong(most);
         else if (q[i].ev == kPhone && phoneMode) onPhone(most);
+        // the base cluster: the HMI writes its own line at each key (car 2026-12-23), ours once more after it
+        if (g_basic && g_cur.kind != kNone && (q[i].ev == kTurn || q[i].ev == kPush || q[i].ev == kLong ||
+                                               (q[i].ev == kPhone && phoneMode)))
+            g_cur.againAt = now + kAgainMs;
     }
     if (g_cur.kind == kNone) return;
     if (!sessionRunning()) { close(most, "no session"); return; }
@@ -4376,6 +4447,9 @@ int main(int argc, char** argv) {
     if (!most.addRoute(0x03, 0x00, 0xC03, 0xC, &onSource, NULL)) printf("[Knob] no room for the audio source route\n");
     if (!trace && !most.addRoute(0xCA, 0x00, nbt::most::kAny, 0xC, &kl::onKombi, NULL))
         printf("[Knob] no room for the cluster list route (the HMI's lists are not answered)\n");
+    // routes with every option on: 16 with this one, the router's kMaxRoutes; a new route needs room made first
+    if (!trace && !most.addRoute(0xE0, nbt::most::kAny, nbt::most::kAny, nbt::most::kAny, &kl::onFktIds, NULL))
+        printf("[Knob] no room for the cluster detection route\n");
     if (!most.addRoute(0x03, 0x00, 0x053, nbt::most::kAny, &onSourceResult, NULL)) printf("[Knob] no room for the switch result route\n");
     if (!most.addRoute(0x03, 0x00, 0x054, nbt::most::kAny, &onSourceResult, NULL)) printf("[Knob] no room for the remove result route\n");
     g_btAudio = wheelKey("NBT_BT_AUDIO", 1) != 0 && !trace;

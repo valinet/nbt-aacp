@@ -116,6 +116,39 @@ The formats seen in the traces (2026-12-03):
 e5 02 / 03 picks the symbol top left (telephone / entertainment). The steering wheel: FBlock 15 instance 02, C30
 roller (`80` up, `7e` down, `7f` no step), C31 push (`01` / `00`), 400 PHONE.
 
+## Base cluster (KOMBI low)
+
+The base instrument cluster (BKOMBI: K-CAN only, no 6WA/6WB) has no device at MOST `0101`, so the FBlock CA lists
+above go "not delivered" and the cluster shows "Not available" when the roller turns (F30 316d 2014, original NBT).
+iDrive's HMI has a second path for it: FBlock `E0` (KombiInterface) instance `02` at the ZGW (`3002`), which passes it
+on over K-CAN. The cluster shows one line: the list's focused row.
+
+nbt_knob picks the path itself at each MOST link up. It sends one FktIDs Get to `0101 E0/00` and one to `3002 E0/02`,
+and both again after 1.5 s while `0101` has not answered. Any FBlock `E0` message from `0101` means CA lists, also a late one (the trip poll's answers count too). `3002` alone after 3 s means the base cluster, and knob.log
+says `[Cluster] base cluster (KOMBI low): lists as one line to 3002 E0/02`. With no answer, the lists go to `0101` as
+before. Code: `kombi_basic.hpp`, host test `test_kombi_basic_host.cpp`.
+
+| `C04`, a Set (op 0) to `3002 E0/02` (write only) | Bytes |
+|---|---|
+| The line | `[list id 02][flags] 01 00 ff ff`, then the text: `00`, UTF-16BE, `00 00` |
+| Flags | `10` when the row is selectable, plus `2` first row, `1` last row, `3` a row in between (more than one row) |
+| Clear | `00 00 00 00 ff ff 00 00 00` |
+| `C05` | one byte of state (Get: `00`) |
+
+Car 2026-12-23: `02 13 01 00 ff ff` + "NBT TEST" from our own MOST device showed on the cluster; list ids `01` and
+`03` did nothing.
+
+Limits:
+
+- One line, at most 30 characters, through the same symbol filter. The track list's arrow rows read "Next track ›"
+  and "‹ Previous track". The arrows are written past the filter; if they show as `?`, they become `>` and `<`
+  (`kbasic::kArrowNext` / `kArrowPrev`).
+- The HMI writes its own line at every roller turn, and the last line sent stays. nbt_knob sends its line once more
+  250 ms after each turn, push, long push or PHONE.
+- The HMI's close is never heard, so only nbt_knob's timeouts close a list (5 s, the track list 10 s).
+- Navigation, the HUD and the trip computer: not on this cluster. It has no image channel, only this text line.
+- Not car-tested yet: the flags as drawn, "›" / "‹", 30 characters, non-ASCII titles.
+
 ## The data (nbt_carplay, `cp_iap2.c`)
 
 | RAM file | Content |
