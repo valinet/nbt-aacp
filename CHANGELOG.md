@@ -31,6 +31,12 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 - **Android Auto starts.** It refused every phone, because two BMW programs it wants out of the way don't exist there (found
   in f20bmw2013's logs, JayJay3071/nbt-android-auto #269): host.
 
+### Cameras
+
+- **Front side cameras over CarPlay or Android Auto stay on.** They went grey after about a second: with our video stream open
+  next to theirs, BMW's window server takes the camera for frozen. Ours is closed while they are open now (Selberg666;
+  PCichowczyc worked out how to close and reopen it in an F11, discussion 120): host.
+
 ### Phone and Wi-Fi
 
 - **RTL8812BU sticks: every data packet to the phone is numbered now.** They all had number 0, so a phone may take one that is

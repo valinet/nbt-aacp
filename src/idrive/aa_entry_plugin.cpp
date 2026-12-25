@@ -724,6 +724,15 @@ void pdcFile(int st){
     char t[32];const int n=snprintf(t,sizeof t,"{\"PDCStatus\":%d}\n",st);
     write(fd,t,(size_t)n);close(fd);
 }
+// iDrive opens its front side cameras, over whatever page: nbt_decoder hands its video stream back (side_camera there), or
+// their pictures go grey. Between two sessions it waits for a writer in open(): one that comes and goes wakes it
+bool g_sideFile=false;
+void sideOpening(){
+    g_sideFile=true;
+    pdcFile(100);   // PDC_SIDE (nbt_sn_readback.h)
+    const int fd=open("/fs/ram3/nbt-aa-native/annexb.fifo",O_WRONLY|O_NONBLOCK);
+    if(fd>=0)close(fd);
+}
 // still "on" although our page is in front (pdcOverOnOurFocus / pdcOverInFront): over
 void pdcTakenOff(){
     g_pdcActive=false;g_pdcFromAa=false;g_pdcBack=false;g_pdcReturnUntil=0;
@@ -1763,6 +1772,7 @@ public:
             // the parking assistant still "on" although iDrive shows our page (car 2026-12-13: R, N, P and no off
             // came; the picture and the keys stayed blocked until the engine went off; 2026-12-18: BACK in R): over
             if(pdcOverOnOurFocus(g_pdcActive,now_ms()-g_pdcOnMs))pdcTakenOff();
+            if(g_sideFile&&!g_pdcActive){g_sideFile=false;pdcFile(2);}   // the side cameras are over
             if(!g_lumActive&&access(kLastOnAa,F_OK)!=0)touch(kLastOnAa);   // fallback when LUM hook is not active
             // switched off (car 2026-12-17): ~10 s after the MENU iDrive put our page back in front by itself (twice,
             // 183.5 s and 194.4 s; no request of ours), so it stayed its last screen. Fallback when LUM hook is inactive.
@@ -3277,6 +3287,7 @@ static void oeHookActivateMacroApplication(void* self,int macroApp,bool open){
             if(!g_pdcActive)pdcFile(1);
             pdcOn("parking assistant: iDrive opens its display, picture hidden at once, Android Auto was on screen");
         }
+        if(macroApp==g_oeMacroApps[1])sideOpening();   // after pdcOn: our page has to count as hidden
         const bool overOurs=!isPark&&g_oeMacroSavedHold&&g_pageEvent&&g_lumObj;
         if(!inMacro)g_appBefore=curApp;
         if(overOurs){g_appThread=pthread_self();g_appOver=1;}
