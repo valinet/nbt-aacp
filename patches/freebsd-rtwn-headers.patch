@@ -1,4 +1,4 @@
-FreeBSD sys/dev/rtwn headers (commit c87fbaa73f68) for nbt_wifi (src/wifi/rtwn/rtwn_r21au.c, rtwn_port.h):
+FreeBSD sys/dev/rtwn headers (commit c87fbaa73f68) for nbt_wifi (src/wifi/rtwn/rtwn_r21au.c, rtwn_r88eu.c, rtwn_port.h):
 the includes as the flat src/wifi/rtwn folder has them; in if_rtwn_ridx.h, r12a.h, r12a_var.h and r21a.h the
 parts that need FreeBSD's kernel and net80211 left out. Applied by scripts/wifi_deps.py (build_all.py) to a copy.
 BSD-2-Clause, as the files (NOTICE.md, FreeBSD rtwn).
@@ -408,3 +408,75 @@ diff --git a/sys/dev/rtwn/rtl8192c/usb/r92cu_reg.h b/sys/dev/rtwn/rtl8192c/usb/r
  
  /*
   * MAC registers.
+diff --git a/sys/dev/rtwn/rtl8188e/r88e_priv.h b/sys/dev/rtwn/rtl8188e/r88e_priv.h
+--- a/sys/dev/rtwn/rtl8188e/r88e_priv.h
++++ b/sys/dev/rtwn/rtl8188e/r88e_priv.h
+@@ -20,7 +20,7 @@
+ #ifndef R88E_PRIV_H
+ #define R88E_PRIV_H
+ 
+-#include <dev/rtwn/rtl8188e/r88e_rom_defs.h>
++#include "r88e_rom_defs.h"
+ 
+ /*
+  * Parsed Tx power (diff) values.
+diff --git a/sys/dev/rtwn/rtl8188e/r88e_rom_defs.h b/sys/dev/rtwn/rtl8188e/r88e_rom_defs.h
+--- a/sys/dev/rtwn/rtl8188e/r88e_rom_defs.h
++++ b/sys/dev/rtwn/rtl8188e/r88e_rom_defs.h
+@@ -17,7 +17,7 @@
+ #ifndef R88E_ROM_DEFS_H
+ #define R88E_ROM_DEFS_H
+ 
+-#include <dev/rtwn/rtl8192c/r92c_rom_defs.h>
++#include "r92c_rom_defs.h"
+ 
+ #define R88E_GROUP_2G		6
+ 
+diff --git a/sys/dev/rtwn/rtl8188e/r88e_rom_image.h b/sys/dev/rtwn/rtl8188e/r88e_rom_image.h
+--- a/sys/dev/rtwn/rtl8188e/r88e_rom_image.h
++++ b/sys/dev/rtwn/rtl8188e/r88e_rom_image.h
+@@ -17,7 +17,7 @@
+ #ifndef R88E_ROM_IMAGE_H
+ #define R88E_ROM_IMAGE_H
+ 
+-#include <dev/rtwn/rtl8188e/r88e_rom_defs.h>
++#include "r88e_rom_defs.h"
+ 
+ /*
+  * RTL8188EU ROM image.
+diff --git a/sys/dev/rtwn/rtl8188e/r88e_rx_desc.h b/sys/dev/rtwn/rtl8188e/r88e_rx_desc.h
+--- a/sys/dev/rtwn/rtl8188e/r88e_rx_desc.h
++++ b/sys/dev/rtwn/rtl8188e/r88e_rx_desc.h
+@@ -20,7 +20,7 @@
+ #ifndef R88E_RX_DESC_H
+ #define R88E_RX_DESC_H
+ 
+-#include <dev/rtwn/rtl8192c/r92c_rx_desc.h>
++#include "r92c_rx_desc.h"
+ 
+ /* Rx MAC descriptor defines (chip-specific). */
+ /* Rx dword 3 */
+diff --git a/sys/dev/rtwn/rtl8188e/r88e_tx_desc.h b/sys/dev/rtwn/rtl8188e/r88e_tx_desc.h
+--- a/sys/dev/rtwn/rtl8188e/r88e_tx_desc.h
++++ b/sys/dev/rtwn/rtl8188e/r88e_tx_desc.h
+@@ -20,7 +20,7 @@
+ #ifndef R88E_TX_DESC_H
+ #define R88E_TX_DESC_H
+ 
+-#include <dev/rtwn/rtl8192c/r92c_tx_desc.h>
++#include "r92c_tx_desc.h"
+ 
+ /* Tx MAC descriptor defines (chip-specific). */
+ /* Tx dword 1. */
+diff --git a/sys/dev/rtwn/rtl8192c/usb/r92cu_tx_desc.h b/sys/dev/rtwn/rtl8192c/usb/r92cu_tx_desc.h
+--- a/sys/dev/rtwn/rtl8192c/usb/r92cu_tx_desc.h
++++ b/sys/dev/rtwn/rtl8192c/usb/r92cu_tx_desc.h
+@@ -20,7 +20,7 @@
+ #ifndef R92CU_TX_DESC_H
+ #define R92CU_TX_DESC_H
+ 
+-#include <dev/rtwn/rtl8192c/r92c_tx_desc.h>
++#include "r92c_tx_desc.h"
+ 
+ /* Tx MAC descriptor (USB). */
+ struct r92cu_tx_desc {

@@ -463,7 +463,7 @@ def keygen(b, tlsinc, tlslibs):
 
 
 def wifi(b, tlsinc, tlslibs):
-    """nbt_wifi: our code with all warnings; the FreeBSD port (rtwn/rtwn_r21au.c) with -Wall (it keeps FreeBSD's
+    """nbt_wifi: our code with all warnings; the FreeBSD ports (rtwn/rtwn_r21au.c, rtwn_r88eu.c) with -Wall (it keeps FreeBSD's
     signed / unsigned comparisons as they are); Linux's rtw88 unchanged, without warnings (wifi_deps.py)."""
     w = b.work
     objects = w / "wifi-obj"
@@ -471,8 +471,8 @@ def wifi(b, tlsinc, tlslibs):
     src = w / "src" / "wifi"
     jobs = [(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", "-I.", *tlsinc, "-c", c + ".c",
                   "-o", (objects / (c + ".o")).as_posix()), src) for c in WIFI]
-    jobs.append((b.cc("-O2", "-Wall", "-Wc,-std=gnu99", "-I.", "-c", "rtwn/rtwn_r21au.c",
-                      "-o", (objects / "rtwn_r21au.o").as_posix()), src))
+    jobs += [(b.cc("-O2", "-Wall", "-Wc,-std=gnu99", "-I.", "-c", "rtwn/%s.c" % c,
+                   "-o", (objects / (c + ".o")).as_posix()), src) for c in ("rtwn_r21au", "rtwn_r88eu")]
     jobs += [(b.cc(*RTW88_CFLAGS, *(["-Wall", "-Wextra"] if c.name == "rtw88_glue.c" else ["-w"]), "-c",
                    "rtw88/" + c.name, "-o", (objects / ("rtw88-" + c.stem + ".o")).as_posix()), src)
              for c in sorted((src / "rtw88").glob("*.c")) if not c.name.startswith("test_")]

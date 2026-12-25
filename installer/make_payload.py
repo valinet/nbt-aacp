@@ -171,12 +171,15 @@ def main():
     if wifi and wifi.is_file():
         sys.path.insert(0, str(REPO / 'scripts'))
         import local_setup
-        if not local_setup.WIFI_FIRMWARE.is_file():
+        if not (local_setup.WIFI_FIRMWARE.is_file() and local_setup.WIFI_FIRMWARE_8188E.is_file()):
             try:
                 local_setup.fetch_wifi_firmware()
             except OSError as error:   # offline clone without local/wifi/: leave local wireless out
-                print('leaving out', wifi, '(local wireless mode): could not fetch firmware:', error)
-                wifi = None
+                if local_setup.WIFI_FIRMWARE.is_file():
+                    print('without the firmware of some sticks: could not fetch it:', error)
+                else:
+                    print('leaving out', wifi, '(local wireless mode): could not fetch firmware:', error)
+                    wifi = None
         if wifi and not local_setup.wifi_firmware_ok():
             sys.exit('nbt_wifi needs %s (%d bytes, SHA-256 %s) and %s next to it: see docs/WIRELESS-LOCAL-WIFI.md'
                      % (local_setup.WIFI_FIRMWARE, local_setup.WIFI_FIRMWARE_SIZE, local_setup.WIFI_FIRMWARE_SHA256,
@@ -203,6 +206,17 @@ def main():
                       (t3u.with_name(t3u.name + '.licence.txt'), 'rt/wifi-firmware/' + t3u.name + '.licence.txt',
                        RT + '/wifi-firmware/' + t3u.name + '.licence.txt', '644')]
             print('including', t3u, '(the Archer T3U\'s firmware)')
+        # the RTL8188EUS' (Mercusys MW150US), the same way
+        mw = local_setup.WIFI_FIRMWARE_8188E
+        if mw.is_file():
+            if not local_setup.wifi_firmware_ok(mw, local_setup.WIFI_FIRMWARE_8188E_SIZE,
+                                                local_setup.WIFI_FIRMWARE_8188E_SHA256):
+                sys.exit('%s: not %d bytes, SHA-256 %s, or %s.licence.txt missing: see docs/WIRELESS-LOCAL-WIFI.md'
+                         % (mw, local_setup.WIFI_FIRMWARE_8188E_SIZE, local_setup.WIFI_FIRMWARE_8188E_SHA256, mw.name))
+            files += [(mw, 'rt/wifi-firmware/' + mw.name, RT + '/wifi-firmware/' + mw.name, '644'),
+                      (mw.with_name(mw.name + '.licence.txt'), 'rt/wifi-firmware/' + mw.name + '.licence.txt',
+                       RT + '/wifi-firmware/' + mw.name + '.licence.txt', '644')]
+            print('including', mw, '(the Mercusys MW150US\' firmware)')
     shim = args.built.resolve() / 'programs' / 'libnbt_a2i_shim.so' if args.built else None
     if shim and shim.is_file():
         files = list(files) + [(shim, 'slot/libnbt_a2i_shim.so', SLOT + '/libnbt_a2i_shim.so', '755')]

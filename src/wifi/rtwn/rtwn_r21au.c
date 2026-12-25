@@ -3308,3 +3308,15 @@ rtwn_r21au_stop(struct rtwn_softc *sc)
 	if (!sc->gone)
 		r21a_power_off(sc);
 }
+
+static int
+r21au_tx_desc(struct rtwn_softc *sc, uint8_t *buf, int len, int mgmt, int mcast, uint8_t ridx, int short_gi)
+{
+	rtwn_r21au_tx_desc(sc, buf, len, mgmt, mcast, ridx, short_gi);
+	return (sc->txdesc_len + len);
+}
+
+const struct rtwn_chip RTWN_R21AU = {
+	rtwn_r21au_attach, rtwn_r21au_init, rtwn_r21au_run_ap, rtwn_r21au_beacon, rtwn_r21au_beacon_enable,
+	rtwn_r21au_stop, rtwn_r21au_media_status, r21au_tx_desc, rtwn_r21au_rx_next, NULL, NULL, NULL, NULL
+};

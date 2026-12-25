@@ -52,12 +52,20 @@ WIFI_FIRMWARE_8822B_URL = ("https://gitlab.com/kernel-firmware/linux-firmware/-/
 WIFI_LICENCE_8822B_URL = ("https://gitlab.com/kernel-firmware/linux-firmware/-/raw/"
                           "6d3be873e5c197af52f8622d0cb38ece2587e8c1/LICENSES/LICENCE.rtlwifi-firmware.txt")
 WIFI_LICENCE_8822B_SHA256 = "a61351665b4f264f6c631364f85b907d8f8f41f8b369533ef4021765f9f3b62e"
+# the RTL8188EU / RTL8188EUS firmware (Mercusys MW150US), from FreeBSD like the RTL8821AU's, the same licence
+WIFI_FIRMWARE_8188E = WIFI / "rtl8188eufw.bin"
+WIFI_LICENCE_8188E = WIFI / "rtl8188eufw.bin.licence.txt"
+WIFI_FIRMWARE_8188E_SIZE = 13904
+WIFI_FIRMWARE_8188E_SHA256 = "1241ddbfc87f0495e0bf09d8b94c94680b60a3d8eeab89462b3c4d8d3e8a1ee0"
+WIFI_FIRMWARE_8188E_URL = WIFI_FIRMWARE_URL.replace("rtl8821aufw", "rtl8188eufw")
 
 WIFI_FIRMWARES = (
     (WIFI_FIRMWARE, WIFI_FIRMWARE_URL, True, WIFI_FIRMWARE_SIZE, WIFI_FIRMWARE_SHA256,
      WIFI_LICENCE, WIFI_LICENCE_URL, WIFI_LICENCE_SHA256),
     (WIFI_FIRMWARE_8822B, WIFI_FIRMWARE_8822B_URL, False, WIFI_FIRMWARE_8822B_SIZE, WIFI_FIRMWARE_8822B_SHA256,
      WIFI_LICENCE_8822B, WIFI_LICENCE_8822B_URL, WIFI_LICENCE_8822B_SHA256),
+    (WIFI_FIRMWARE_8188E, WIFI_FIRMWARE_8188E_URL, True, WIFI_FIRMWARE_8188E_SIZE, WIFI_FIRMWARE_8188E_SHA256,
+     WIFI_LICENCE_8188E, WIFI_LICENCE_URL, WIFI_LICENCE_SHA256),
 )
 
 
@@ -97,7 +105,7 @@ def _fetch_bytes(url):
 
 
 def fetch_wifi_firmware():
-    """Ensure both Realtek Wi-Fi firmwares and their licences are cached in local/wifi/ and verified."""
+    """Ensure the Realtek Wi-Fi firmwares and their licences are cached in local/wifi/ and verified."""
     WIFI.mkdir(parents=True, exist_ok=True)
     for fw_path, fw_url, is_uu, fw_size, fw_sha, lic_path, lic_url, lic_sha in WIFI_FIRMWARES:
         if not fw_path.is_file():

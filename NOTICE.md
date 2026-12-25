@@ -145,7 +145,7 @@ Apache License 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>).
 
 ## FreeBSD rtwn
 
-`src/wifi/rtwn/` (in `nbt_wifi`) is the RTL8821AU part of FreeBSD's rtwn(4) driver (`sys/dev/rtwn`, freebsd-src
+`src/wifi/rtwn/` (in `nbt_wifi`) is the RTL8821AU and the RTL8188EU part of FreeBSD's rtwn(4) driver (`sys/dev/rtwn`, freebsd-src
 commit `c87fbaa7`, 2026-12-14), ported to a user program: functions extracted unchanged apart from marked lines, a
 compatibility header and glue of our own under the same terms. The register, descriptor, firmware and ROM headers it
 includes are not in this repository: the build downloads them from that commit (`scripts/wifi_deps.py`) and applies

@@ -471,10 +471,294 @@ static const unsigned char* eapol_of(const unsigned char* f, unsigned n, unsigne
     return f + hl + 8;
 }
 
+/* ---- the queue for a chip that reports what became of each frame (ap.queued) ---- */
+
+static unsigned g_wakes;
+static void io_wake(void* ctx)
+{
+    (void)ctx;
+    ++g_wakes;
+}
+
+/* the next frame for the chip: what it carries (its first byte after the IP header's place), -1 none; its PN must be fresh */
+static unsigned long long q_pn;
+static int q_take(struct ap* ap, const unsigned char* ptk, unsigned* tag, int* more)
+{
+    unsigned char f[1700], back[1700];
+    unsigned long long pn = 0;
+    unsigned rate = 0;
+    int sgi = 0, r;
+    const unsigned n = ap_tx_take(ap, f, sizeof(f), &rate, &sgi);
+    if (!n)
+        return -1;
+    r = ccmp_decrypt(ptk + 32, f, 26, n, back, &pn);
+    if (r != 26 + 8 + 40 || pn <= q_pn || rate != 12 + 3 || !sgi)
+        return -2;
+    q_pn = pn;
+    *tag = ap->tag;
+    if (more)
+        *more = (f[1] & 0x20) != 0;
+    return back[26 + 8 + 39];
+}
+
+static void q_put(struct ap* ap, int what, int udp)
+{
+    unsigned char eth[54];
+    memset(eth, 0, sizeof(eth));
+    memcpy(eth, IPHONE, 6);
+    memcpy(eth + 6, BSSID, 6);
+    eth[12] = 0x08;
+    eth[14] = 0x45;
+    eth[23] = udp ? 17 : 6;
+    eth[53] = (unsigned char)what;
+    ap_from_stack(ap, eth, sizeof(eth));
+}
+
+static void test_queue(struct ap* ap, const unsigned char* ptk)
+{
+    unsigned char nul[24], poll[16];
+    unsigned t[8], i, k;
+    int more = 0, ok;
+    memset(nul, 0, 24);
+    nul[0] = 0x48;
+    nul[1] = 0x01;
+    memcpy(nul + 4, BSSID, 6);
+    memcpy(nul + 10, IPHONE, 6);
+    memcpy(nul + 16, BSSID, 6);
+    memset(poll, 0, 16);
+    poll[0] = 0xa4;
+    memcpy(poll + 4, BSSID, 6);
+    memcpy(poll + 10, IPHONE, 6);
+    ap->queued = 1;
+    ap->io.wake = io_wake;
+    ap->sta.doze_max = 0;
+    q_pn = ap->sta.tx_pn;
+    g_nout = 0;
+    for (i = 1; i <= 6; ++i)
+        q_put(ap, (int)i, 0);
+    check("queue: nothing goes out by itself, the sending thread is woken", g_nout == 0 && g_wakes == 6);
+    for (i = 0, ok = 1; i < 4; ++i)
+        ok &= q_take(ap, ptk, &t[i], 0) == (int)i + 1;
+    check("queue: four frames for the chip, in order, encrypted, numbered", ok && t[0] && t[1] == t[0] + 1 && t[3] == t[0] + 3 &&
+          q_take(ap, ptk, &t[4], 0) == -1);
+    ap_tx_done(ap, t[0], 1, 2);
+    check("queue: one arrived: the next one", q_take(ap, ptk, &t[4], 0) == 5 && ap->sta.tx_frames && ap->sta.tx_tries == 2);
+    /* the phone is away: 2 to 5 do not arrive */
+    for (i = 1; i < 5; ++i)
+        ap_tx_done(ap, t[i], 0, 13);
+    check("queue: none arrived: a pause", q_take(ap, ptk, &t[0], 0) == -1 && ap->sta.misses == 4);
+    g_now += 20;
+    check("queue: then the first of them again, alone", q_take(ap, ptk, &t[0], 0) == 2 && q_take(ap, ptk, &t[1], 0) == -1 &&
+          ap->sta.tx_again == 1);
+    ap_tx_done(ap, t[0], 0, 13);
+    check("queue: again not: a pause", q_take(ap, ptk, &t[0], 0) == -1);
+    ap_rx(ap, nul, 24);
+    g_now += 5;
+    check("queue: heard again: at once", q_take(ap, ptk, &t[0], 0) == 3);
+    ap_tx_done(ap, t[0], 1, 1);
+    for (i = 0, ok = 1; i < 4; ++i) {
+        static const int want[4] = {4, 5, 2, 6};
+        ok &= q_take(ap, ptk, &t[i], 0) == want[i];
+    }
+    check("queue: the others, and then the new ones", ok && q_take(ap, ptk, &t[4], 0) == -1);
+    /* a report that got lost: the next one's number tells */
+    ap_tx_done(ap, t[1], 1, 1);
+    check("queue: a lost report: the frame before counts as sent", ap->sta.chip_n == 2 && ap->sta.tx_unknown == 1);
+    ap_tx_done(ap, 0x777, 0, 1);
+    check("queue: a report on a frame of before: ignored", ap->sta.chip_n == 2);
+    ap_tx_done(ap, t[2], 1, 1);
+    ap_tx_done(ap, t[3], 1, 1);
+    check("queue: all done", ap->sta.chip_n == 0 && !ap->sta.again_n && !ap->sta.wait_n && ap->sta.spare_n == AP_TXQ + AP_WINDOW);
+    /* dozing: nothing is given to the chip; the TIM after a moment */
+    nul[1] = 0x11;
+    ap_rx(ap, nul, 24);
+    g_beacon_changes = 0;
+    q_put(ap, 21, 0);
+    q_put(ap, 22, 0);
+    ap_tim(ap);
+    ok = q_take(ap, ptk, &t[0], 0) == -1 && !g_beacon_changes;
+    g_now += 20;
+    ap_tim(ap);
+    ap_tim(ap);
+    check("queue: dozing: they wait, the TIM after a moment", ok && g_beacon_changes == 1 && ap->tim_bit);
+    ap_rx(ap, poll, 16);
+    ok = q_take(ap, ptk, &t[0], &more) == 21 && more && q_take(ap, ptk, &t[1], 0) == -1;
+    check("queue: PS-Poll: one, with More Data", ok);
+    ap_tx_done(ap, t[0], 1, 1);
+    nul[1] = 0x01;
+    ap_rx(ap, nul, 24);
+    ap_tim(ap);
+    check("queue: awake: the rest, the TIM off", q_take(ap, ptk, &t[0], &more) == 22 && !more && g_beacon_changes == 2 &&
+          !ap->tim_bit && ap->sta.doze_max == 20);
+    ap_tx_done(ap, t[0], 1, 1);
+    ap_rx(ap, poll, 16);
+    nul[1] = 0x11;
+    ap_rx(ap, nul, 24);
+    q_put(ap, 23, 0);
+    check("queue: a PS-Poll with nothing there counts for nothing later", q_take(ap, ptk, &t[0], 0) == -1);
+    nul[1] = 0x01;
+    ap_rx(ap, nul, 24);
+    /* a long doze with frames waiting: one is sent all the same now and then */
+    q_take(ap, ptk, &t[0], 0);
+    ap_tx_done(ap, t[0], 1, 1);
+    nul[1] = 0x11;
+    ap_rx(ap, nul, 24);
+    for (i = 1; i <= 4; ++i)
+        q_put(ap, 120 + (int)i, 0);
+    g_now += AP_PROBE_MS - 1;
+    ok = q_take(ap, ptk, &t[0], 0) == -1;
+    g_now += 1;
+    ok &= q_take(ap, ptk, &t[0], 0) == 121 && q_take(ap, ptk, &t[1], 0) == -1;
+    ap_tx_done(ap, t[0], 0, 13);
+    g_now += 100;
+    ok &= q_take(ap, ptk, &t[0], 0) == -1 && !ap->sta.tx_awake;
+    check("queue: a long doze: one frame to see, it does not arrive: the others wait", ok);
+    g_now += AP_PROBE_MS - 100;
+    ok = q_take(ap, ptk, &t[0], 0) == 121;
+    ap_tx_done(ap, t[0], 1, 1);
+    ok &= q_take(ap, ptk, &t[0], &more) == 122 && more && q_take(ap, ptk, &t[1], 0) == -1;
+    ap_tx_done(ap, t[0], 1, 1);
+    ok &= q_take(ap, ptk, &t[0], 0) == 123;
+    ap_tx_done(ap, t[0], 0, 13);
+    ok &= q_take(ap, ptk, &t[0], 0) == -1 && ap->sta.tx_awake == 2;
+    check("queue: ... one arrives (its being awake got lost): the next ones, till one does not", ok);
+    nul[1] = 0x01;
+    ap_rx(ap, nul, 24);
+    ok = q_take(ap, ptk, &t[0], 0) == 123 && q_take(ap, ptk, &t[1], 0) == 124 && !ap->sta.probing;
+    ap_tx_done(ap, t[0], 1, 1);
+    ap_tx_done(ap, t[1], 1, 1);
+    check("queue: ... and it says itself that it is awake: the rest", ok && ap->sta.tx_awake == 2 &&
+          ap->sta.spare_n == AP_TXQ + AP_WINDOW);
+    /* a chip that stands still, and one that is only slow */
+    ap->reports += 100;
+    q_put(ap, 131, 0);
+    q_put(ap, 132, 0);
+    q_take(ap, ptk, &t[0], 0);
+    g_now += 1000;
+    ok = q_take(ap, ptk, &t[1], 0) == 132;
+    g_now += AP_STANDS_MS - 1001;
+    ap_rx(ap, nul, 24);
+    ok &= !ap_tx_stands(ap);
+    ap_tx_done(ap, t[0], 1, 1);
+    g_now += AP_STANDS_MS - 1;
+    ap_tim(ap);
+    ap_rx(ap, nul, 24);
+    ok &= !ap_tx_stands(ap);
+    g_now += 2;
+    ok &= ap_tx_stands(ap);
+    g_now += 1000;
+    ok &= !ap_tx_stands(ap);
+    ap_rx(ap, nul, 24);
+    ok &= ap_tx_stands(ap);
+    ap_tx_restart(ap);
+    ok &= !ap_tx_stands(ap);
+    check("queue: no report in 4 s, the phone there: the chip stands still; not when one came, or without the phone", ok);
+    ap->unreported = 0;
+    /* the chip does not take one: it is the next one again; the chip is started again: all it had */
+    q_put(ap, 23, 0);
+    ok = q_take(ap, ptk, &t[0], 0) == 23;
+    q_put(ap, 24, 0);
+    q_put(ap, 25, 0);
+    ok &= q_take(ap, ptk, &t[1], 0) == 24;
+    ap_tx_back(ap);
+    ok &= q_take(ap, ptk, &t[1], 0) == 24;
+    ap_tx_restart(ap);
+    for (i = 0; i < 3; ++i)
+        ok &= q_take(ap, ptk, &t[i], 0) == 23 + (int)i;
+    check("queue: not taken by the chip, and the chip started again: in order", ok);
+    for (i = 0; i < 3; ++i)
+        ap_tx_done(ap, t[i], 1, 1);
+    /* old ones */
+    q_put(ap, 31, 0);
+    q_put(ap, 32, 1);
+    g_now += AP_TX_LIFE_UDP_MS + 1;
+    q_put(ap, 33, 1);
+    k = (unsigned)ap->sta.tx_old;
+    ok = q_take(ap, ptk, &t[0], 0) == 31 && q_take(ap, ptk, &t[1], 0) == 33 && ap->sta.tx_old == k + 1;
+    ap_tx_done(ap, t[0], 0, 13);
+    ap_tx_done(ap, t[1], 0, 13);
+    g_now += AP_TX_LIFE_MS;
+    check("queue: UDP is of no use after 1 s, TCP after 3 s", ok && q_take(ap, ptk, &t[0], 0) == -1 && ap->sta.tx_old == k + 3 &&
+          ap->sta.spare_n == AP_TXQ + AP_WINDOW);
+    ap->sta.misses = 0;
+    /* more than it holds: the oldest go */
+    for (i = 0; i < AP_TXQ + 20; ++i)
+        q_put(ap, (int)(i & 0xff), 0);
+    check("queue: full: the oldest go", q_take(ap, ptk, &t[0], 0) == 20 && ap->sta.wait_n == AP_TXQ - 1);
+    ap_tx_done(ap, t[0], 1, 1);
+    for (i = 21, ok = 1; i < AP_TXQ + 20; ++i) {
+        ok &= q_take(ap, ptk, &t[0], 0) == (int)(i & 0xff);
+        ap_tx_done(ap, t[0], 1, 1);
+    }
+    check("queue: and the others come", ok && ap->sta.spare_n == AP_TXQ + AP_WINDOW);
+    /* a chip whose reports carry no number: in the order of sending */
+    ap->tags = 0;
+    for (i = 1; i <= 3; ++i)
+        q_put(ap, 40 + (int)i, 0);
+    for (i = 0; i < 3; ++i)
+        q_take(ap, ptk, &t[i], 0);
+    ap_tx_done(ap, 0, 1, 1);
+    ap_tx_done(ap, 0, 0, 13);
+    ap_tx_done(ap, 0, 1, 1);
+    check("queue: reports without a number: the second one again", !ap->sta.chip_n && q_take(ap, ptk, &t[0], 0) == 42);
+    ap_tx_done(ap, 0, 1, 1);
+    /* one whose reports stop */
+    for (i = 0; i < 12; ++i)
+        q_put(ap, 60 + (int)i, 0);
+    for (i = 0; i < 4; ++i)
+        q_take(ap, ptk, &t[i], 0);
+    g_now += AP_REPORT_MS + 1;
+    ap_tim(ap);
+    ok = ap->unreported == 4 && !ap->no_reports && !ap->sta.chip_n;
+    for (i = 0; i < 4; ++i)
+        ok &= q_take(ap, ptk, &t[i], 0) == 64 + (int)i;
+    g_now += AP_REPORT_MS + 1;
+    ap_tim(ap);
+    ok &= ap->no_reports && !ap->sta.chip_n;
+    for (i = 0; i < 4; ++i)   /* the last four are too old by now */
+        q_put(ap, 72 + (int)i, 0);
+    for (i = 0; i < 4; ++i) {
+        ok &= q_take(ap, ptk, &t[0], 0) == 72 + (int)i;
+        ap_tx_sent(ap);
+    }
+    check("queue: no reports any more: on without them", ok && !ap->sta.chip_n && ap->sta.spare_n == AP_TXQ + AP_WINDOW);
+    q_put(ap, 80, 0);
+    q_take(ap, ptk, &t[0], 0);
+    ap_tx_done(ap, t[0], 1, 1);
+    check("queue: reports again", !ap->no_reports && !ap->unreported);
+    /* reports that cannot be right: nothing arrives, and the phone is heard all the time */
+    for (i = 0; i < 200 && !ap->distrust; ++i) {
+        if (!ap->sta.wait_n)
+            q_put(ap, 81, 0);
+        g_now += 60;
+        if (q_take(ap, ptk, &t[0], 0) == 81)
+            ap_tx_done(ap, t[0], 0, 13);
+        ap_rx(ap, nul, 24);
+        ap_rx(ap, nul, 24);
+    }
+    ok = i >= 40 && i < 50 && ap->distrust;
+    q_put(ap, 82, 0);
+    k = 0;
+    while (q_take(ap, ptk, &t[0], 0) >= 0) {
+        ok &= !ap->ask;
+        ap_tx_sent(ap);
+        ++k;
+    }
+    check("queue: reports that cannot be right are not believed", ok && k >= 1 && !ap->sta.chip_n &&
+          ap->sta.spare_n == AP_TXQ + AP_WINDOW);
+    g_now += 60001;
+    ap->sta.last_rx_ms = g_now;
+    ap_tim(ap);
+    check("queue: ... but looked at again a minute later", !ap->distrust && !ap->no_reports);
+    ap->queued = 0;
+    ap->io.wake = 0;
+    g_nout = 0;
+}
+
 static void test_ap(void)
 {
     struct ap_cfg cfg;
-    struct ap_io io = {0, t_send, t_to_stack, t_event, t_log, t_random, t_now};
+    struct ap_io io = {0, t_send, t_to_stack, t_event, t_log, t_random, t_now, 0};
     static struct ap ap;
     unsigned char f[2048], b[600], pmk[32], ptk[48], snonce[32], anonce[32], rsn[22];
     unsigned n, k, en = 0, i;
@@ -793,8 +1077,17 @@ static void test_ap(void)
         g_nout = 0;
         nul[1] = 0x09;   /* awake, at the second try */
         ap_rx(&ap, nul, 24);
-        check("awake, told at the second try: the frame is sent", g_nout == 1 && ap.sta.ps_count == 0);
+        check("awake, told at the second try: the frame is sent", g_nout == 1 && ap.sta.ps_count == 0 && ap.sta.dozes == 2);
+        {   /* a big frame keeps MCS 7 */
+            static unsigned char big[1200];
+            memset(big, 0x45, sizeof(big));
+            memcpy(big, eth, 14);
+            g_nout = 0;
+            ap_from_stack(&ap, big, sizeof(big));
+            check("a big frame: MCS 7", g_nout == 1 && g_out[0].rate == 12 + 7);
+        }
     }
+    test_queue(&ap, ptk);
     /* ADDBA request: declined */
     {
         g_nout = 0;
@@ -890,6 +1183,24 @@ static void test_health(void)
     check("health: wedged bulk-out abort requires exit", wifi_health_need_exit(&h, 0) == 1);
 }
 
+/* the RTL8188EU started again in place: not more often than every 10 s, and three times within two minutes at most */
+static void test_again(void)
+{
+    struct wifi_again a;
+    memset(&a, 0, sizeof(a));
+    check("stick again: the first time at once", wifi_again_now(&a, 5000) == 1 && a.n == 1);
+    check("stick again: not within 10 s", wifi_again_now(&a, 14999) == 0 && !a.give_up && a.n == 1);
+    check("stick again: the second and the third", wifi_again_now(&a, 15000) == 1 && wifi_again_now(&a, 30000) == 1);
+    check("stick again: the fourth within two minutes: given up", wifi_again_now(&a, 60000) == 0 && a.give_up);
+    memset(&a, 0, sizeof(a));
+    {
+        int i, n = 0;
+        for (i = 0; i < 20; ++i)
+            n += wifi_again_now(&a, 1000 + i * 61000LL);
+        check("stick again: once a minute goes on", n == 20 && !a.give_up);
+    }
+}
+
 int main(void)
 {
     test_crypto();
@@ -899,6 +1210,7 @@ int main(void)
     test_dhcp();
     test_ap();
     test_health();
+    test_again();
     printf("%d checks: %s\n", g_checks, g_failed ? "FAILED" : "all passed");
     return g_failed;
 }
