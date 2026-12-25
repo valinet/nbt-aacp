@@ -215,6 +215,16 @@ static int send_mgmt(struct ap* ap, const unsigned char* f, unsigned n)
     return ap->io.send(ap->io.ctx, f, n, 1, mcast, AP_RATE_OFDM6, 0);
 }
 
+static void tx_reset(struct ap* ap)
+{
+    struct ap_sta* s = &ap->sta;
+    unsigned i;
+    s->wait_n = s->again_n = s->chip_n = 0;
+    s->spare_n = AP_TXQ + AP_WINDOW;
+    for (i = 0; i < s->spare_n; ++i)
+        s->spare[i] = (unsigned short)i;
+}
+
 int ap_init(struct ap* ap, const struct ap_cfg* cfg, const struct ap_io* io)
 {
     static const unsigned char rsn[22] = {48,   20,   0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x00,
@@ -226,6 +236,7 @@ int ap_init(struct ap* ap, const struct ap_cfg* cfg, const struct ap_io* io)
         ap->cfg.beacon_tu = 100;
     ap->five_ghz = cfg->channel > 14;
     memcpy(ap->rsn_ie, rsn, sizeof(rsn));
+    tx_reset(ap);
     if (wpa_pmk(cfg->passphrase, (const unsigned char*)cfg->ssid, (unsigned)strlen(cfg->ssid), ap->pmk))
         return -1;
     io->random(io->ctx, ap->gtk, 16);
@@ -248,6 +259,7 @@ unsigned ap_beacon(struct ap* ap, unsigned char* out, unsigned size)
 static void sta_reset(struct ap* ap)
 {
     memset(&ap->sta, 0, sizeof(ap->sta));
+    tx_reset(ap);
     if (ap->tim_bit) {
         ap->tim_bit = 0;
         if (ap->io.event)
@@ -287,6 +299,255 @@ void ap_deauth(struct ap* ap, unsigned reason)
 }
 
 /* ---- data frames out ---- */
+
+/* The rate of a data frame of n bytes. Nearly all of ours are small (acknowledgements, the controller's turns), and most of
+ * a small frame's time is its preamble and the wait before it: at MCS 3 it takes some 30 us longer than at MCS 7 and gets
+ * through where MCS 7 does not (Bluetooth and others on 2.4 GHz, a stick that is still cold). Only for the RTL8188EU
+ * (ap.queued); the others as before. */
+#define SMALL_FRAME 700
+static unsigned data_rate(const struct ap* ap, unsigned n)
+{
+    return !ap->sta.ht ? AP_RATE_OFDM54 : ap->queued && n <= SMALL_FRAME ? AP_RATE_MCS(3) : AP_RATE_MCS(7);
+}
+
+/* ---- the queue for a chip that reports (wifi_ap.h) ---- */
+
+static void tx_wake(struct ap* ap)
+{
+    if (ap->io.wake)
+        ap->io.wake(ap->io.ctx);
+}
+
+static void tx_put(struct ap* ap, const unsigned char* f, unsigned n, unsigned hl)
+{
+    struct ap_sta* s = &ap->sta;
+    struct ap_txf* t;
+    unsigned i;
+    if (n > sizeof(t->f))
+        return;
+    if (s->wait_n == AP_TXQ) {   /* full: the oldest goes */
+        s->spare[s->spare_n++] = s->wait[s->wait_at];
+        s->wait_at = (s->wait_at + 1) % AP_TXQ;
+        --s->wait_n;
+        ++s->tx_old;
+    }
+    i = s->spare[--s->spare_n];
+    t = &ap->txf[i];
+    memcpy(t->f, f, n);
+    t->n = (unsigned short)n;
+    t->hl = (unsigned short)hl;
+    t->tries = 0;
+    t->life = AP_TX_LIFE_MS;
+    if (n >= hl + 28 && ((f[hl + 6] == 0x08 && f[hl + 7] == 0x00 && f[hl + 8 + 9] == 17) ||   /* SNAP, type, IPv4: UDP */
+                         (f[hl + 6] == 0x86 && f[hl + 7] == 0xdd && f[hl + 8 + 6] == 17)))    /* IPv6: UDP */
+        t->life = AP_TX_LIFE_UDP_MS;
+    t->at = now(ap);
+    s->wait[(s->wait_at + s->wait_n++) % AP_TXQ] = (unsigned short)i;
+    tx_wake(ap);
+}
+
+unsigned ap_tx_take(struct ap* ap, unsigned char* out, unsigned size, unsigned* rate, int* sgi)
+{
+    struct ap_sta* s = &ap->sta;
+    const long long t = now(ap);
+    while (s->state == 3 && (s->again_n || s->wait_n) && s->chip_n < AP_WINDOW) {
+        struct ap_txf* q;
+        unsigned i;
+        int r, probe = 0;
+        if (s->dozing && !s->poll) {
+            if (s->chip_n || t - s->doze_since < AP_PROBE_MS || t < s->probe_at)
+                return 0;
+            probe = 1;
+        }
+        if (s->misses && t < s->hold)   /* it is not there: a try now and then, not one after another */
+            return 0;
+        if (s->misses && s->chip_n)
+            return 0;
+        if (s->again_n) {
+            i = s->again[s->again_at];
+            s->again_at = (s->again_at + 1) % AP_WINDOW;
+            --s->again_n;
+        } else {
+            i = s->wait[s->wait_at];
+            s->wait_at = (s->wait_at + 1) % AP_TXQ;
+            --s->wait_n;
+        }
+        q = &ap->txf[i];
+        if (t - q->at > q->life) {
+            s->spare[s->spare_n++] = (unsigned short)i;
+            ++s->tx_old;
+            continue;
+        }
+        q->f[1] &= (unsigned char)~FC1_MOREDATA;
+        if (s->poll && (s->again_n || s->wait_n))
+            q->f[1] |= FC1_MOREDATA;
+        s->poll = 0;
+        if (probe) {
+            s->probing = 1;
+            s->probe_at = t + AP_PROBE_MS;
+        }
+        r = q->n + 16u > size ? -1 : ccmp_encrypt(s->ptk + PTK_TK, q->f, q->hl, q->n, ++s->tx_pn, 0, out);
+        if (r < 0) {
+            s->spare[s->spare_n++] = (unsigned short)i;
+            continue;
+        }
+        q->sent = t;
+        ap->tag = ap->tag % 0xfff + 1;
+        ap->ask = !ap->distrust && (!ap->no_reports || ap->tag % 16 == 0);   /* without reports: a look now and then */
+        q->tag = (unsigned short)ap->tag;
+        if (q->tries++)
+            ++s->tx_again;
+        if (!s->chip_n && !ap->unreported)
+            ap->reported = t;   /* from now on a report is waited for */
+        s->chip[(s->chip_at + s->chip_n++) % AP_WINDOW] = (unsigned short)i;
+        *rate = data_rate(ap, (unsigned)r);
+        *sgi = s->ht && s->sgi20;
+        return (unsigned)r;
+    }
+    return 0;
+}
+
+/* the oldest frame in the chip is over: arrived 1, 0 = not (it goes out again), -1 = not known */
+static void tx_over(struct ap* ap, int arrived)
+{
+    struct ap_sta* s = &ap->sta;
+    const long long t = now(ap);
+    struct ap_txf* q;
+    unsigned i;
+    if (!s->chip_n)
+        return;   /* a report on a frame of before (the station joined again, the chip was started again) */
+    i = s->chip[s->chip_at];
+    s->chip_at = (s->chip_at + 1) % AP_WINDOW;
+    --s->chip_n;
+    q = &ap->txf[i];
+    if (s->probing && arrived <= 0)
+        s->probing = 0;
+    else if (s->probing && s->dozing) {   /* it is awake: the next one, till one does not arrive or it says how it is */
+        ++s->tx_awake;
+        s->poll = 1;
+    }
+    if (!arrived) {
+        ++s->misses;
+        ++s->lost_row;
+        s->hold = t + (s->misses > 25 ? 50 : s->misses > 2 ? 20 : 0);
+        s->again[(s->again_at + s->again_n++) % AP_WINDOW] = (unsigned short)i;
+    } else {
+        s->misses = s->lost_row = s->heard_row = 0;
+        ++s->tx_frames;
+        if (t - q->at > s->tx_wait)
+            s->tx_wait = t - q->at;
+        s->spare[s->spare_n++] = (unsigned short)i;
+    }
+    tx_wake(ap);
+}
+
+void ap_tx_done(struct ap* ap, unsigned tag, int arrived, unsigned tries)
+{
+    struct ap_sta* s = &ap->sta;
+    unsigned k = 0;
+    if (ap->distrust)
+        return;
+    if (ap->no_reports)
+        say(ap, "reports on the frames sent again");
+    ap->no_reports = 0;
+    ap->unreported = 0;
+    ++ap->reports;
+    ap->reported = now(ap);
+    while (k < s->chip_n && ap->txf[s->chip[(s->chip_at + k) % AP_WINDOW]].tag != tag)
+        ++k;
+    if (k < s->chip_n) {
+        ap->tags = 1;
+        ap->odd = 0;
+    } else if (!s->chip_n || (ap->tags && ++ap->odd < 6))
+        return;   /* a frame of before (the station joined again) */
+    else {
+        ap->tags = 0;   /* the chip does not give the numbers back: the oldest */
+        k = 0;
+    }
+    for (; k; --k) {   /* older ones, and no report came */
+        ++s->tx_unknown;
+        tx_over(ap, -1);
+    }
+    s->tx_tries += tries;
+    ++s->tx_done;
+    tx_over(ap, arrived != 0);
+    /* Nothing arrives, says the chip, for frame after frame, and the phone is heard all the time. The meaning of its reports is
+     * known from others' drivers only: better none than the same frames for ever. */
+    if (s->lost_row >= 40 && s->heard_row >= 80) {
+        ap->distrust = ap->no_reports = 1;
+        ap->distrust_till = now(ap) + (ap->distrusted++ ? 3600000 : 60000);
+        say(ap, "none of %u frames arrived, the chip says, but the phone is there: on without its reports", s->lost_row);
+        while (s->chip_n)
+            tx_over(ap, -1);
+    }
+}
+
+void ap_tx_sent(struct ap* ap)
+{
+    if (ap->no_reports)   /* nothing more is heard of it */
+        tx_over(ap, -1);
+}
+
+void ap_tx_back(struct ap* ap)
+{
+    struct ap_sta* s = &ap->sta;
+    unsigned i;
+    if (!s->chip_n)
+        return;
+    i = s->chip[(s->chip_at + --s->chip_n) % AP_WINDOW];
+    s->again_at = (s->again_at + AP_WINDOW - 1) % AP_WINDOW;
+    s->again[s->again_at] = (unsigned short)i;
+    ++s->again_n;
+}
+
+int ap_tx_stands(struct ap* ap)
+{
+    const struct ap_sta* s = &ap->sta;
+    const long long t = now(ap);
+    return ap->queued && !ap->no_reports && !ap->distrust && ap->reports > 50 && s->state == 3 &&
+           (s->chip_n || ap->unreported) && t - ap->reported > AP_STANDS_MS && t - s->last_rx_ms < 1000;
+}
+
+void ap_tx_restart(struct ap* ap)
+{
+    ap->unreported = 0;
+    ap->reported = now(ap);
+    while (ap->sta.chip_n)
+        ap_tx_back(ap);
+    ap->sta.misses = 0;
+}
+
+/* The TIM is set when the station has dozed for a moment with frames waiting: most dozes are over before the next beacon
+ * (Bluetooth's turn on the same radio), and every change has to go into the chip's beacon. */
+#define TIM_AFTER_MS 5
+void ap_tim(struct ap* ap)
+{
+    struct ap_sta* s = &ap->sta;
+    const long long t = now(ap);
+    int want;
+    if (!ap->queued)
+        return;
+    if (ap->distrust && t >= ap->distrust_till) {
+        ap->distrust = ap->no_reports = 0;
+        ap->unreported = 0;
+        s->lost_row = s->heard_row = 0;
+    }
+    want = s->state == 3 && s->dozing && (s->again_n || s->wait_n) && t - s->doze_since >= TIM_AFTER_MS;
+    if (want != ap->tim_bit) {
+        ap->tim_bit = want;
+        ap->io.event(ap->io.ctx, AP_BEACON_CHANGED, ap->cfg.bssid, 0);
+    }
+    while (s->chip_n && t - ap->txf[s->chip[s->chip_at]].sent > AP_REPORT_MS) {
+        ++s->tx_unknown;
+        if (++ap->unreported >= 2 * AP_WINDOW && !ap->no_reports) {
+            ap->no_reports = 1;
+            say(ap, "no reports on the frames sent: they go out without them");
+        }
+        tx_over(ap, -1);
+    }
+    if (s->again_n || s->wait_n)
+        tx_wake(ap);   /* after a hold */
+}
 
 /* an 802.11 data frame from the DS to da (header, then SNAP + type + payload), encrypted when the keys are there;
  * queued while the station dozes */
@@ -335,6 +596,10 @@ static void send_data(struct ap* ap, const unsigned char* da, const unsigned cha
         ap->io.send(ap->io.ctx, enc, (unsigned)r, 0, 1, AP_RATE_OFDM6, 0);
         return;
     }
+    if (s->state == 3 && !eapol && ap->queued) {
+        tx_put(ap, f, len, hl);
+        return;
+    }
     if (s->state == 3 && !eapol) {
         const int r = ccmp_encrypt(s->ptk + PTK_TK, f, hl, len, ++s->tx_pn, 0, enc);
         if (r < 0)
@@ -343,7 +608,7 @@ static void send_data(struct ap* ap, const unsigned char* da, const unsigned cha
         out_n = (unsigned)r;
     } else if (!eapol)
         return;   /* nothing but EAPOL before the keys */
-    rate = eapol ? AP_RATE_OFDM6 : s->ht ? AP_RATE_MCS(7) : AP_RATE_OFDM54;
+    rate = eapol ? AP_RATE_OFDM6 : data_rate(ap, out_n);
     if (s->dozing) {   /* kept until a PS-Poll or the station wakes; the TIM tells it */
         unsigned slot;
         if (s->ps_count == AP_PSQ) {
@@ -369,6 +634,12 @@ static void send_data(struct ap* ap, const unsigned char* da, const unsigned cha
 static void ps_release(struct ap* ap, int all)
 {
     struct ap_sta* s = &ap->sta;
+    if (ap->queued) {
+        s->poll = !all && (s->again_n || s->wait_n);
+        s->misses = 0;
+        tx_wake(ap);   /* the TIM: ap_tim() */
+        return;
+    }
     while (s->ps_count) {
         unsigned char* f = s->psq[s->ps_head].f;
         const unsigned n = s->psq[s->ps_head].n;
@@ -377,7 +648,7 @@ static void ps_release(struct ap* ap, int all)
         if (s->ps_count && !all)
             f[1] |= FC1_MOREDATA;   /* not in the CCMP AAD: no new MIC */
         ++s->tx_frames;
-        ap->io.send(ap->io.ctx, f, n, 0, 0, s->ht ? AP_RATE_MCS(7) : AP_RATE_OFDM54, s->ht && s->sgi20);
+        ap->io.send(ap->io.ctx, f, n, 0, 0, data_rate(ap, n), s->ht && s->sgi20);
         if (!all)
             break;
     }
@@ -759,7 +1030,12 @@ static void data_in(struct ap* ap, const unsigned char* f, unsigned n)
         send_deauth(ap, f + 10, 7);   /* class 3 frame from a station not associated */
         return;
     }
-    s->last_rx_ms = now(ap);
+    {
+        const long long t = now(ap);
+        if (s->state == 3 && t - s->last_rx_ms > s->rx_gap)
+            s->rx_gap = t - s->last_rx_ms;
+        s->last_rx_ms = t;
+    }
     if (sub == 0x40 || sub == 0xc0)   /* null data, QoS null: only the power management bit */
         return;
     if (f[1] & FC1_PROTECTED) {
@@ -796,6 +1072,7 @@ static void data_in(struct ap* ap, const unsigned char* f, unsigned n)
         body_n = n - hl;
     }
     ++s->rx_frames;
+    s->rx_retried += (f[1] & FC1_RETRY) != 0;
     if (f[0] & 0x80)
         amsdu = f[(f[1] & 3) == 3 ? 30 : 24] & 0x80;
     if (!amsdu) {
@@ -821,13 +1098,33 @@ void ap_rx(struct ap* ap, const unsigned char* f, unsigned n)
     if (n < 10)
         return;
     type = (f[0] >> 2) & 3;
-    /* the station's power management bit (11.2.3): in its management and data frames */
-    if (s->state >= 2 && n >= 16 && type != 1 && !memcmp(f + 10, s->mac, 6) && !(f[1] & FC1_RETRY)) {
+    /* the station's power management bit (11.2.3): in its management and data frames to us, also in one that came at the
+     * second try only. Until 2026-12-24 those were left out: the stick had acknowledged the frame, so the iPhone took it that
+     * we know it dozes (or listens on another channel), and what we sent it then was lost; or that we know it is back, and we
+     * kept its frames until its next one. Without aggregation its frames come in order, so a repeated one is not older than
+     * what we know. Not in a probe request: it looks for networks then, and is gone from our channel right after it. */
+    if (s->state >= 2 && n >= 16 && type != 1 && f[0] != FC_PROBE_REQ && !memcmp(f + 4, ap->cfg.bssid, 6) &&
+        !memcmp(f + 10, s->mac, 6)) {
         const int doze = (f[1] & FC1_PM) != 0;
         if (doze != s->dozing) {
+            const long long t = now(ap);
             s->dozing = doze;
-            if (!doze)
+            s->probing = 0;
+            s->probe_at = 0;
+            s->dozes += (unsigned)doze;
+            if (doze)
+                s->doze_since = t;
+            else {
+                s->doze_ms += t - s->doze_since;
+                if (t - s->doze_since > s->doze_max)
+                    s->doze_max = t - s->doze_since;
                 ps_release(ap, 1);
+            }
+        }
+        ++s->heard_row;
+        if (!doze && s->misses) {   /* it is back */
+            s->misses = 0;
+            tx_wake(ap);
         }
     }
     if (type == 0 && n >= 24)

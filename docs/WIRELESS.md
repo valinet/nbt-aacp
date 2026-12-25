@@ -16,7 +16,7 @@ Bluetooth, tick it in Settings > Connections > Wireless.
 
 ## What to buy
 
-### ✅ These four work
+### ✅ These work
 
 The plug-in brings its own driver for them and knows them by their USB ID, not by their name.
 
@@ -26,10 +26,13 @@ The plug-in brings its own driver for them and knows them by their USB ID, not b
 | **TP-Link Archer T3U Nano** (AC1300) | `2357:012e` | RTL8812BU | up to 300 Mbit/s | CarPlay: F15, F25 |
 | **Mercusys MA30N** (AC1300 Nano) | `2c4e:010a` | RTL8812BU | up to 300 Mbit/s | Android Auto: F11, F34 |
 | **TP-Link Archer T2U Nano** (AC600) | `2357:011e` | RTL8821AU | up to 72 Mbit/s | CarPlay: F10, F11, F30, F31. Android Auto: F10, F11 |
+| **Mercusys MW150US v2** (N150) | `2c4e:0102` | RTL8188EUS | up to 72 Mbit/s, **2.4 GHz only** | CarPlay: F31 |
 
 - **Which one?** Buying new, take one of the first three: more speed in reserve. The picture and sound need about 5 Mbit/s, so
   the T2U Nano is enough too, and most people here use it. A Nano hardly sticks out of the port.
-- All four are for CarPlay and Android Auto alike, on 5 GHz.
+- The first four are for CarPlay and Android Auto alike, on 5 GHz.
+- **The MW150US** is a cheap one, good if you have it already: it works, but on 2.4 GHz, which it shares with Bluetooth and every
+  other network nearby. One car so far, with an iPhone; Android Auto not tried. Buying new, take one on 5 GHz.
 
 ### ❌ These don't
 
@@ -40,15 +43,15 @@ The plug-in brings its own driver for them and knows them by their USB ID, not b
 | TP-Link **TX10UB Nano** | | RTL8851BU: no driver |
 | TP-Link **Archer T600UB Nano** | | RTL8821CU: no driver |
 | TP-Link **TL-WN823N** v2 / v3 | `2357:0109` | RTL8192EU, 2.4 GHz: being tried in [#237](https://github.com/valinet/nbt-aacp/pull/237), in no release |
-| TP-Link **TX1U**, cheap 2.4 GHz "b/g/n" sticks | | No driver |
+| TP-Link **TX1U**, other cheap 2.4 GHz "b/g/n" sticks | | No driver |
 | No-name sticks with an RTL8812BU | `0bda:b812` | Not recognised yet ([asked for](https://github.com/valinet/nbt-aacp/discussions/260)) |
 
 A wrong adapter does no harm, it just isn't used.
 
 ### Check yours first
 
-Plug it into a Windows PC: Device Manager → the adapter → Properties → Details → **Hardware Ids**. It has to show one of the four
-IDs, written like `USB\VID_2357&PID_012D`. The name on the box isn't enough: makers change the chip inside a model without
+Plug it into a Windows PC: Device Manager → the adapter → Properties → Details → **Hardware Ids**. It has to show one of the
+IDs above, written like `USB\VID_2357&PID_012D`. The name on the box isn't enough: makers change the chip inside a model without
 changing its name.
 
 You have another one with an RTL8812BU or RTL8821AU? Post its USB ID in

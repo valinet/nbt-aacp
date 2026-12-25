@@ -51,23 +51,28 @@
 #include "wifi_usb.h"
 
 const struct wusb_id WUSB_IDS[] = {
-    {0x2357, 0x011e, "RTL8821AU", 0},   /* TP-Link Archer T2U Nano (FreeBSD rtwn: RTL8821AU) */
-    {0x2357, 0x012d, "RTL8812BU", 1},   /* TP-Link Archer T3U (Linux rtw88: rtw8822bu) */
-    {0x2357, 0x012e, "RTL8812BU", 1},   /* TP-Link Archer T3U Nano */
-    {0x2c4e, 0x010a, "RTL8812BU", 1},   /* Mercusys MA30N AC1300 Nano (Linux rtw88: rtw8822bu) */
+    {0x2357, 0x011e, "RTL8821AU", WUSB_RTL8821AU},   /* TP-Link Archer T2U Nano (FreeBSD rtwn: RTL8821AU) */
+    {0x2357, 0x012d, "RTL8812BU", WUSB_RTW88},   /* TP-Link Archer T3U (Linux rtw88: rtw8822bu) */
+    {0x2357, 0x012e, "RTL8812BU", WUSB_RTW88},   /* TP-Link Archer T3U Nano */
+    {0x2c4e, 0x010a, "RTL8812BU", WUSB_RTW88},   /* Mercusys MA30N AC1300 Nano (Linux rtw88: rtw8822bu) */
+    {0x2c4e, 0x0102, "RTL8188EUS", WUSB_RTL8188EU},   /* Mercusys MW150US (FreeBSD rtwn: RTL8188EU), 2.4 GHz only */
     {0, 0, 0, 0}};
 /* BMW's media launcher (vdev-medialaunch) probes a USB device it does not know 2 to 3 s after it appears, with a USB
  * reset (usbd_reset_device; car 2026-12-16, three plug-ins of the T3U: in rtw88's first second of starting it). An
- * rtw88 stick is left alone till then, so that the reset does not fall into the start that loads its firmware. */
+ * rtw88 stick is left alone till then, so that the reset does not fall into the start that loads its firmware; the
+ * RTL8188EU too. */
 #define LAUNCHER_MS 5000
-/* the firmware: rtwn's, rtw88's (WUSB_IDS[].rtw88) */
+/* the channel of a 2.4 GHz-only stick when wifi.conf's is a 5 GHz one */
+#define CHANNEL_24 6
+/* the firmware of each driver (WUSB_IDS[].driver) */
 #define FIRMWARE_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/wifi-firmware/"
 static const struct {
     const char* file;
     unsigned size;
     const char* sha256;
-} FIRMWARE[2] = {{"rtl8821aufw.bin", 27804u, "3655d83ca6c56ed934f86402c9e3452e4b329ec970b1b07be8c52281a4f55df3"},
-                 {"rtw8822b_fw.bin", 161240u, "a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418"}};
+} FIRMWARE[WUSB_DRIVERS] = {{"rtl8821aufw.bin", 27804u, "3655d83ca6c56ed934f86402c9e3452e4b329ec970b1b07be8c52281a4f55df3"},
+                 {"rtw8822b_fw.bin", 161240u, "a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418"},
+                 {"rtl8188eufw.bin", 13904u, "1241ddbfc87f0495e0bf09d8b94c94680b60a3d8eeab89462b3c4d8d3e8a1ee0"}};
 
 static volatile int g_stop;
 static pthread_mutex_t g_log = PTHREAD_MUTEX_INITIALIZER;
@@ -127,7 +132,12 @@ static const char* mac_text(const unsigned char* m, char* b)
 
 static struct rtwn_softc g_sc;
 static struct wusb* g_usb;
+/* data frames the stick did not take within a second: in a row, in all */
+static volatile unsigned g_out_bad, g_out_failed;
+static volatile int g_restarting;   /* chip_again() */
+#define OUT_BAD_MAX 2u   /* that many in a row: the stick (the RTL8188EU) is started again */
 static int g_rtw88;   /* the stick in use is rtw88's */
+static const struct rtwn_chip* g_chip = &RTWN_R21AU;   /* else: rtwn's port for its chip */
 
 static void chip_log(const char* who, const char* fmt, va_list a)
 {
@@ -179,15 +189,23 @@ void rtwn_delay(struct rtwn_softc* sc, int usec)
 }
 
 /* rtwn_usb_setup_endpoints(): management frames and beacons on the first bulk-out pipe, best-effort data on the third
- * (with three or four), else on the first */
+ * (with three or four), else on the first; the RTL8188EU with two: the second (r92cu_set_qmap() maps best effort to the
+ * normal queue) */
 int rtwn_r21au_send(struct rtwn_softc* sc, int pipe, const uint8_t* buf, int len)
 {
     struct wusb* u = (struct wusb*)sc->usb;
     const unsigned n = wusb_nout(u);
-    const unsigned i = pipe == 1 && n >= 3 ? 2 : 0;
+    const unsigned i = pipe != 1 ? 0 : n >= 3 ? 2 : n == 2 && g_chip == &RTWN_R88EU ? 1 : 0;
     const int rc = wusb_out(u, i, buf, (unsigned)len, 1000);
     if (rc == ENXIO)
         sc->gone = 1;
+    if (pipe == 1) {
+        if (rc) {
+            ++g_out_failed;
+            ++g_out_bad;
+        } else
+            g_out_bad = 0;
+    }
     return rc;
 }
 
@@ -202,6 +220,16 @@ static unsigned char g_sta_mac[6];
 static volatile int g_sta_joined;
 static unsigned char g_lease[10];
 static volatile int g_lease_valid;
+static volatile int g_went;        /* nbt_carplay's socket closed: its session, or its try, is over */
+
+/* What goes to nbt_carplay waits here for link_writer(): the thread that reads the stick never waits for nbt_carplay
+ * (2026-12-24; its socket holds little, and the stick has to keep what it receives meanwhile, the RTL8188EU in 9 KB) */
+#define LINKQ (512u * 1024u)
+#define LINKQ_KEEP 8192u   /* of it for the other records when frames have filled it */
+static unsigned char g_lq[LINKQ];
+static unsigned g_lq_at, g_lq_n, g_lq_most, g_lq_dropped;   /* with g_link_m; the most and the dropped of these 30 s */
+static pthread_cond_t g_lq_c = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t g_send_m = PTHREAD_MUTEX_INITIALIZER;   /* a send in link_writer(); taken after g_link_m */
 
 static void link_send(unsigned type, const void* p, unsigned n)
 {
@@ -209,19 +237,86 @@ static void link_send(unsigned type, const void* p, unsigned n)
     const unsigned k = wl_put(b, sizeof(b), type, p, n);
     pthread_mutex_lock(&g_link_m);
     if (g_client >= 0 && k) {
-        unsigned at = 0;
-        while (at < k) {
-            const ssize_t r = send(g_client, b + at, k - at, 0);
+        if (g_lq_n + k > LINKQ - (type == WL_FRAME_TO_STACK ? LINKQ_KEEP : 0))
+            ++g_lq_dropped;
+        else {
+            const unsigned at = (g_lq_at + g_lq_n) % LINKQ, i = k < LINKQ - at ? k : LINKQ - at;
+            memcpy(g_lq + at, b, i);
+            memcpy(g_lq, b + i, k - i);
+            g_lq_n += k;
+            if (g_lq_n > g_lq_most)
+                g_lq_most = g_lq_n;
+            pthread_cond_signal(&g_lq_c);
+        }
+    }
+    pthread_mutex_unlock(&g_link_m);
+}
+
+/* This thread runs before the head unit's pages and the picture's decoding (10 and 11): what the stick has received or is
+ * to send does not wait for them. The sound's thread in nbt_carplay has 18 and 21, the USB stack 21. */
+static void before_others(int prio)
+{
+    struct sched_param p;
+    int policy;
+    if (!pthread_getschedparam(pthread_self(), &policy, &p)) {
+        p.sched_priority = prio;
+        pthread_setschedparam(pthread_self(), SCHED_RR, &p);
+    }
+}
+
+static void* link_writer(void* arg)
+{
+    static unsigned char b[16384];
+    (void)arg;
+    before_others(19);
+    for (;;) {
+        unsigned n, at = 0;
+        int c;
+        pthread_mutex_lock(&g_link_m);
+        while (!g_lq_n || g_client < 0)
+            pthread_cond_wait(&g_lq_c, &g_link_m);
+        c = g_client;
+        n = g_lq_n < LINKQ - g_lq_at ? g_lq_n : LINKQ - g_lq_at;
+        if (n > sizeof(b))
+            n = sizeof(b);
+        memcpy(b, g_lq + g_lq_at, n);
+        g_lq_at = (g_lq_at + n) % LINKQ;
+        g_lq_n -= n;
+        pthread_mutex_lock(&g_send_m);
+        pthread_mutex_unlock(&g_link_m);
+        while (at < n) {
+            const ssize_t r = send(c, b + at, n - at, 0);
             if (r <= 0) {
-                say("link: nbt_carplay's socket broke");
-                close(g_client);
-                g_client = -1;
+                if (r < 0 && errno == EINTR)
+                    continue;
+                shutdown(c, SHUT_RDWR);   /* link_thread() closes it */
                 break;
             }
             at += (unsigned)r;
         }
+        pthread_mutex_unlock(&g_send_m);
     }
-    pthread_mutex_unlock(&g_link_m);
+    return 0;
+}
+
+/* before the program ends: what waits is still sent */
+static void link_flush(void)
+{
+    int i, n = 1;
+    for (i = 0; i < 25 && n; ++i) {
+        usleep(20000);
+        pthread_mutex_lock(&g_link_m);
+        n = g_client >= 0 && g_lq_n;
+        pthread_mutex_unlock(&g_link_m);
+    }
+}
+
+/* the largest buffer the stack gives a socket (it refuses more than its limit altogether) */
+static void socket_room(int s, int what)
+{
+    int n;
+    for (n = 262144; n >= 32768 && setsockopt(s, SOL_SOCKET, what, &n, sizeof(n)); n -= 32768) {
+    }
 }
 
 /* WIFI_AP_FILE for wired nbt_carplay (through .tmp + rename); removed when the access point goes down */
@@ -294,11 +389,74 @@ static int ap_send(void* ctx, const unsigned char* f, unsigned n, int mgmt, int 
     (void)ctx;
     if (g_rtw88)
         return rtw88_nbt_tx(f, n);   /* rate and guard interval: the firmware's rate adaptation */
-    if ((unsigned)g_sc.txdesc_len + n > sizeof(b) || g_sc.gone)
+    if ((unsigned)g_sc.txdesc_len + 8 + n > sizeof(b) || g_sc.gone)
         return -1;
-    rtwn_r21au_tx_desc(&g_sc, b, (int)n, mgmt, mcast, (uint8_t)rate, sgi);
+    /* till the start again nothing is sent: every frame would hold g_ap_m for another second, and run() needs it */
+    if (g_restarting || (g_chip->check && g_out_bad >= OUT_BAD_MAX))
+        return -1;
     memcpy(b + g_sc.txdesc_len, f, n);
-    return rtwn_r21au_send(&g_sc, mgmt ? 0 : 1, b, g_sc.txdesc_len + (int)n) ? -1 : 0;
+    n = (unsigned)g_chip->tx_desc(&g_sc, b, (int)n, mgmt, mcast, (uint8_t)rate, sgi);
+    return rtwn_r21au_send(&g_sc, mgmt ? 0 : 1, b, (int)n) ? -1 : 0;
+}
+
+/* The RTL8188EU's data frames: a thread takes them from the access point's queue (wifi_ap.h, "Data frames through a queue")
+ * and gives them to the chip without holding g_ap_m, so a chip that takes none for a while does not stop the receiving. */
+static pthread_cond_t g_tx_c = PTHREAD_COND_INITIALIZER;     /* with g_ap_m: there may be something to send */
+static pthread_mutex_t g_tx_m = PTHREAD_MUTEX_INITIALIZER;   /* a frame is on its way into the chip; taken after g_ap_m */
+static volatile int g_tx_run;
+
+static void ap_wake(void* ctx)
+{
+    (void)ctx;
+    pthread_cond_signal(&g_tx_c);
+}
+
+static void* tx_thread(void* arg)
+{
+    static unsigned char b[RTWN_TX_DESC_SIZE + 8 + 1600];
+    const unsigned at = (unsigned)g_sc.txdesc_len;
+    (void)arg;
+    before_others(19);
+    for (;;) {
+        unsigned n = 0, rate = 0;
+        int sgi = 0, rc;
+        pthread_mutex_lock(&g_ap_m);
+        while (g_tx_run && (g_restarting || g_out_bad >= OUT_BAD_MAX ||
+                            !(n = ap_tx_take(&g_ap, b + at, (unsigned)sizeof(b) - at - 8, &rate, &sgi))))
+            pthread_cond_wait(&g_tx_c, &g_ap_m);   /* run() signals every 10 ms while something waits */
+        if (n) {
+            g_sc.tx_tag = g_ap.tag;
+            n = (unsigned)g_chip->tx_desc(&g_sc, b, (int)n, g_ap.ask ? RTWN_TX_REPORT : 0, 0, (uint8_t)rate, sgi);
+            pthread_mutex_lock(&g_tx_m);
+        }
+        pthread_mutex_unlock(&g_ap_m);
+        if (!n)
+            return 0;
+        rc = rtwn_r21au_send(&g_sc, 1, b, (int)n);
+        pthread_mutex_unlock(&g_tx_m);
+        pthread_mutex_lock(&g_ap_m);
+        if (rc)
+            ap_tx_back(&g_ap);
+        else
+            ap_tx_sent(&g_ap);
+        pthread_mutex_unlock(&g_ap_m);
+        if (g_sc.gone)
+            return 0;
+        if (rc)
+            usleep(5000);   /* not one after another when the USB stack refuses them at once */
+    }
+}
+
+static void tx_stop(pthread_t* tx, int* tx_on)
+{
+    if (!*tx_on)
+        return;
+    pthread_mutex_lock(&g_ap_m);
+    g_tx_run = 0;
+    pthread_cond_signal(&g_tx_c);
+    pthread_mutex_unlock(&g_ap_m);
+    pthread_join(*tx, 0);
+    *tx_on = 0;
 }
 
 static void ap_to_stack(void* ctx, const unsigned char* eth, unsigned n)
@@ -341,7 +499,7 @@ static void ap_event(void* ctx, int ev, const unsigned char mac[6], unsigned arg
         if (g_rtw88)
             rtw88_nbt_sta(&g_ap.sta, 1);   /* mac80211's sta_add: rate adaptation, media status */
         else
-            rtwn_r21au_media_status(&g_sc, 2, 1);   /* rtwn_newassoc(): the firmware's MSR report for its macid */
+            g_chip->media_status(&g_sc, 2, 1);   /* rtwn_newassoc(): the firmware's MSR report for its macid */
     } else if (ev == AP_CONNECTED) {
         say("wifi: station %s joined, handshake done", mac_text(mac, m));
         pthread_mutex_lock(&g_link_m);
@@ -358,7 +516,7 @@ static void ap_event(void* ctx, int ev, const unsigned char mac[6], unsigned arg
         if (g_rtw88)
             rtw88_nbt_sta(&g_ap.sta, 0);
         else if (!g_sc.gone)
-            rtwn_r21au_media_status(&g_sc, 2, 0);   /* rtwn_node_free() */
+            g_chip->media_status(&g_sc, 2, 0);   /* rtwn_node_free() */
         memcpy(b, mac, 6);
         b[6] = (unsigned char)(arg >> 8);
         b[7] = (unsigned char)arg;
@@ -394,7 +552,7 @@ static int push_beacon(void)
     g_beacon_dirty = 0;
     pthread_mutex_unlock(&g_ap_m);
     if (n && (g_rtw88 ? rtw88_nbt_beacon(b, n)
-                      : rtwn_r21au_beacon(&g_sc, b, (int)n, g_chan.ic_flags & IEEE80211_CHAN_5GHZ ? 1 : 0))) {
+                      : g_chip->beacon(&g_sc, b, (int)n, g_chan.ic_flags & IEEE80211_CHAN_5GHZ ? 1 : 0))) {
         say("wifi: the beacon could not be put into the chip");
         g_beacon_dirty = 1;   /* again in 200 ms (run) */
         return -1;
@@ -402,18 +560,27 @@ static int push_beacon(void)
     return 0;
 }
 
+static pthread_mutex_t g_radio_m = PTHREAD_MUTEX_INITIALIZER;   /* the IQ calibration puts the beacon's switch back */
+
 static void beacon_enable(int on)
 {
+    pthread_mutex_lock(&g_radio_m);
     if (g_rtw88)
         rtw88_nbt_beacon_enable(on);
     else
-        rtwn_r21au_beacon_enable(&g_sc, on);
+        g_chip->beacon_enable(&g_sc, on);
+    pthread_mutex_unlock(&g_radio_m);
 }
 
 /* ---- threads: received frames; nbt_carplay's socket ---- */
 
 static volatile int g_rx_run;
 static unsigned long long g_rx_transfers, g_rx_frames, g_rx_c2h;
+static volatile long g_rssi_sum;   /* of the phone's frames since the last line in the log */
+static volatile unsigned g_rssi_n;
+static unsigned g_arrived_at[9];   /* our frames by the rate at which they arrived: MCS 0..7, any other */
+static volatile unsigned g_from_at[20];   /* the phone's by theirs (RTWN_RIDX_*: 1-11 Mbit/s, 6-54, MCS 0..7), for the log */
+static volatile int g_weakest;     /* the weakest of its frames since gain_tick()'s last look, dBm (0: none) */
 
 static void rx_frame(const unsigned char* f, unsigned n)
 {
@@ -427,6 +594,7 @@ static void* rx_thread(void* arg)
 {
     static unsigned char b[24 * 512];
     (void)arg;
+    before_others(20);
     while (g_rx_run && !g_sc.gone && !wusb_gone(g_usb) && !wusb_wedged(g_usb)) {
         const int n = g_rtw88 ? rtw88_nbt_rx(rx_frame) : wusb_in(g_usb, b, sizeof(b), 500);
         int at = 0;
@@ -437,9 +605,29 @@ static void* rx_thread(void* arg)
         ++g_rx_transfers;
         while (!g_rtw88 && at < n) {
             int used = 0, flen = 0, rssi = 0, c2h = 0;
-            const uint8_t* f = rtwn_r21au_rx_next(&g_sc, b + at, n - at, &used, &flen, &rssi, &c2h);
-            if (c2h)
+            const uint8_t* f = g_chip->rx_next(&g_sc, b + at, n - at, &used, &flen, &rssi, &c2h);
+            if (c2h) {
                 ++g_rx_c2h;
+                if (g_ap.queued && g_sc.rpt_ok >= 0) {
+                    pthread_mutex_lock(&g_ap_m);
+                    ap_tx_done(&g_ap, g_sc.rpt_tag, g_sc.rpt_ok, (unsigned)g_sc.rpt_tries);
+                    if (g_sc.rpt_ok)
+                        ++g_arrived_at[g_sc.rpt_rate >= 12 && g_sc.rpt_rate < 20 ? g_sc.rpt_rate - 12 : 8];
+                    pthread_mutex_unlock(&g_ap_m);
+                }
+            }
+            if (f && flen >= 16 && g_ap.sta.state && !memcmp(f + 10, g_ap.sta.mac, 6)) {
+                if (rssi) {
+                    g_rssi_sum += rssi;
+                    ++g_rssi_n;
+                }
+                if (g_chip->gain) {
+                    if (g_sc.rx_dbm && g_sc.rx_dbm < g_weakest)
+                        g_weakest = g_sc.rx_dbm;
+                    if (g_sc.rx_rate >= 0 && g_sc.rx_rate < 20)
+                        ++g_from_at[g_sc.rx_rate];
+                }
+            }
             if (f)
                 rx_frame(f, (unsigned)flen);
             if (used <= 0)
@@ -466,6 +654,7 @@ static void* link_thread(void* arg)
     }
     chmod(g_socket, 0600);
     say("link: waiting for nbt_carplay on %s", g_socket);
+    before_others(19);
     while (!g_stop) {
         static struct wl_reader r;
         unsigned char buf[4096];
@@ -483,17 +672,11 @@ static void* link_thread(void* arg)
                 continue;
             }
         }
-        {
-            const int sbuf = 262144;
-            setsockopt(c, SOL_SOCKET, SO_SNDBUF, &sbuf, sizeof(sbuf));
-            setsockopt(c, SOL_SOCKET, SO_RCVBUF, &sbuf, sizeof(sbuf));
-        }
+        socket_room(c, SO_SNDBUF);
+        socket_room(c, SO_RCVBUF);
         pthread_mutex_lock(&g_link_m);
-        if (g_client >= 0) {
-            say("link: a new nbt_carplay replaces the old one");
-            close(g_client);
-        }
         g_client = c;
+        g_lq_n = 0;
         pthread_mutex_unlock(&g_link_m);
         say("link: nbt_carplay connected");
         link_up_send();
@@ -553,12 +736,15 @@ static void* link_thread(void* arg)
                 break;
         }
         pthread_mutex_lock(&g_link_m);
-        if (g_client == c) {
-            close(c);
-            g_client = -1;
-            say("link: nbt_carplay went");
-        }
+        g_client = -1;
+        g_lq_n = 0;
         pthread_mutex_unlock(&g_link_m);
+        shutdown(c, SHUT_RDWR);   /* a send in link_writer() ends */
+        pthread_mutex_lock(&g_send_m);
+        close(c);
+        pthread_mutex_unlock(&g_send_m);
+        say("link: nbt_carplay went");
+        g_went = 1;
     }
     close(ls);
     unlink(g_socket);
@@ -665,30 +851,303 @@ static void vin7_get(char out[8])
 
 /* ---- one access point run: the stick from plugged in to gone ---- */
 
+static unsigned g_heard[16];   /* the stick's counters at the last lines: 16 bits, from 0 when it is started */
+
+/* ---- the gain its receiver begins with (a chip with chip->gain: the RTL8188EU) ----
+ * The reception of a frame begins with this gain, and in the frame's first microseconds the chip lowers it as far as the
+ * frame needs. FreeBSD leaves it at 0x20, which fits a frame of -78 dBm: made for an access point far away. The phone is half
+ * a metre from the stick, -25 to -45 dBm, and at 0x20 everything else on 2.4 GHz is heard as well: 450 times a second the
+ * stick took something for a frame and could not read it (car, 2026-12-25). As long as it tries, it hears nothing else, and
+ * does not send. The phone sent a quarter of its frames as 802.11n, at MCS 0 to 1, the others at the old slow rates.
+ * As Realtek's own driver: the gain goes with the weakest of the phone's frames, and somewhat further while much is taken for
+ * frames that is none; never so far that the phone's weakest frame of the last 3 s would need more. When the phone is not
+ * heard, it goes back at once to where the weakest frames are. */
+enum { GAIN_MS = 500, GAIN_MOST = 0x38, GAIN_BELOW = 16, GAIN_MORE = 10, GAIN_NOISE_MS = 2000 };
+static struct {
+    int now;                    /* what the chip has */
+    int more;                   /* of GAIN_BELOW taken back, for what is no frame, dB */
+    int weak[6];                /* the phone's weakest frame in each of the last half seconds, dBm (0: none) */
+    unsigned at;
+    long long next, next_noise;
+    unsigned was[3];            /* the chip's counters at the last look */
+    int low, high, weakest;     /* since the last lines in the log */
+    unsigned noise, looks;
+} g_gain;
+
+static void gain_new(void)   /* the chip was started: */
+{
+    g_gain.now = RTWN_GAIN_START;
+    memset(g_gain.was, 0, sizeof(g_gain.was));
+    memset(g_heard, 0, sizeof(g_heard));
+}
+
+static void gain_tick(long long t)
+{
+    static const int what[3] = {RTWN_HEARD_OFDM_BAD, RTWN_HEARD_OFDM_NONE, RTWN_HEARD_CCK_NONE};
+    int weakest = 0, gain = RTWN_GAIN_START, there;
+    unsigned i;
+    if (t < g_gain.next)
+        return;
+    g_gain.next = t + GAIN_MS;
+    g_gain.weak[g_gain.at++ % 6] = g_weakest;
+    g_weakest = 0;
+    for (i = 0; i < 6; ++i)
+        if (g_gain.weak[i] < weakest)
+            weakest = g_gain.weak[i];
+    pthread_mutex_lock(&g_ap_m);
+    there = g_ap.sta.state == 3 && t - g_ap.sta.last_rx_ms <= (g_ap.sta.dozing ? 1500 : 700);
+    pthread_mutex_unlock(&g_ap_m);
+    if (t >= g_gain.next_noise) {
+        unsigned n = 0;
+        g_gain.next_noise = t + GAIN_NOISE_MS;
+        for (i = 0; i < 3; ++i) {
+            const unsigned h = g_chip->heard(&g_sc, what[i]);
+            n += (h - g_gain.was[i]) & 0xffff;
+            g_gain.was[i] = h;
+        }
+        g_gain.noise += n;
+        ++g_gain.looks;
+        g_gain.more += n > 750 ? 2 : n > 500 ? 1 : n < 250 ? -1 : 0;   /* Realtek's limits, for 2 s */
+        if (g_gain.more < 0)
+            g_gain.more = 0;
+        if (g_gain.more > GAIN_MORE)
+            g_gain.more = GAIN_MORE;
+    }
+    if (there && weakest) {
+        gain = weakest - RTWN_GAIN_DBM(0) - GAIN_BELOW + g_gain.more;
+        if (gain > GAIN_MOST)
+            gain = GAIN_MOST;
+        if (gain < RTWN_GAIN_START)
+            gain = RTWN_GAIN_START;
+        if (weakest < g_gain.weakest)
+            g_gain.weakest = weakest;
+    }
+    if (gain < g_gain.now || gain > g_gain.now + 1) {   /* down at once, up not for a single dB */
+        g_chip->gain(&g_sc, gain);
+        g_gain.now = gain;
+    }
+    if (!g_gain.low || g_gain.now < g_gain.low)
+        g_gain.low = g_gain.now;
+    if (g_gain.now > g_gain.high)
+        g_gain.high = g_gain.now;
+}
+
+/* The RTL8188EU switched off and on again: what pulling the stick out and plugging it in does, by itself (car 2026-12-24: the
+ * connection had died and only that helped). The access point's own state stays (the phone, its keys, its address), so a phone
+ * that is still there goes on after a second or two, and nbt_carplay notices nothing. rx: the receiving thread, which is a new
+ * one afterwards; 0 = none runs. 0, -1 = the chip did not start in three tries. */
+static int chip_again(pthread_t* rx, int* rx_on)
+{
+    const long long t0 = ms_now();
+    int rc = -1, tries;
+    g_restarting = 1;
+    if (*rx_on) {
+        g_rx_run = 0;
+        pthread_join(*rx, 0);
+        *rx_on = 0;
+    }
+    pthread_mutex_lock(&g_ap_m);   /* nobody sends meanwhile */
+    pthread_mutex_lock(&g_tx_m);
+    for (tries = 0; tries < 3 && rc && !g_sc.gone && !g_stop; ++tries) {
+        if (tries)
+            usleep(500000);
+        g_chip->stop(&g_sc);
+        rc = g_chip->init(&g_sc, &g_chan);
+        if (!rc)
+            rc = g_chip->run_ap(&g_sc, g_ap.cfg.bssid, (uint16_t)g_ap.cfg.beacon_tu);
+    }
+    if (!rc && g_ap.sta.state >= 2)
+        g_chip->media_status(&g_sc, 2, 1);
+    gain_new();
+    ap_tx_restart(&g_ap);
+    g_out_bad = 0;
+    g_restarting = 0;
+    pthread_mutex_unlock(&g_tx_m);
+    pthread_mutex_unlock(&g_ap_m);
+    if (!rc)
+        rc = push_beacon();
+    if (!rc && g_beacons_off_until)
+        beacon_enable(0);
+    if (rc) {
+        say("wifi: the stick did not start again (%d)", rc);
+        return -1;
+    }
+    g_chip->check(&g_sc, 1);
+    g_rx_run = 1;
+    if (pthread_create(rx, 0, rx_thread, 0)) {
+        g_rx_run = 0;
+        return -1;
+    }
+    *rx_on = 1;
+    say("wifi: the stick started again in %lld ms", ms_now() - t0);
+    return 0;
+}
+
+/* ---- the RTL8188EU's lines in the log, every 30 s ---- */
+
+/* what the access point has counted since the phone joined */
+struct counts {
+    unsigned long long in, retried, missed, out, tries, done, unknown, again, old, dozes, awake;
+    long long doze_ms;
+};
+
+static struct counts counts_now(void)
+{
+    const struct ap_sta* s = &g_ap.sta;
+    struct counts c;
+    c.in = s->rx_frames;
+    c.retried = s->rx_retried;
+    c.missed = s->rx_missed;
+    c.out = s->tx_frames;
+    c.tries = s->tx_tries;
+    c.done = s->tx_done;
+    c.unknown = s->tx_unknown;
+    c.again = s->tx_again;
+    c.old = s->tx_old;
+    c.dozes = s->dozes;
+    c.awake = s->tx_awake;
+    c.doze_ms = s->doze_ms;
+    return c;
+}
+
+static void stick_say(void)
+{
+    static struct counts was;   /* at the last lines */
+    static unsigned was_failed;
+    struct counts c;
+    long long wait, doze, gap;
+    unsigned at[9], i, n, k;
+    const unsigned rn = g_rssi_n, failed = g_out_failed;
+    const long rs = g_rssi_sum;
+    unsigned long long done;
+    char b[200];
+    pthread_mutex_lock(&g_ap_m);
+    c = counts_now();
+    wait = g_ap.sta.tx_wait;
+    doze = g_ap.sta.doze_max;
+    gap = g_ap.sta.rx_gap;
+    g_ap.sta.tx_wait = g_ap.sta.doze_max = g_ap.sta.rx_gap = 0;
+    memcpy(at, g_arrived_at, sizeof(at));
+    memset(g_arrived_at, 0, sizeof(g_arrived_at));
+    pthread_mutex_unlock(&g_ap_m);
+    if (c.in < was.in || c.out < was.out || c.dozes < was.dozes)   /* it joined again: from 0 */
+        memset(&was, 0, sizeof(was));
+    if (failed < was_failed)
+        was_failed = 0;
+    done = c.done > was.done ? c.done - was.done : 1;
+    say("wifi: these 30 s: %llu frames in (%llu of them not at the first try), %llu never came", c.in - was.in,
+        c.retried - was.retried, c.missed - was.missed);
+    say("wifi: %llu frames out, %llu.%llu tries each, %llu sent again, %llu given up, %llu without a report, %lld ms at most "
+        "till one arrived, %u not taken by the stick; arrived at MCS 0-7: %u %u %u %u %u %u %u %u, else %u", c.out - was.out,
+        (c.tries - was.tries) / done, (c.tries - was.tries) * 10 / done % 10, c.again - was.again, c.old - was.old,
+        c.unknown - was.unknown, wait, failed - was_failed, at[0], at[1], at[2], at[3], at[4], at[5], at[6], at[7], at[8]);
+    n = g_sc.phy.n;
+    k = n ? n : 1;
+    say("wifi: the phone: %ld dBm, MCS %d.%d, EVM %d dB, SNR %d dB, %d kHz off (of %u frames); dozed %llu times, %lld ms in "
+        "all, %lld ms at most, %llu frames arrived all the same; silent for %lld ms at most", rn ? rs / (long)rn : 0L,
+        g_sc.phy.mcs / (int)k, g_sc.phy.mcs * 10 / (int)k % 10, g_sc.phy.evm / (int)k / 2, g_sc.phy.snr / (int)k / 2,
+        g_sc.phy.cfo * 5 / (int)k / 2, n, c.dozes - was.dozes, c.doze_ms - was.doze_ms, doze, c.awake - was.awake, gap);
+    g_rssi_n = 0;
+    g_rssi_sum = 0;
+    memset(&g_sc.phy, 0, sizeof(g_sc.phy));
+    if (g_chip->gain) {
+        unsigned slow, old = 0;
+        slow = g_from_at[0] + g_from_at[1] + g_from_at[2] + g_from_at[3];
+        for (i = 4; i < 12; ++i)
+            old += g_from_at[i];
+        say("wifi: its frames: %u at 1-11 Mbit/s, %u at 6-54, at MCS 0-7: %u %u %u %u %u %u %u %u; the stick's gain %d to %d, now "
+            "%d (for %d dBm), the phone's weakest frame %d dBm; no frame, but taken for one: %u a second", slow, old,
+            g_from_at[12], g_from_at[13], g_from_at[14], g_from_at[15], g_from_at[16], g_from_at[17], g_from_at[18],
+            g_from_at[19], g_gain.low, g_gain.high, g_gain.now, RTWN_GAIN_DBM(g_gain.now), g_gain.weakest,
+            g_gain.looks ? g_gain.noise / g_gain.looks * 1000 / GAIN_NOISE_MS : 0);
+        for (i = 0; i < 20; ++i)
+            g_from_at[i] = 0;
+        g_gain.low = g_gain.high = g_gain.now;
+        g_gain.weakest = 0;
+        g_gain.noise = g_gain.looks = 0;
+    }
+    if (g_chip->heard) {
+        for (i = n = 0; i < 16; ++i) {
+            const unsigned h = g_chip->heard(&g_sc, (int)i);
+            n += (unsigned)snprintf(b + n, sizeof(b) - n, " %u", (h - g_heard[i]) & 0xffff);
+            g_heard[i] = h;
+        }
+        say("wifi: the stick's own counters 0-15 (%d: no room for it):%s", RTWN_HEARD_FULL, b);
+    }
+    was = c;
+    was_failed = failed;
+}
+
 static void stopped(int s)
 {
     (void)s;
     g_stop = 1;
 }
 
-static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned fw_size, const struct wusb_id* id,
+static int chip_temp(int idle)
+{
+    int r;
+    pthread_mutex_lock(&g_radio_m);
+    r = g_chip->temp(&g_sc, idle);
+    pthread_mutex_unlock(&g_radio_m);
+    return r;
+}
+
+/* temp()'s result: the temperature (or the last one), and what was calibrated goes to the log */
+static int calibrated(int r, int temp, long long since, unsigned* n_lc, unsigned* n_iq)
+{
+    if (r & RTWN_TEMP_VALUE)
+        temp = r & RTWN_TEMP_VALUE;
+    if (r & (RTWN_TEMP_LC | RTWN_TEMP_IQ)) {
+        *n_lc += (r & RTWN_TEMP_LC) != 0;
+        *n_iq += (r & RTWN_TEMP_IQ) != 0;
+        say("wifi: the stick's temperature is %d now: calibrated again (%s%s, %lld ms)", temp, r & RTWN_TEMP_LC ? "LC" : "",
+            r & RTWN_TEMP_IQ ? r & RTWN_TEMP_LC ? " and IQ" : "IQ" : "", ms_now() - since);
+    }
+    return temp;
+}
+
+static int run(const struct wifi_conf* set, const unsigned char* fw, unsigned fw_size, const struct wusb_id* id,
                int* need_exit)
 {
+    struct wifi_conf conf_used = *set;
+    const struct wifi_conf* conf = &conf_used;
     struct ap_cfg cfg;
     struct ap_io io;
     struct wifi_health health;
-    pthread_t rx;
+    pthread_t rx, tx;
     char m[18];
     unsigned char mac[6];
-    int rc, left = 0;
+    int rc, left = 0, rx_on = 0, tx_on = 0;
     long long next_stats = ms_now() + 30000, next_tick = 0, next_beacon = 0;
+    /* the RTL8188EU's look after itself (chip->temp, chip->check): */
+    long long next_chip = 0;
+    struct wifi_again again;
+    const char* why = 0;          /* start it again: the reason */
+    int dead = 0;                 /* ... and nothing works till then */
+    int watch = 1;                /* chip->check() is asked */
+    int phone_seen = 0;           /* a phone was there since its last start */
+    int temp = 0;
+    unsigned n_lc = 0, n_iq = 0, n_back = 0;
+    long long calib_due = 0;      /* since then a calibration waits for a good moment */
+    long long next_stands = 0;    /* whether it sends is not looked at before */
     memset(&g_sc, 0, sizeof(g_sc));
     memset(&health, 0, sizeof(health));
+    memset(&again, 0, sizeof(again));
     *need_exit = 0;
+    g_out_bad = g_out_failed = 0;
+    g_went = 0;
+    g_rssi_sum = 0;
+    g_rssi_n = 0;
     g_beacon_dirty = 0;
     g_beacons_off_until = 0;
     g_rx_transfers = g_rx_frames = g_rx_c2h = 0;
-    g_rtw88 = id->rtw88;
+    g_rtw88 = id->driver == WUSB_RTW88;
+    g_chip = id->driver == WUSB_RTL8188EU ? &RTWN_R88EU : &RTWN_R21AU;
+    if (id->driver == WUSB_RTL8188EU && conf_used.channel > 14) {
+        say("wifi: %s has 2.4 GHz only: channel %u instead of %u", id->name, CHANNEL_24, conf_used.channel);
+        conf_used.channel = CHANNEL_24;
+    }
     g_usb = wusb_open();
     if (!g_usb)
         return -1;
@@ -707,13 +1166,13 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
         g_sc.fw_data = fw;
         g_sc.fw_size = fw_size;
         g_sc.ntx = (int)wusb_nout(g_usb);
-        rc = rtwn_r21au_attach(&g_sc);
+        rc = g_chip->attach(&g_sc);
         if (rc) {
             say("wifi: the chip did not answer (%d)", rc);
             goto out;
         }
         memcpy(mac, g_sc.sc_ic.ic_macaddr, 6);
-        rc = rtwn_r21au_init(&g_sc, &g_chan);
+        rc = g_chip->init(&g_sc, &g_chan);
         if (rc) {
             say("wifi: the chip's start failed (%d)", rc);
             goto out;
@@ -742,8 +1201,10 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
     io.log = ap_log;
     io.random = ap_random;
     io.now_ms = ap_now;
+    io.wake = ap_wake;
     pthread_mutex_lock(&g_ap_m);
     rc = ap_init(&g_ap, &cfg, &io);
+    g_ap.queued = !g_rtw88 && g_chip == &RTWN_R88EU;
     pthread_mutex_unlock(&g_ap_m);
     if (rc) {
         say("wifi: the WPA2 key could not be made");
@@ -751,7 +1212,7 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
     }
     dhcp_init(&g_dhcp, cfg.bssid, (const unsigned char*)"\xc0\xa8\x69\x01", (const unsigned char*)"\xff\xff\xff\x00",
               10, 99, 3600);
-    rc = g_rtw88 ? 0 : rtwn_r21au_run_ap(&g_sc, cfg.bssid, 100);   /* rtw88's: with the first beacon */
+    rc = g_rtw88 ? 0 : g_chip->run_ap(&g_sc, cfg.bssid, 100);   /* rtw88's: with the first beacon */
     if (rc) {
         say("wifi: access point mode could not be set (%d)", rc);
         goto out;
@@ -762,11 +1223,25 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
         rc = -1;
         goto out;
     }
+    if (!g_rtw88 && g_chip->check)
+        g_chip->check(&g_sc, 1);
+    memset(&g_gain, 0, sizeof(g_gain));
+    gain_new();
     g_rx_run = 1;
     if (pthread_create(&rx, 0, rx_thread, 0)) {
         g_rx_run = 0;
         rc = -1;
         goto out;
+    }
+    rx_on = 1;
+    if (g_ap.queued) {
+        g_tx_run = 1;
+        if (pthread_create(&tx, 0, tx_thread, 0)) {
+            g_tx_run = 0;
+            rc = -1;
+            goto out;
+        }
+        tx_on = 1;
     }
     say("wifi: access point \"%s\" up on channel %u, BSSID %s, WPA2-PSK (CCMP)", cfg.ssid, cfg.channel,
         mac_text(cfg.bssid, m));
@@ -789,12 +1264,100 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
             ap_tick(&g_ap);
             pthread_mutex_unlock(&g_ap_m);
         }
+        if (g_ap.queued) {
+            pthread_mutex_lock(&g_ap_m);
+            ap_tim(&g_ap);
+            pthread_mutex_unlock(&g_ap_m);
+        }
         if (g_beacon_dirty && t >= next_beacon) {
             if (wifi_health_beacon(&health, push_beacon() == 0)) {
                 say("wifi: beacon push failed %u times in a row: resetting", health.beacon_fails);
-                break;
+                if (g_rtw88 || !g_chip->check)
+                    break;
+                health.beacon_wedged = 0;
+                health.beacon_fails = 0;
+                why = "it takes no beacon";
+                dead = 1;
             }
             next_beacon = health.beacon_fails ? t + 200 : 0;
+        }
+        if (!g_rtw88 && g_chip->check) {
+            const int state = g_ap.sta.state;
+            if (state)
+                phone_seen = 1;
+            if (g_chip->gain)
+                gain_tick(t);
+            /* with a phone the calibration (0.1 or 0.3 s without the radio) waits for the moment the phone dozes off: its
+             * next music comes after up to 0.4 s. Not for ever: while the picture moves it does not doze */
+            if (state && calib_due &&
+                ((g_ap.sta.dozing && t - g_ap.sta.doze_since <= 40) || t - calib_due >= 20000)) {
+                calib_due = 0;
+                temp = calibrated(chip_temp(2), temp, t, &n_lc, &n_iq);
+                next_chip = ms_now() + 2000;
+            }
+            if (t >= next_chip) {
+                int r;
+                next_chip = t + 2000;
+                r = chip_temp(!state);
+                if (!(r & RTWN_TEMP_DUE))
+                    calib_due = r & RTWN_TEMP_VALUE ? 0 : calib_due;
+                else if (!calib_due)
+                    calib_due = t;
+                temp = calibrated(r, temp, t, &n_lc, &n_iq);
+                r = watch ? g_chip->check(&g_sc, 0) : 0;
+                if (r < 0)
+                    why = "it lost its settings";
+                else if (r > 0) {
+                    n_back += (unsigned)r;
+                    say("wifi: %d of the stick's settings had changed: put back", r);
+                }
+            }
+            if (g_out_bad >= OUT_BAD_MAX) {
+                why = "it takes no frames any more";
+                dead = 1;
+            }
+            if (g_ap.queued && t >= next_stands && !why) {
+                pthread_mutex_lock(&g_ap_m);
+                if (ap_tx_stands(&g_ap))
+                    why = "it does not send what it has";
+                pthread_mutex_unlock(&g_ap_m);
+            }
+            if (g_went) {   /* a session or a try is over; the phone silent: the connection had died, or the phone is away */
+                long long heard;
+                g_went = 0;
+                pthread_mutex_lock(&g_ap_m);
+                heard = g_ap.sta.state ? g_ap.sta.last_rx_ms : 0;
+                pthread_mutex_unlock(&g_ap_m);
+                if (phone_seen && !why && (!heard || t - heard > 5000))
+                    why = "the session is over and the phone is not heard any more";
+            }
+            if (why) {
+                if (wifi_again_now(&again, t)) {
+                    say("wifi: starting the stick again: %s", why);
+                    if (chip_again(&rx, &rx_on)) {
+                        if (!g_sc.gone && !g_stop)
+                            health.beacon_wedged = 1;   /* the process ends: the USB stack starts fresh */
+                        break;
+                    }
+                    phone_seen = 0;
+                    calib_due = 0;
+                    next_chip = ms_now() + 2000;
+                } else if (again.give_up) {
+                    say("wifi: %s, and starting it again did not help three times", why);
+                    if (dead) {
+                        health.beacon_wedged = 1;
+                        break;
+                    }
+                    /* it works all the same: the look at its settings, or at its reports, must be wrong */
+                    if (t >= next_stands && g_ap.queued && !strncmp(why, "it does not send", 16))
+                        next_stands = t + 60000;
+                    else
+                        watch = 0;
+                    again.give_up = 0;
+                }
+                why = 0;
+                dead = 0;
+            }
         }
         if (g_beacons_off_until && t >= g_beacons_off_until) {
             g_beacons_off_until = 0;
@@ -803,7 +1366,13 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
         }
         if (t >= next_stats) {
             char air[80] = "";
+            unsigned most, dropped;
             next_stats = t + 30000;
+            pthread_mutex_lock(&g_link_m);
+            most = g_lq_most;
+            dropped = g_lq_dropped;
+            g_lq_most = g_lq_dropped = 0;
+            pthread_mutex_unlock(&g_link_m);
             if (g_rtw88) {
                 int dbm;
                 unsigned rate, failed;
@@ -813,11 +1382,20 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
             }
             /* the station's own frames and everything heard (a busy channel: others' beacons and data) */
             say("wifi: %llu transfers in, %llu frames (%llu management, %llu data, %llu other), %llu reports; station %s, "
-                "%llu frames in (%llu never came), %llu out (%llu dropped while it dozed)%s", g_rx_transfers, g_rx_frames,
+                "%llu frames in (%llu never came), %llu out (%llu dropped while it dozed)%s; to nbt_carplay in these 30 s: "
+                "%u KB waited at most, %u dropped", g_rx_transfers, g_rx_frames,
                 g_ap.rx_mgmt, g_ap.rx_data, g_ap.rx_other, g_rx_c2h, g_ap.sta.state == 3 ? "connected" : g_ap.sta.state ? "joining" : "none",
-                g_ap.sta.rx_frames, g_ap.sta.rx_missed, g_ap.sta.tx_frames, g_ap.sta.ps_dropped, air);
+                g_ap.sta.rx_frames, g_ap.sta.rx_missed, g_ap.sta.tx_frames, g_ap.sta.ps_dropped, air, (most + 1023) / 1024,
+                dropped);
+            if (!g_rtw88 && g_chip->check) {
+                if (g_ap.sta.state || g_rssi_n)
+                    stick_say();
+                say("wifi: the stick: temperature %d (calibrated at %u / %u), calibrated again %u / %u times, started again %u "
+                    "times, %u settings put back", temp, (unsigned)g_sc.temp_lc, (unsigned)g_sc.temp_iq, n_lc, n_iq, again.n,
+                    n_back);
+            }
         }
-        usleep(20000);
+        usleep(g_ap.queued ? 10000 : 20000);   /* the queue: a sleeping phone's TIM */
     }
     health.unplugged = g_sc.gone || wusb_gone(g_usb);
     health.usb_wedged = wusb_wedged(g_usb);
@@ -850,14 +1428,22 @@ static int run(const struct wifi_conf* conf, const unsigned char* fw, unsigned f
                                                : health.usb_wedged    ? "USB transfer wedged"
                                                : health.beacon_wedged ? "beacon queue wedged"
                                                                       : "the stick is gone");
+    tx_stop(&tx, &tx_on);
     g_rx_run = 0;
-    pthread_join(rx, 0);
+    if (rx_on)
+        pthread_join(rx, 0);
+    rx_on = 0;
     rc = (health.usb_wedged || health.beacon_wedged) ? -1 : 0;
 out:
+    tx_stop(&tx, &tx_on);
+    if (rx_on) {   /* the sending thread could not be made */
+        g_rx_run = 0;
+        pthread_join(rx, 0);
+    }
     if (g_rtw88)
         rtw88_nbt_stop();
     else {
-        rtwn_r21au_stop(&g_sc);
+        g_chip->stop(&g_sc);
         free(g_sc.sc_priv);
         g_sc.sc_priv = 0;
     }
@@ -924,14 +1510,7 @@ static int run_onboard(const struct wifi_conf* conf)
     g_phone_ms = 0;
     if (onboard_start(conf, mac, &channel))
         return -1;
-    {   /* before the picture's decoding, so frames do not wait for it (the sound's thread in nbt_carplay has 18) */
-        struct sched_param p;
-        int policy;
-        if (!pthread_getschedparam(pthread_self(), &policy, &p)) {
-            p.sched_priority = 19;
-            pthread_setschedparam(pthread_self(), SCHED_RR, &p);
-        }
-    }
+    before_others(19);
     dhcp_init(&g_dhcp, mac, (const unsigned char*)"\xc0\xa8\x69\x01", (const unsigned char*)"\xff\xff\xff\x00", 10, 99,
               3600);
     say("wifi: access point \"%s\" up on channel %u, BSSID %s, the head unit's own module", conf->ssid, channel,
@@ -982,13 +1561,13 @@ int main(int argc, char** argv)
     const char* fw_path = 0;
     struct wifi_conf conf;
     char err[200];
-    unsigned char* fw[2] = {0, 0};
-    unsigned fw_size[2] = {0, 0};
+    unsigned char* fw[WUSB_DRIVERS] = {0};
+    unsigned fw_size[WUSB_DRIVERS] = {0};
     int i, probe = 0, waiting_said = 0, exit_code = 0;
     long long seen = 0;   /* when the stick was found */
     const char* since = getenv("NBT_STICK_SINCE");
     long long first = since ? atoll(since) : 0;   /* when native_service saw it, for the first one found (<= 0: not known) */
-    pthread_t lt;
+    pthread_t lt, lw;
     setvbuf(stdout, 0, _IOLBF, 0);
     for (i = 1; i < argc; ++i) {
         const char* v = i + 1 < argc ? argv[i + 1] : 0;
@@ -1044,7 +1623,7 @@ int main(int argc, char** argv)
         say("wifi: \"%s\", the head unit's own module (%s)", conf.ssid, conf_path);
     else
         say("wifi: \"%s\", channel %u, country %s (%s)", conf.ssid, conf.channel, conf.country, conf_path);
-    if (pthread_create(&lt, 0, link_thread, 0))
+    if (pthread_create(&lw, 0, link_writer, 0) || pthread_create(&lt, 0, link_thread, 0))
         return 1;
     if (g_onboard) {
         int wait = 10;   /* s; longer each time up to 5 minutes: every try is some 15 lines in the log */
@@ -1054,6 +1633,7 @@ int main(int argc, char** argv)
                     usleep(200000);
                 wait = wait < 150 ? wait * 2 : 300;
             }
+        link_flush();
         unlink(g_socket);
         unlink(WIFI_AP_FILE);
         say("wifi: stopped");
@@ -1079,19 +1659,19 @@ int main(int argc, char** argv)
             const long long now = ms_now();
             seen = first > 0 ? first : now;
             first = 0;
-            if (id->rtw88)
+            if (id->driver != WUSB_RTL8821AU)
                 say("wifi: %s found, started in %lld s (after BMW's media launcher has reset it)", id->name,
                     now - seen < LAUNCHER_MS ? (seen + LAUNCHER_MS - now + 999) / 1000 : 0);
         }
-        if (!fw[id->rtw88] && !(fw[id->rtw88] = load_firmware(fw_path, id->rtw88, &fw_size[id->rtw88])))
+        if (!fw[id->driver] && !(fw[id->driver] = load_firmware(fw_path, id->driver, &fw_size[id->driver])))
             return 1;
-        if (id->rtw88 && ms_now() - seen < LAUNCHER_MS) {
+        if (id->driver != WUSB_RTL8821AU && ms_now() - seen < LAUNCHER_MS) {
             usleep(100000);
             continue;
         }
         {
             int need_exit = 0;
-            const int rrc = run(&conf, fw[id->rtw88], fw_size[id->rtw88], id, &need_exit);
+            const int rrc = run(&conf, fw[id->driver], fw_size[id->driver], id, &need_exit);
             if (need_exit && !g_stop) {
                 say("wifi: exiting so the USB stack starts fresh on the next run");
                 exit_code = 1;
@@ -1103,6 +1683,7 @@ int main(int argc, char** argv)
                 sleep(1);
         }
     }
+    link_flush();
     wusb_stop();
     unlink(g_socket);
     unlink(WIFI_AP_FILE);

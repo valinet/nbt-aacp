@@ -23,7 +23,7 @@ iPhone --Wi-Fi 5 GHz (WPA2)--> stick --USB--> nbt_wifi --socket (Ethernet frames
 
 ## What it needs
 
-**The Wi-Fi stick.** QNX 6.5 has no driver for any, so `nbt_wifi` brings its own. It takes these four USB IDs and no
+**The Wi-Fi stick.** QNX 6.5 has no driver for any, so `nbt_wifi` brings its own. It takes these five USB IDs and no
 other (`WUSB_IDS` in `nbt_wifi.c`):
 
 | USB ID | Stick | Chip | Driver | In a car |
@@ -32,6 +32,7 @@ other (`WUSB_IDS` in `nbt_wifi.c`):
 | 2357:012d | TP-Link Archer T3U AC1300 | RTL8812BU | Linux's rtw88 (GPL-2.0 OR BSD-3-Clause), 40 MHz, two streams | CarPlay, F10 (2026-12-18, 2026-12-22) |
 | 2357:012e | TP-Link Archer T3U Nano | RTL8812BU | the same | CarPlay, X5 F15 |
 | 2c4e:010a | Mercusys MA30N AC1300 Nano | RTL8812BU | the same | Android Auto, F11 |
+| 2c4e:0102 | Mercusys MW150US v2 | RTL8188EUS | the RTL8188EU part of FreeBSD's rtwn(4), ported (`src/wifi/rtwn/rtwn_r88eu.c`), **2.4 GHz only**, 20 MHz, one stream ([The MW150US](#the-mw150us-rtl8188eus-24-ghz)) | CarPlay, F31 (2026-12-22 to 25) |
 
 rtw88 is compiled unchanged; the build downloads its files from the kernel, as rtwn's headers from FreeBSD, at a pinned
 commit (`scripts/wifi_deps.py`). `src/wifi/rtw88/` gives it what it takes from the kernel and mac80211 (`kcompat.h`) and
@@ -189,7 +190,7 @@ native_service decides every second from what is plugged in, without a reboot:
 | --- | --- |
 | an iPhone (CarPlay mode) or an Android phone | wired, as before; the local wireless programs are stopped |
 | the bridge board 1d6b:0104 | board wireless, as before; the local wireless programs are stopped |
-| a stick (one of the four above), nothing above | local wireless |
+| a stick (one of those above), nothing above | local wireless |
 | none of these (10 s after one was unplugged), and the head unit has its own Wi-Fi module | local wireless over that module |
 | none | waiting |
 
@@ -239,6 +240,9 @@ both into `local\wifi\` once from pinned upstream commits and checks their size 
   `3655d83ca6c56ed934f86402c9e3452e4b329ec970b1b07be8c52281a4f55df3`, header version 0x16) decoded from FreeBSD's
   `sys/contrib/dev/rtwn/rtwn-rtl8821aufw.fw.uu` at commit `c87fbaa73f68`, with `sys/contrib/dev/rtwn/LICENSE` as
   `rtl8821aufw.bin.licence.txt`.
+- **RTL8188EU / RTL8188EUS (Mercusys MW150US v2):** `rtl8188eufw.bin` (13904 bytes, SHA-256
+  `1241ddbfc87f0495e0bf09d8b94c94680b60a3d8eeab89462b3c4d8d3e8a1ee0`), from FreeBSD's
+  `sys/contrib/dev/rtwn/rtwn-rtl8188eufw.fw.uu` like the RTL8821AU's, under the same licence.
 - **RTL8812BU / RTL8822BU (Archer T3U):** `rtw8822b_fw.bin` (161240 bytes, SHA-256
   `a72da690597bfa99d8eb6fc2ab090d18d8ad92ac2befd35db1c9e3662d8d8418`, "30.20.0") from `linux-firmware`
   (`rtw88/rtw8822b_fw.bin` at commit `6d3be873e5c1`), with `LICENSES/LICENCE.rtlwifi-firmware.txt` as
@@ -268,7 +272,55 @@ Frames to the iPhone go at MCS 7 (OFDM 54 to a station without HT); management a
 falls back to lower rates after failed tries. Aggregation is declined (ADDBA answered with status 37), so the iPhone
 sends single frames; A-MSDU is taken. Encryption is done by nbt_wifi (CCMP in software, Mbed TLS), not by the chip.
 The firmware's IQ calibration runs once after the start. Power save: frames for a dozing iPhone are kept (up to 64),
-the beacon's TIM tells it, a PS-Poll or its waking up releases them.
+the beacon's TIM tells it, a PS-Poll or its waking up releases them. Whether it dozes says the power management bit of its
+frames to us, also of those that came at the second try only (the stick has acknowledged them, so the iPhone takes it that
+we know), and not of its probe requests.
+
+Nothing on the way waits for anything slower (every stick). A stick keeps what it receives only for a moment (the RTL8188EU
+has 9 KB, some 2 ms of a burst); what does not fit is lost although the iPhone sent it well.
+- `wifi_usb.c` gives the next read to the USB stack as soon as one is over, before anybody looks at what came.
+- What goes to nbt_carplay waits in a ring of 512 KB for a thread of its own: its socket holds some 8 KB, and with
+  nbt_carplay busy the thread that reads the stick stood still with it.
+- The threads run before the head unit's pages and the picture's decoding (10 and 11): the USB library's 21, reading the
+  stick 20, to and from nbt_carplay and sending 19.
+
+## The MW150US (RTL8188EUS, 2.4 GHz)
+
+Channel 6 when `wifi.conf` has a 5 GHz one (the default). It shares the band with the car's and the phone's Bluetooth and is
+half a metre from the phone; what that needs, only for this chip:
+
+- `rtwn_r88eu_temp()`: the chip's thermometer is read every 4 s, and the calibrations of the start are made again when the
+  temperature has moved (FreeBSD's `rtwn_calib_to()`): LC from 5 steps on (0.1 s without sending), IQ from 8 (some 0.3 s), with
+  no phone connected both from 3. Two readings in a row have to agree; with a phone at most every 20 s, and when the phone has
+  just dozed off, or after 20 s in any case. Without it CarPlay was fine after a cold start, then lagged and stopped.
+- Frames to the phone go through a queue (`wifi_ap.h`, `AP_TXQ`: 128) and a thread, at most four at a time into the chip. The
+  chip reports on each frame (`R92C_TXDW2_CCX_RPT`; Realtek's 12 bits for the driver tell which frame it was): what did not
+  arrive after 12 tries goes out again, encrypted anew, for up to 3 s (UDP 1 s). After three in a row there are pauses of 20 to
+  50 ms, until the phone is heard; while it dozes nothing goes into the chip, and the TIM is set only when it has dozed for 5 ms
+  with frames waiting. Without reports (none for 2.5 s, eight times), or when they cannot be right (nothing arrives, but the
+  phone is heard all the time), frames are sent once, as with the other sticks. Small frames (up to 700 bytes, nearly all of
+  ours) go at MCS 3, the others at MCS 7.
+- A phone that dozes for 0.3 s with frames waiting gets one all the same, every 0.3 s (`AP_PROBE_MS`); when it arrives, the
+  next ones follow one by one. Its frame that says it is awake can be lost behind the chip's acknowledgement; then it waited for
+  us and we for it (car: 10 s).
+- `gain_tick()` in `nbt_wifi.c`: the gain a frame's reception begins with (`R92C_OFDM0_AGCCORE1`) goes with the phone's
+  strength, 0x20 to 0x38. FreeBSD leaves 0x20, which fits -78 dBm: at that gain the chip took something for a frame 450 times a
+  second and could not read it, and the phone went down to MCS 0 to 1. 16 dB below what the phone's weakest frame of the last 3 s
+  needs, up to 10 dB nearer while more than 250 times a second something is taken for a frame and is none (the chip's counters);
+  0x20 at once when the phone is not heard for 0.7 s (1.5 s while it dozes).
+- `rtwn_r88eu_check()`, every 2 s: 16 settings that should not change are compared with those of the start. Up to three changed
+  ones are put back (each three times, then it is left alone); more of them mean that the chip was reset.
+- `chip_again()` in `nbt_wifi.c` switches the chip off and on, as pulling the stick out and plugging it in does: when it took no
+  frame for 2 s, has frames and gives no report on any of them for 4 s while the phone is heard, takes no beacon, has lost its
+  settings, or nbt_carplay's session ended and the phone has not been heard for 5 s. The phone's keys and address are kept: one
+  that is still there goes on after 1 to 3 s. At most once in 10 s; when three times within two minutes did not help and nothing
+  is sent, nbt_wifi ends and native_service starts a new one. Not needed in the last drive.
+
+Car 2026-12-25 (an F31, NBT_L15184A, an iPhone; 18 minutes of driving, one session): 27 of 175700 frames never came (0.015 %;
+1.35 % the night before, with the gain at 0x20), 3.4 % came at the second try or later (12 %), no gap of 0.5 s, no new start of
+the stick, five packets of music lost, all at one moment when the phone was as weak as -82 dBm. Driven with the project's state
+of 2026-12-22 (90b83e66) and some changes of its own in nbt_carplay (0.5 s of music in reserve, an earlier resend), not with
+this one. One stick, one car, one phone so far; Android Auto not tried.
 
 ## Logs
 
@@ -280,12 +332,24 @@ In `/fs/ram3/nbt-aa-native/`. With persistent logging on (System > Developer Opt
   `wifi: access point "BMW ..." up on channel 36, BSSID ..., WPA2-PSK (CCMP)`,
   `wifi: <MAC> associated (AID 1, HT, WMM), starting the WPA2 handshake`, `wifi: <MAC> handshake message 2 ok, sending 3`,
   `wifi: <MAC> connected (WPA2, AID 1)`, `wifi: DHCP ACK 192.168.105.10 to <MAC>`, `wifi: station <MAC> joined, handshake done`;
-  every 30 s the transfers / frames counts; `rtwn: ...` lines are the ported driver's own errors. With the T3U:
+  every 30 s the transfers / frames counts (`never came` = numbers missing in what the iPhone sent; `to nbt_carplay in
+  these 30 s: 14 KB waited at most, 0 dropped` = how full the ring was); `rtwn: ...` lines are the ported driver's own
+  errors. With the T3U:
   `wifi: RTL8812BU found, started in 5 s (after BMW's media launcher has reset it)`, `rtw88: chip 0c493d35 (cut 3),
   2 RF paths, RFE 3, crystal 27: starting it` (what rtw88 read from the chip; these values are the owner's stick on a
   PC), `rtw88: the firmware takes no commands (mailbox .., MCU ...., functions ....): not started` (the stick is
   started again 3 s later), `usb: event N for device N` (the USB stack's other notices for the stick); `rtw88: ...`
-  lines are rtw88's own messages.
+  lines are rtw88's own messages. With the MW150US `wifi: starting the stick again: <why>`, and every 30 s some lines more:
+  - `these 30 s: 3868 frames in (210 of them not at the first try), 24 never came`.
+  - `1775 frames out, 1.3 tries each, 12 sent again, 0 given up, 0 without a report, 230 ms at most till one arrived, 0 not
+    taken by the stick; arrived at MCS 0-7: ..., else ...`: each failed try lowers the rate.
+  - `the phone: -42 dBm, MCS 6.4, EVM -27 dB, SNR 30 dB, 3 kHz off (of 3868 frames); dozed 80 times, ...`: how its frames come
+    in, as the chip measures it (its fields as in FreeBSD's `struct r88e_rx_phystat`; the units not checked against anything).
+  - `its frames: 12 at 1-11 Mbit/s, 40 at 6-54, at MCS 0-7: ...; the stick's gain 44 to 56, now 56 (for -54 dBm), the phone's
+    weakest frame -31 dBm; no frame, but taken for one: 40 a second`: the rates the iPhone chose, and `gain_tick()`'s work.
+  - `the stick's own counters 0-15 (10: no room for it): ...`: register 0x0664.
+  - `the stick: temperature 29 (calibrated at 26 / 20), calibrated again 1 / 0 times, started again 0 times, 0 settings put
+    back`: LC / IQ, the temperature in the chip's own steps.
 - `iapgate.log` (nbt_iapgate): `in front of /dev/IAP1: passing it to nbt_carplay only`, then one line per open
   (`passed on` / `refused`, the process and pid).
 - `btlink.log` (nbt_btlink): `AA_BT_REGISTERED service=AAW: yes; the iPhone's iAP: ours` (both services with the car's
@@ -315,13 +379,17 @@ Commands (`%CAR%` from [WORKFLOW.md](WORKFLOW.md#ssh-shortcut); the head unit ha
 
 On a PC (WSL / Linux, gcc; the build lines are in the files' headers):
 
-- `src/wifi/test_wifi_host.c` (61 checks): WPA2 / CCMP against the IEEE 802.11i passphrase and PRF vectors, RFC 3394
+- `src/wifi/test_wifi_host.c` (122 checks): WPA2 / CCMP against the IEEE 802.11i passphrase and PRF vectors, RFC 3394
   key wrap and the IEEE 802.11 CCMP vector; the link records in random pieces; `wifi.conf` parsing and validation;
   DHCP (offer, ack with its options and checksums, a second station, NAK); the access point with a scripted iPhone:
   beacon contents, probe answers, authentication, association, the whole 4-way handshake against a supplicant written
   in the test (its own PTK and MIC, GTK unwrapped), CCMP data both ways, replay counters per TID, multicast under the
   GTK, power save (TIM, PS-Poll, More Data), ADDBA declined, the silence and handshake timeouts, an association without
-  RSN refused.
+  RSN refused; the MW150US's queue (order, window, pauses, lost reports, reports without a number, none at all, wrong ones, a
+  phone that seems to doze, a chip that stands still and one that is slow).
+- `src/wifi/test_wifi_usb_host.c` (12 checks): `wifi_usb.c` against a pretend USB stack: 20000 transfers, each once and in
+  order, the next read always with the stack before one is looked at; errors, refusals, the end with a read under way.
+- `src/wifi/test_r88eu_host.c` (2319 checks): the RTL8188EU's driver against a model of its registers.
 - `src/wifi/rtw88/test_kcompat_host.c`: `kcompat.h` against the kernel's definitions where rtw88 depends on their
   exact result: `bcd2bin` of the low byte (its Tx power by rate table), `bool` as `_Bool`, and
   `read_poll_timeout_atomic` making as many reads as the kernel's (it counts the delays, not the time a USB read

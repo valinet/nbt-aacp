@@ -117,7 +117,7 @@ All four do CarPlay and Android Auto. Plug it into the car's USB port and leave 
 |:---:|---|---|
 | ![no](https://img.shields.io/badge/no-cf222e?style=flat-square) | TP-Link Archer **T2U**, **T2U v3**, **T2U Plus**, **T3U Plus** | They only look alike: another USB ID, not recognised. The T2U v3 is [being worked on](../../pull/242) |
 | ![no](https://img.shields.io/badge/no-cf222e?style=flat-square) | TP-Link **TX10UB Nano**, **T600UB Nano**, **TL-WN823N**, **TX1U** | Another chip, no driver. The TL-WN823N is [being tried](../../pull/237) |
-| ![no](https://img.shields.io/badge/no-cf222e?style=flat-square) | Cheap 2.4 GHz "b/g/n" sticks | Another chip, no driver |
+| ![no](https://img.shields.io/badge/no-cf222e?style=flat-square) | Cheap 2.4 GHz "b/g/n" sticks | Another chip, no driver. If you have a **Mercusys MW150US v2** (`2c4e:0102`) already: [that one works](docs/WIRELESS.md#what-to-buy) |
 | ![no](https://img.shields.io/badge/no-cf222e?style=flat-square) | Carlinkit, Ottocast, Keetec and other **"wireless CarPlay" boxes** | CarPlay can't work through them on an NBT. [Some work for Android Auto](docs/WIRELESS.md#wired-to-wireless-adapters) |
 
 > [!TIP]

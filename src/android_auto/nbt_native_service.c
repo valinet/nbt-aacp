@@ -343,7 +343,7 @@ static void keep_wireless(unsigned session)
 #define USB_VENDOR_LINUX 0x1d6b /* the board's USB gadget 1d6b:0104 */
 #define BRIDGE_PRODUCT 0x0104
 /* Local wireless mode (2026-12-14, docs/WIRELESS-LOCAL-WIFI.md): a USB Wi-Fi stick, TP-Link 2357:011e (RTL8821AU)
- * or 2357:012d / 2357:012e (RTL8812BU), nbt_wifi's WUSB_IDS.
+ * or 2357:012d / 2357:012e (RTL8812BU), Mercusys 2c4e:010a (RTL8812BU) or 2c4e:0102 (RTL8188EUS), nbt_wifi's WUSB_IDS.
  * Never a phone candidate (no AOA switch tried on it); with nbt_wifi in the runtime directory it makes the access
  * point for wireless CarPlay when no phone and no board are plugged in. Precedence: an iPhone or Android phone on USB,
  * then the bridge board, then the stick. */
@@ -353,6 +353,7 @@ static void keep_wireless(unsigned session)
 #define WIFI_STICK_T3U_NANO 0x012e
 #define USB_VENDOR_MERCUSYS 0x2c4e
 #define WIFI_STICK_PRODUCT3 0x010a /* Mercusys MA30N (RTL8812BU) */
+#define WIFI_STICK_MW150US 0x0102  /* Mercusys MW150US v2 (RTL8188EUS) */
 static int g_stick_present; /* find_phone saw the stick */
 /* when find_phone first saw it, 0 = not there, -1 = already told to an nbt_wifi (wifi_spawn) */
 static long long g_stick_since;
@@ -637,7 +638,7 @@ again:
         char id[NBT_USB_ID_MAX + 1] = "";
         if ((u->v == USB_VENDOR_TPLINK && (u->p == WIFI_STICK_PRODUCT || u->p == WIFI_STICK_PRODUCT2 ||
                                          u->p == WIFI_STICK_T3U_NANO)) ||
-            (u->v == USB_VENDOR_MERCUSYS && u->p == WIFI_STICK_PRODUCT3)) {
+            (u->v == USB_VENDOR_MERCUSYS && (u->p == WIFI_STICK_PRODUCT3 || u->p == WIFI_STICK_MW150US))) {
             g_stick_present = 1;
             continue;
         }

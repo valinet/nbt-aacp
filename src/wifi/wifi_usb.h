@@ -9,10 +9,13 @@
 
 struct wusb;
 
+/* the driver of a stick: FreeBSD's rtwn (rtwn/) or Linux's rtw88 (rtw88/); also the index of its firmware (nbt_wifi.c) */
+enum { WUSB_RTL8821AU, WUSB_RTW88, WUSB_RTL8188EU, WUSB_DRIVERS };
+
 struct wusb_id {
     unsigned vendor, product;
     const char* name;
-    int rtw88;   /* driven by Linux's rtw88 (rtw88/), else by FreeBSD's rtwn (rtwn/) */
+    int driver;   /* WUSB_* above */
 };
 extern const struct wusb_id WUSB_IDS[];   /* the sticks nbt_wifi drives (nbt_wifi.c) */
 

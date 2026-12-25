@@ -163,6 +163,11 @@ struct rtwn_softc {
     uint16_t bcn_status_reg[RTWN_PORT_COUNT];
     unsigned bcn_check_interval;   /* us */
     uint8_t thermal_meter;
+    uint8_t temp_started;          /* the chip's thermometer was started, its value is for the next call */
+    uint8_t temp_lc, temp_iq;      /* its value at the last LC / IQ calibration (0: not read yet) */
+    uint8_t temp_last;             /* its value one reading before */
+    uint8_t temp_wait;             /* calls until a calibration may be made again */
+    uint8_t temp_iq_next;          /* LC was the last one: when both are due, IQ is next */
     /* firmware */
     const char* fwname;
     int fwsig, fwver, fw_start_addr, fwsize_limit, fwcur;
@@ -185,7 +190,16 @@ struct rtwn_softc {
     /* USB */
     int ntx;                       /* bulk-out pipes */
     int tx_agg_desc_num;
+    /* the RTL8188EU's report on a frame sent with RTWN_TX_REPORT (rx_next: c2h 1 and rpt_ok not -1) */
+    unsigned tx_tag;               /* tx_desc: the frame's number, 1..0xfff; */
+    unsigned rpt_tag;              /* the report gives it back */
+    int rpt_ok, rpt_tries, rpt_rate;   /* arrived 1 / not 0, how often it was tried, the last try's rate (ridx) */
+    /* what the chip measured of received HT frames, added up; nbt_wifi's statistics put it to 0 */
+    struct { unsigned n; int evm, snr, cfo, mcs; } phy;
+    /* of the frame rx_next just gave (the RTL8188EU): its rate (ridx) and strength in dBm, also at 1-11 Mbit/s (0: not told) */
+    int rx_rate, rx_dbm;
 };
+#define RTWN_TX_REPORT 2           /* tx_desc's mgmt: a data frame with a report (the RTL8188EU) */
 
 /* register access (wifi_usb.c): vendor request 0x05, wValue = the address */
 int rtwn_usb_write_region_1(struct rtwn_softc* sc, uint16_t addr, uint8_t* buf, int len);
@@ -270,5 +284,42 @@ void rtwn_r21au_tx_desc(struct rtwn_softc* sc, uint8_t* desc, int len, int mgmt,
 /* one received frame from an Rx transfer: the frame (FCS removed) or 0; *used = bytes to skip to the next one */
 const uint8_t* rtwn_r21au_rx_next(struct rtwn_softc* sc, const uint8_t* buf, int len, int* used, int* flen,
                                   int* rssi, int* c2h);
+
+/* one chip's port, for nbt_wifi: the functions above (tx_desc: the frame is already behind the descriptor, sc->txdesc_len
+ * bytes after its start, with room for 8 more; it returns the bytes to send) */
+struct rtwn_chip {
+    int (*attach)(struct rtwn_softc* sc);
+    int (*init)(struct rtwn_softc* sc, struct ieee80211_channel* c);
+    int (*run_ap)(struct rtwn_softc* sc, const uint8_t bssid[6], uint16_t intval);
+    int (*beacon)(struct rtwn_softc* sc, const uint8_t* frame, int len, int is5ghz);
+    void (*beacon_enable)(struct rtwn_softc* sc, int on);
+    void (*stop)(struct rtwn_softc* sc);
+    void (*media_status)(struct rtwn_softc* sc, int macid, int connected);
+    int (*tx_desc)(struct rtwn_softc* sc, uint8_t* desc, int len, int mgmt, int mcast, uint8_t ridx, int short_gi);
+    const uint8_t* (*rx_next)(struct rtwn_softc* sc, const uint8_t* buf, int len, int* used, int* flen, int* rssi,
+                              int* c2h);
+    /* for the running access point, every 2 s; 0: this port has none (the RTL8821AU) */
+    /* calibrates again when the chip got warmer or colder: RTWN_TEMP_*. idle 1: no phone, at once; 0: a phone, only says that
+     * it is due; 2: a phone, and this is a good moment: what is due */
+    int (*temp)(struct rtwn_softc* sc, int idle);
+    int (*check)(struct rtwn_softc* sc, int start);  /* start: notes the settings; else: how many had changed (put back),
+                                                        -1: the chip has to be started again */
+    unsigned (*heard)(struct rtwn_softc* sc, int what);   /* the chip's counter 0..15 of what it received (RTWN_HEARD_*):
+                                                             16 bits, since its start; for the log */
+    void (*gain)(struct rtwn_softc* sc, int gain);   /* the gain a frame's reception begins with, RTWN_GAIN_* (dB): the more, the
+                                                        less it hears */
+};
+#define RTWN_GAIN_START 0x20   /* after init(): the weakest frames are heard */
+#define RTWN_GAIN_DBM(g) ((g) - 110)   /* a frame of this strength fits without any change of the gain */
+#define RTWN_TEMP_VALUE 0xff   /* temp()'s result: the temperature (the chip's own steps; 0: not read this time) */
+#define RTWN_TEMP_LC 0x100     /* ... | the LC calibration was made again */
+#define RTWN_TEMP_IQ 0x200     /* ... | the IQ calibration was made again */
+#define RTWN_TEMP_DUE 0x400    /* ... | one is due */
+#define RTWN_HEARD_FULL 10     /* frames it had no room for: its receive memory was full */
+#define RTWN_HEARD_OFDM_BAD 1  /* what it took for a frame and could not read: at 6-54 Mbit/s, */
+#define RTWN_HEARD_OFDM_NONE 2 /* ... not even its beginning, */
+#define RTWN_HEARD_CCK_NONE 5  /* ... the same at 1-11 */
+extern const struct rtwn_chip RTWN_R21AU;   /* rtwn_r21au.c: RTL8821AU */
+extern const struct rtwn_chip RTWN_R88EU;   /* rtwn_r88eu.c: RTL8188EU / RTL8188EUS (2.4 GHz only) */
 
 #endif
