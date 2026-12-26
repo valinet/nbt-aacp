@@ -44,6 +44,10 @@ enum Kind { kUsual,
             kMoves,      // a 6WA with a HUD: the guidance starts in the cluster, moves to the HUD and back (268)
             kNavSays,    // a 6WA without a HUD whose navigation (not the cluster) names the HUD's size
             kFound,      // a plain 6WA found by its answers, its list as a car's with a HUD (C01-C0A)
+            kOnHud,      // a 6WA with its guidance on the HUD from the start: only the state word tells, when asked (mecombat, 268)
+            kInCluster,  // ... with the HUD on and the guidance in the cluster (the F82's M view)
+            kHudOff,     // ... with the HUD off
+            kOldSize,    // ... on the HUD, but the last size it named was the cluster's
             kNoHud,      // ... as one without (C03-C0A): never asked where the guidance shows
             kWide,       // the colour layout's list (C00-C07), but area 0x15 refused every time (tofandao-stack, 102)
             kElsewhere,  // the colour layout's kind at 0102; 0101 has no such block (T3GGS' F26, GeorJon4's F25, 287)
@@ -67,7 +71,12 @@ const Setup kSetups[] = {
     { "6wa-refuses", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kRefuses },
     { "6wb-found", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kIs6wb },   // stays a 6WB
     { "6wb-forced6wa", { "--6wa", 0 }, { 0 }, false, false, 0, kIs6wb },
+    { "6wb-forced6wa-hud", { "--6wa", 0 }, { 0 }, false, false, 0, kIs6wb },   // ... with its HUD on
     { "6wa-found", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kFound },
+    { "6wa-onhud", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kOnHud },
+    { "6wa-incluster", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kInCluster },
+    { "6wa-hudoff", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kHudOff },
+    { "6wa-oldsize", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kOldSize },
     { "6wa-nohud", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNoHud },
     { "6wa-wide", { "--seconds", "99999", 0 }, { 0 }, false, true, 1000000, kWide },
     { "6wa-wide-forced", { "--6wa", 0 }, { 0 }, false, true, 1000000, kWide },
@@ -306,6 +315,12 @@ public:
             answer(m, 0xC, std::vector<uint8_t>(ids, ids + 5));
             return true;
         }
+        if (m.fblock == 0x82 && m.inst == 0 && m.fkt == 0xC01 && m.opType == 1 &&
+            (kind == host::kOnHud || kind == host::kInCluster || kind == host::kHudOff || kind == host::kOldSize)) {
+            const uint8_t word[] = { (uint8_t)(kind == host::kHudOff ? 0x1C : 0x5C), (uint8_t)(kind == host::kInCluster ? 0x7C : 0x78) };
+            answer(m, 0xC, std::vector<uint8_t>(word, word + 2));
+            return true;
+        }
         if (m.fblock != 0x82 || m.opType != 6) return true;   // a Get, a Start, another block's: no answer here
         const bool hud = m.inst == 2;
         if (hud && !host::g_setup->hud) return true;          // no such terminal: nothing comes back
@@ -387,6 +402,8 @@ static void injected(long iter) {
     const host::Kind k = host::g_setup->kind;
     if (k == host::kIs6wb && iter == 3) g_most.says(0x0101, 0x82, 0x22B, 0xD, 0x0001, 0x0005);
     if (k == host::kNavSays && (iter == 2 || iter == 100)) g_most.size(0x202A, 0xC, 184, 94);
+    if (iter == 2 && !strcmp(host::g_setup->name, "6wb-forced6wa-hud")) g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C79, 0);
+    if (k == host::kOldSize && iter == 2) g_most.size(0x0101, 0x2, 226, 160);
     if (k != host::kMoves) return;
     if (iter == 2) g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C7C, 0);
     if (iter == 100) { g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C78, 0); g_most.size(0x0101, 0x2, 184, 94); }
@@ -592,6 +609,7 @@ int main(int argc, char** argv) {
         { "6wa", "w", true }, { "6wa-hud05", "s", true }, { "6wa-f15", "c", false }, { "6wa-f15-found", "c", false },
         { "6wa-f15-later", "wc", true }, { "6wa-silent", "w", true }, { "6wa-refuses", "wc", true },
         { "6wb-found", "B", false }, { "6wb-forced6wa", "s", true }, { "6wa-moves", "wsw", true }, { "6wa-navsays", "w", true },
+        { "6wa-onhud", "s", true }, { "6wa-incluster", "w", true }, { "6wa-hudoff", "w", true }, { "6wa-oldsize", "s", true },
         { "6wa-found", "w", true }, { "6wa-nohud", "w", true }, { "6wa-wide", "c", false }, { "6wa-wide-forced", "c", false },
         { "6wa-wide-off", "w", true }, { "6wa-wide-forced-off", "w", true }, { "6wa-f15-off", "w", true },
         { "6wa-refuses-off", "w", true }, { "6wa-moody", "w", true },
@@ -607,6 +625,11 @@ int main(int argc, char** argv) {
     check("a plain 6WA: BMW's bar", went["6wa"].barWide > 0 && !went["6wa"].barSmall);
     check("at the HUD's size by the file: BMW's bar as often", went["6wa-hud05"].barSmall == went["6wa"].barWide && !went["6wa-hud05"].barWide);
     check("moved to the HUD and back: BMW's bar in both", went["6wa-moves"].barWide > 0 && went["6wa-moves"].barSmall > 0);
+    check("on the HUD from the start: BMW's bar in the small pair alone", went["6wa-onhud"].barSmall > 0 && !went["6wa-onhud"].barWide);
+    check("the HUD on, the guidance in the cluster, or the HUD off: the same stream as a plain 6WA", !found["6wa-incluster"].tail.empty() &&
+          found["6wa-incluster"].tail == found["6wa"].tail && found["6wa-hudoff"].tail == found["6wa"].tail);
+    check("a 6WB forced to 6WA with its HUD on: the same stream", !found["6wb-forced6wa"].tail.empty() &&
+          found["6wb-forced6wa-hud"].tail == found["6wb-forced6wa"].tail);
     check("a 6WB forced to 6WA: no bar 0x16", !went["6wb-forced6wa"].barWide && !went["6wb-forced6wa"].barSmall);
     check("awake later: then the same stream as a plain 6WA", !found["6wa-silent"].tail.empty() && found["6wa-silent"].tail == found["6wa"].tail);
     check("the HUD's size from the navigation alone: the same stream as a plain 6WA", !found["6wa-navsays"].tail.empty() &&

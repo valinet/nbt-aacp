@@ -116,5 +116,13 @@ inline bool navSize(const uint8_t* d, size_t len, int& w, int& h) {
     return true;
 }
 inline bool hudSized(int w, int h) { return w > 0 && w <= 200 && h > 0 && h <= 120; }
+// Whether a 6WA's guidance shows on its head-up display. The size comes only when the guidance moves, so at the start it is
+// not known, or an old one: the arrow came cut off until the HUD was switched off and on (mecombat's F33, discussion 268).
+// The cluster's state word (82/00 C01) can be asked for at any time: 0x4000 the HUD is on, 0x0004 the guidance is in the
+// cluster all the same (the F82: 5C78 on the HUD, 5C7C in the cluster). state: the word, -1 not known. Without the HUD
+// bit the size decides, as before
+inline bool onHud(int state, int w, int h) {
+    return state > 0 && (state & 0x4000) ? !(state & 0x0004) : hudSized(w, h);
+}
 
 }  // namespace cdetect

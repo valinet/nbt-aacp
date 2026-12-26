@@ -167,6 +167,13 @@ int main() {
         check("a list or a result is an answer", !cdetect::notHere(0xC, &gone[0], gone.size()) && !cdetect::notHere(0xD, &gone[0], gone.size()));
         check("01 does not count as a refused field", !cdetect::plainRefused(0x220, &gone[0], gone.size()) && cdetect::plainRefused(0x220, &field[0], field.size()));
     }
+    // where a 6WA's guidance shows (268): the state word when the HUD is on, else the size
+    check("5C78, no size yet: on the HUD", cdetect::onHud(0x5C78 & 0x4004, 0, 0));
+    check("5C78 and an old size of the cluster: on the HUD", cdetect::onHud(0x5C78 & 0x4004, 226, 160));
+    check("5C7C, no size yet: in the cluster", !cdetect::onHud(0x5C7C & 0x4004, 0, 0));
+    check("5C7C and an old size of the HUD: in the cluster", !cdetect::onHud(0x5C7C & 0x4004, 184, 94));
+    check("the HUD off: in the cluster", !cdetect::onHud(0x1C78 & 0x4004, 0, 0) && !cdetect::onHud(0x1000 & 0x4004, 226, 160));
+    check("no word: by the size", cdetect::onHud(-1, 184, 94) && !cdetect::onHud(-1, 226, 160) && !cdetect::onHud(-1, 0, 0));
     printf("%d/%d checks passed\n", g_n - g_fail, g_n);
     return g_fail ? 1 : 0;
 }

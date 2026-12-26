@@ -759,6 +759,8 @@ void clear6wa(const ClusterLayout& layout) {
 // BMW's bar 0x16: a plain 6WA's, at the HUD's size too (Deadlesszombie's F82 showed it in the
 // HUD without hud-6wa-05, PR 304). Not on a 6WB forced to 6WA: which area BMW's bar has there is not known
 bool plain6waBar() { return g_plain6wa && !g_small6wa; }
+// a 6WB forced to 6WA draws into its cluster with the HUD on as well: its word does not count
+bool guidanceOnHud() { return cdetect::onHud(g_small6wa ? -1 : g_state6wa, g_navW, g_navH); }
 // everything of ours in a 6WA layout but its area (the caller hides that last)
 void hide6wa(const ClusterLayout& layout) {
     if (layout.street) {
@@ -2296,7 +2298,7 @@ int main(int argc, char** argv) {
         // moment)
         if (g_6wa) {
             static int state = -1; static bool small = false; static long long at = 0;
-            const int now = g_state6wa; const bool hud = cdetect::hudSized(g_navW, g_navH);
+            const int now = g_state6wa; const bool hud = guidanceOnHud();
             if (now != state || hud != small) {
                 if (state != -1 || hud != small) at = t + 300;
                 state = now; small = hud;
@@ -2386,9 +2388,10 @@ int main(int argc, char** argv) {
                     g_hud05 = true;
                 } else {   // without the file: when the cluster says that the guidance shows on the HUD
                     const bool was = g_hud05;
-                    g_hud05 = !colourHud && cdetect::hudSized(g_navW, g_navH);
+                    g_hud05 = !colourHud && guidanceOnHud();
                     g_hudScale = kHudFoundScale; g_hudCx = kHudFoundCx; g_hudCy = kHudFoundCy;
-                    if (g_hud05 != was) printf("[cluster] 6WA picture at the %s size\n", g_hud05 ? "HUD's" : "cluster's");
+                    if (g_hud05 != was) printf("[cluster] 6WA picture at the %s size (word %04X, area %d x %d)\n", g_hud05 ? "HUD's" : "cluster's",
+                                                (unsigned)(g_state6wa & 0xFFFF), g_navW, g_navH);
                 }
                 g_refused = 0;
                 // a plain 6WA: BMW's pictures' whole field 0x09 / 0x0A (above), the small pair left empty
