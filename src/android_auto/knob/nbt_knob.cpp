@@ -4135,6 +4135,9 @@ void onLong(nbt::most::Client& most) {
     if (g_cur.kind == kRing || g_cur.kind == kDial) return;
     if (g_cur.kind == kMenu) { close(most, "long push"); return; }
     if (!sessionRunning()) return;
+    // another source, the radio: iDrive gets the roller too, so every turn in the menu changed its station (harryberlin,
+    // discussion 319)
+    if (!wheelAllowed("WHEEL_LONG")) return;
     menuList(1);
     show(most, "long push");
 }
@@ -4236,6 +4239,7 @@ void step(nbt::most::Client& most) {
     }
     if (g_cur.kind == kNone) return;
     if (!sessionRunning()) { close(most, "no session"); return; }
+    if (g_cur.kind == kMenu && !wheelAllowed("the overlay menu")) { close(most, "another source"); return; }
     if ((g_cur.kind == kRing && g_call.st != 2) || (g_cur.kind == kDial && !(g_call.st == 1 || g_call.st == 3))) {
         close(most, "call state");
         return;

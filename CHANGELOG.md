@@ -24,6 +24,9 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   up over it and stayed (found by bartekbilin, discussion 40): host.
 - **Reject in the cluster declines a CarPlay call.** It did nothing: our message to the iPhone had its two parameters the wrong
   way round (bartekbilin's log and logisk's hint, discussion 40): host.
+- **Roller on the steering wheel with the radio on: a long push no longer opens our overlay menu.** iDrive gets the roller too,
+  so every turn in the menu changed the station. Choose the overlay in Settings then (found by harryberlin, discussion 319):
+  car (F11, 6WB, Android Auto, a first test).
 - **A 6WB retrofitted into a car still coded for a 6WA gets its arrows by itself.** iDrive's own navigation goes by the coding
   (`KOMBI_AUFLOESUNG` in HU_NBT 3000) and never asks the cluster; ours follows it now, no `cluster-6wa` file needed (znaximus and
   5yjd48s9v2-commits, discussion 156): host. Coding it to active gives the full 6WB layout.
