@@ -140,6 +140,79 @@ static int text(int kind, const char* s, int x, int base, int level)
     return x;
 }
 
+static void block(int x, int y, int w, int h)
+{
+    for (int yy = 0; yy < h; ++yy)
+        memset(g_y + (y + yy) * AC_W + x, 255, (size_t)w);
+}
+
+/* a street letter's template enlarged to height h on the row bottom: the distance's letters no recording has (f, y) or has
+ * only smaller (t, d) */
+static int enlarged(const char* label, int x, int bottom, int h)
+{
+    const struct act* t = find(ACT_STREET, label);
+    const int w = (t->w * h + t->h / 2) / t->h;
+    for (int yy = 0; yy < h; ++yy)
+        for (int xx = 0; xx < w; ++xx) {
+            const int fy = yy * (t->h - 1) * 16 / (h - 1), fx = xx * (t->w - 1) * 16 / (w - 1);   /* sixteenths */
+            int a = 0;
+            for (int k = 0; k < 4; ++k)
+                a += ac_at(t, fx / 16 + (k & 1), fy / 16 + (k >> 1)) * (k & 1 ? fx % 16 : 16 - fx % 16) * (k >> 1 ? fy % 16 : 16 - fy % 16);
+            uint8_t* p = &g_y[(bottom - h + 1 + yy) * AC_W + x + xx];
+            *p = (uint8_t)(*p + (255 - *p) * (a / 256) / 255);
+        }
+    return x + w + 2;
+}
+
+/* a distance as the iPhone writes it in English: a point in the number, and miles, feet or yards */
+static void test_units(void)
+{
+    static const struct { const char *num, *unit; int no; long metres; } c[] = {
+        {"1.2", "km", 3, 1200}, {"0.3", "mi", 5, 483}, {"0,3", "mi", 5, 483}, {"1.2", "mi", 5, 1931}, {"14", "mi", 5, 22531},
+        {"500", "ft", 6, 152}, {"50", "ft", 6, 15}, {"100", "yd", 7, 91}, {"380", "m", 1, 380}, {"2.5", "miles", 5, 4023},
+        {"12", "min", 0, 0} };
+    for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); ++i) {
+        struct ac_result r;
+        char what[200], one[2] = {0, 0};
+        int x = 106;
+        blank(0);
+        draw(find(ACT_ICON, "T8"), 36, 54, 255);
+        for (const char* s = c[i].num; *s; ++s)
+            if (*s == '.') {
+                block(x, 88, 5, 5);
+                x += 7;
+            } else {
+                one[0] = *s;
+                x = text(ACT_DIST, one, x, 92, 255);
+            }
+        x += 7;
+        if (!strncmp(c[i].unit, "mi", 2)) {
+            x = text(ACT_DIST, "m", x, 92, 255);
+            block(x + 1, 73, 4, 20);
+            block(x, 65, 6, 5);
+            x += 8;
+            if (c[i].unit[2] == 'n')
+                enlarged("n", x, 92, 20);
+            else if (c[i].unit[2]) {
+                block(x, 65, 4, 28);
+                x = enlarged("e", x + 6, 92, 20);
+                enlarged("s", x, 92, 20);
+            }
+        } else if (c[i].unit[0] == 'f' || c[i].unit[0] == 'y') {
+            const int y = c[i].unit[0] == 'y';
+            x = enlarged(y ? "y" : "f", x, y ? 98 : 92, y ? 26 : 28);
+            enlarged(y ? "d" : "t", x, 92, y ? 28 : 25);
+        } else
+            text(ACT_DIST, c[i].unit, x, 92, 255);
+        text(ACT_STREET, "Bd. Theodor Pallady", 27, 149, 202);
+        const int read = ac_read(g_y, AC_W, &r);
+        snprintf(what, sizeof(what), "\"%s %s\": read %d, '%s' %s, %ld m, '%s'", c[i].num, c[i].unit, read, r.dist_text,
+                 ac_unit_name(r.unit), r.dist_m, r.road);
+        check(what, read == (c[i].no != 0) && r.unit == c[i].no && r.dist_m == c[i].metres &&
+                        (!read || (!strcmp(r.dist_text, c[i].num) && r.type == 8 && !strcmp(r.road, "Bd. Theodor Pallady"))));
+    }
+}
+
 static void test_drawn(void)
 {
     struct ac_result r;
@@ -464,6 +537,7 @@ static void test_publish(void)
 int main(int argc, char** argv)
 {
     test_drawn();
+    test_units();
     test_publish();
     if (argc >= 3)
         test_recording(argv[1], argv[2]);
