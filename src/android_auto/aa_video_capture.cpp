@@ -18,7 +18,9 @@
 #include "aa_session.hpp"
 #include "aa_media_out.hpp"
 #include "aa_mic.hpp"
+#include "../carplay/cp_replay.h"
 #include "decoder/nbt_picture_stale.h"
+#include <math.h>
 #include <sys/socket.h>
 #include <sys/select.h>
 #include <sys/stat.h>
@@ -876,6 +878,33 @@ int car_night()
     return atoi(p) != 0 ? 1 : 0;
 }
 
+// A drive played back, parked (the web page's Route tab, scripts/fake_drive.py): nbt_carplay's player
+// (src/carplay/cp_replay.c), so one drive plays the same on both phones. While /fs/ram3/nbt-aa-location-replay is
+// there its points go to the phone instead of the car's position; never while the car moves (the plugin's
+// /fs/ram3/nbt-aa-vehicle). The log has the drive's start and end, never a position. True: the phone got a point of it.
+void replay_line(const char* text)
+{
+    printf("AA_LOCATION %s\n", text);
+}
+
+bool car_replay(nbt::AASession& session)
+{
+    char vehicle[16384];
+    const int fd = open("/fs/ram3/nbt-aa-vehicle", O_RDONLY);
+    const ssize_t n = fd < 0 ? 0 : read(fd, vehicle, sizeof(vehicle) - 1);
+    if (fd >= 0)
+        close(fd);
+    vehicle[n > 0 ? n : 0] = 0;
+    struct replay_fix f;
+    if (!replay_poll(now_ms(), replay_car_moves(vehicle), "the phone", replay_line, &f))
+        return false;
+    double course = fmod(f.course, 360.0);
+    if (course < 0)
+        course += 360;
+    session.postLocation(f.lat_e7, f.lon_e7, (int)floor(f.speed * 1000 + 0.5), (int)floor(course * 1e6 + 0.5), true, 0, false);
+    return true;
+}
+
 // The car's position for Android Auto (Features "Use the car's GPS for Android Auto *": boot.sh sets NBT_CAR_GPS=1;
 // Rainer Tok's, discussion 56, 2026-12-14): the plugin's line in /fs/ram3/nbt-aa-gps (aa_entry_plugin.cpp gpsLine)
 // goes to the session once a second while it is at most 30 s old; patches/nbt-aad-zz-sensor-gps.patch declares the
@@ -894,6 +923,8 @@ CarHeading g_heading;
 
 void car_position(nbt::AASession& session)
 {
+    if (car_replay(session))   // a drive played back, parked: its point instead of the car's
+        return;
     const int fd = open("/fs/ram3/nbt-aa-gps", O_RDONLY);
     if (fd < 0)
         return;
