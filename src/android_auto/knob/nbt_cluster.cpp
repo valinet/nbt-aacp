@@ -742,8 +742,10 @@ void hudText(unsigned inst, const std::vector<unsigned>& cps) {
 void hudNumber(unsigned inst, const std::string& ascii) { hudText(inst, ctext::codePoints(ascii)); text(inst, ascii); }
 void hudSubs(bool on) { for (size_t i = 0; i < sizeof(kHudSubs) / sizeof(kHudSubs[0]); ++i) visible(kHudSubs[i], on); }
 // the colour layout's arrow and lane pairs (kF15Hud's dec and lane, in kHudSubs too) are shown only with something in them
-// (pairShown): left on and empty they are the likely black box behind the arrow of a full 6WA. dontpannic88's F11 showed
-// none with the 3D layout, which hid all four, and kept its distance (discussion 102, 2026-12-18 and 2026-12-26)
+// (pairShown): they are the black box behind the arrow of a full 6WA. dontpannic88's car showed none with the 3D layout,
+// which hid all four, nor in the far view with the arrow's pair off; near, with the arrow in it, the box was back, and the
+// distance and street stayed all the time (discussion 102, 2026-12-18 and 2026-12-26). So the arrow's pair stays off and
+// the near view's arrow goes with its icon into the guiding pair, which is see-through there
 void pairShown(unsigned a, unsigned cur, bool on) { visible(cur == a ? a + 1 : a, false); visible(cur, on); }
 // the distance or its unit as BMW's controller sends them (0x850a0e4): the caller sends only a change; after a send the
 // field is made visible if it was hidden; no distance: hidden
@@ -895,10 +897,11 @@ void gvDraw(unsigned inst, const gv::Items& v, size_t fixedFrom = (size_t)-1) {
         // a 6WA draws filled polygons only (car 2026-12-18: a roundabout's big symbol showed its fills alone, its
         // circles as small squares, none of its lines; the far view, fills only, was whole): a line as one band a
         // segment, half its width longer at each end so the joints are covered, a circle as a filled polygon, both in
-        // the fill colour of BMW's RGBA (for its four colours the same number as the line's). The circle only where
-        // that was seen, the plain layout: in the colour layout's pair BMW's own navigation sends the one-point line
-        // (an F10's trace, discussion 40: 219 [0004][08], 21D [0004][0004] 02 01 [0058][000B])
-        if (g_6wa && (it.kind == gv::kStroke || (it.kind == gv::kCircle && g_plain6wa)) && !it.p.empty()) {
+        // the fill colour of BMW's RGBA (for its four colours the same number as the line's). The circle in the colour
+        // layout too, though BMW's own navigation sends the one-point line there (an F10's trace, discussion 40: 219
+        // [0004][08], 21D [0004][0004] 02 01 [0058][000B]): of a roundabout's white disc, black disc and black wedges the
+        // black disc alone was missing, its ring filled to the middle (dontpannic88's photos, discussion 102, 2026-12-26)
+        if (g_6wa && (it.kind == gv::kStroke || it.kind == gv::kCircle) && !it.p.empty()) {
             gvSet(inst, 2, 0x219, 0); gvSet(inst, 0, 0x21B, gv::fillIndex(it.rgba));
             if (it.kind == gv::kCircle) {
                 const double r = it.size / 2.0;
@@ -936,6 +939,34 @@ void gvDraw(unsigned inst, const gv::Items& v, size_t fixedFrom = (size_t)-1) {
 // Ring radius 42 at 86,64 (owner 2026-12-19: 10 px left of 96, which kept it clear of the car's own signs, x 53): clear
 // of our sign and alert on the right (x 146) and of the lane row (y 128); the arcs as BMW's (10..100, 135..220, 255..340 degrees), the ring 0.31 of the radius thick
 const double kOwnRingX = 86, kOwnRingY = 64, kOwnRingR = 42;
+// the same ring on a full 6WA (the colour layout), near and as the far view's small one: BMW's, a black disc on a white
+// one, came out filled there (gvDraw), on tofandao-stack's F10 as well, drawn as polygons in the plain layout's area. So
+// nothing black on white and no hollow shape: each arc as steps four-cornered pieces, as the digits, which are whole.
+// Near: from x 48 on, right of the sign and alert (kOnColourHud)
+const double kFullRingX = 90, kFullRingY = 66, kFullRingR = 36;
+gv::Items ringPieces(bool clockwise, double cx, double cy, double R, int steps) {
+    gv::Items out;
+    const double t = R * 0.31, Ri = R - t, Rm = (R + Ri) / 2, w = t * 0.55;
+    const double arcs[3][2] = { { 10, 100 }, { 135, 220 }, { 255, 340 } };
+    for (int k = 0; k < 3; ++k)
+        for (int i = 0; i <= steps; ++i) {   // the last one is the arrowhead
+            const double a = (arcs[k][0] + (arcs[k][1] - arcs[k][0]) * i / steps) * M_PI / 180;
+            const double b = i < steps ? (arcs[k][0] + (arcs[k][1] - arcs[k][0]) * (i + 1) / steps) * M_PI / 180 : a + t * 1.15 / Rm;
+            std::vector<carrow::V> q;
+            if (i < steps) {
+                q.push_back(carrow::mk(R * cos(a), R * sin(a))); q.push_back(carrow::mk(R * cos(b), R * sin(b)));
+                q.push_back(carrow::mk(Ri * cos(b), Ri * sin(b))); q.push_back(carrow::mk(Ri * cos(a), Ri * sin(a)));
+            } else {
+                const double h = a - 1.5 / Rm;   // its back a little into the arc: no gap between them
+                q.push_back(carrow::mk((R + w) * cos(h), (R + w) * sin(h))); q.push_back(carrow::mk(Rm * cos(b), Rm * sin(b)));
+                q.push_back(carrow::mk((Ri - w) * cos(h), (Ri - w) * sin(h)));
+            }
+            gv::Item it; it.kind = gv::kFill; it.rgba = 0xC0C0C0FFu; it.colour = gv::fillIndex(it.rgba); it.line = 0; it.size = 0;
+            for (size_t j = 0; j < q.size(); ++j) it.p.push_back(P(cx + (clockwise ? -q[j].x : q[j].x), cy - q[j].y));
+            out.push_back(it);
+        }
+    return out;
+}
 gv::Items ownRing(bool clockwise) {
     gv::Items out;
     const double cx = kOwnRingX, cy = kOwnRingY, R = kOwnRingR, t = R * 0.31, Ri = R - t, Rm = (R + Ri) / 2;
@@ -1072,6 +1103,7 @@ void gvPair(unsigned a, unsigned& cur, const gv::Items& v) {
 bool isRoundabout(int type) {
     return type == 32 || type == 33 || type == 34 || type == 35 || type == 43 || type == 44 || type == 45 || type == 46;
 }
+bool cwRing(int type) { return type == 32 || type == 33 || type == 43 || type == 44; }   // left-hand traffic
 struct Nav { int status, type, unit, type2, speedLimit, exitNo; long long angle, dist; bool hasAngle, screen, alert; long mtime; std::string distText, road, road2, lanes, exits; };
 bool readNav(Nav& n) {
     struct stat st;
@@ -2142,7 +2174,7 @@ int main(int argc, char** argv) {
     int lastBar = -1; unsigned lastBmw = 0;
     // BMW's own shapes: the view kind drawn (gv::kFar ...), the HUD's guiding step sent, when the destination was reached,
     // the 6WA's arrow and lane pairs' shown buffers
-    int drawnKind = gv::kFar, hudStep = 0; long long arrivedAt = 0; unsigned curDec = 0, curLane = 0;
+    int drawnKind = gv::kFar, hudStep = 0; long long arrivedAt = 0; unsigned curLane = 0;
     long long linkAt = 0; g_linkChanged = 0;   // the network's last change; the start's own left out
     uint16_t drawnAt = g_kombi;                // where what we drew went
     if (g_6wa && !colourHud && g_probeFktHasC01) mostGet(g_kombi, kFb, 0xC01);   // where the guidance shows now
@@ -2374,6 +2406,7 @@ int main(int argc, char** argv) {
                 if (layout.street) {
                     visible(layout.street, true); hudSubs(true);
                     pairShown(layout.dec, layout.dec, false); pairShown(layout.lane, layout.lane, false);
+                    visible(layout.bar, false);   // until 320 m (below)
                 }
                 if (FILE* f = fopen(k6waHud05Flag, "r")) {
                     double s = 0, cx = 0, cy = 0;
@@ -2406,7 +2439,7 @@ int main(int argc, char** argv) {
                     }
                 if (!layout.street) { text(k6waStreet, ""); visible(k6waStreet, true); }
                 shown6waStreet = "\x01";
-                cur6waBuf = g_wide6wa ? k6waWideB : layout.drawB; curDec = layout.dec + 1; curLane = layout.lane + 1;
+                cur6waBuf = g_wide6wa ? k6waWideB : layout.drawB; curLane = layout.lane + 1;
             } else {
                 visible(kOther, false); clearInst(kDraw);
                 visible(kLanesAlt, false); clearInst(kLanes);
@@ -2484,7 +2517,7 @@ int main(int argc, char** argv) {
                         paletteSquares(nextBuf);
                         printf("[cluster] colour test: 0x00..0x1F, 8 a row from the top left\n");
                     } else {
-                        gv::Items v, a, numberOn;   // numberOn: the far view's small symbol, or the near view's items
+                        gv::Items v, numberOn;   // numberOn: the far view's small symbol, or the near view's items
                         bool ringNumber = false;    // a near roundabout: our ring, the number in its middle (ownRing)
                         if (flag) {
                             // the flag's box: BMW's arrows' (x 48..124, y 37..107), in the plain layout 20 px nearer the
@@ -2496,25 +2529,32 @@ int main(int argc, char** argv) {
                         } else if (unknown) {
                         } else if (kind == gv::kFar) {
                             v = gvCompass(g_gv[0]);
-                            const gv::Items s = gvSymbolOf(g_gv[0], big, n.hasAngle, n.angle);
-                            v.insert(v.end(), s.begin(), s.end());
+                            gv::Items s = gvSymbolOf(g_gv[0], big, n.hasAngle, n.angle);
                             numberOn = s;
-                        } else {   // a near view: its guiding arrow in its own pair where that is known; a roundabout's
-                            // without it, its ring with the exit number in the middle (owner 2026-12-19)
+                            if (colourHud && isRoundabout(big) && !s.empty()) {   // a full 6WA: our pieces in its place
+                                size_t disc = 0;   // BMW's white disc: 26 wide at 88,17, a few px under the area's top
+                                for (size_t i = 0; i < s.size(); ++i)
+                                    if (s[i].kind == gv::kCircle && (s[disc].kind != gv::kCircle || s[i].size > s[disc].size)) disc = i;
+                                if (s[disc].kind == gv::kCircle)
+                                    s = ringPieces(cwRing(big), s[disc].p[0].x, s[disc].p[0].y, s[disc].size / 2.0, 5);
+                            }
+                            v.insert(v.end(), s.begin(), s.end());
+                        } else {   // a near view: its guiding arrow and its icon together (pairShown); a roundabout's
+                            // without the arrow, its ring with the exit number in the middle (owner 2026-12-19)
                             const gv::Display& d = g_gvNear[0][kind];
                             const gv::Items w = gvNearItems(d, btype, bout, d3);
                             // Not when the roundabout comes with its way out and no number (Waze's picture of a ring
                             // with its arrow, cp_alt_card.h's R<angle>): BMW's near view whole, its arrow through
                             // the ring to that exit (owner 2026-12-23)
-                            const bool ringOnly = isRoundabout(big) && g_plain6wa && !(n.hasAngle && n.exitNo <= 0);
+                            const bool ringOnly = isRoundabout(big) && !(n.hasAngle && n.exitNo <= 0);
                             for (size_t i = 0; i < w.size(); ++i) {
                                 const bool arrowPart = gv::guidingArrow(w[i], d.view);
                                 if (ringOnly && arrowPart) continue;
-                                (layout.dec && arrowPart ? a : v).push_back(w[i]);
+                                v.push_back(w[i]);
                             }
                             numberOn = w;
                             if (ringOnly) {   // our own roundabout instead (ownRing)
-                                v = ownRing(big == 32 || big == 33 || big == 43 || big == 44);
+                                v = colourHud ? ringPieces(cwRing(big), kFullRingX, kFullRingY, kFullRingR, 9) : ownRing(cwRing(big));
                                 ringNumber = true;
                             }
                         }
@@ -2522,7 +2562,10 @@ int main(int argc, char** argv) {
                         // roundabout, in the middle of the near view's ring (user 2026-12-18; the near view without its
                         // arrow since 2026-12-19)
                         gv::NumberAt at = { 0, 0, 0, false };
-                        if (ringNumber) { at.x = kOwnRingX; at.y = kOwnRingY; at.h = 26; at.centred = true; }
+                        if (ringNumber) {
+                            at.x = colourHud ? kFullRingX : kOwnRingX; at.y = colourHud ? kFullRingY : kOwnRingY;
+                            at.h = colourHud ? 23 : 26; at.centred = true;
+                        }
                         const bool numberHere = n.exitNo > 0 && n.exitNo < 100 && isRoundabout(big) &&
                                                 (ringNumber || ((kind == gv::kFar || kind == gv::kLg) &&
                                                                 gv::exitNumberAt(numberOn, kind == gv::kFar, at)));
@@ -2533,10 +2576,7 @@ int main(int argc, char** argv) {
                         }
                         g_xf = g_hud05;   // hud-6wa-05: the same picture at the HUD's size
                         gvDraw(nextBuf, v, laneFrom);
-                        // the colour layout: the near view's guiding arrow and the lane row in their own pairs
-                        if (layout.dec && (kind != gv::kFar || drawnKind != gv::kFar)) {
-                            gvPair(layout.dec, curDec, a); pairShown(layout.dec, curDec, !a.empty());
-                        }
+                        // the colour layout: the lane row in its own pair
                         if (layout.lane) {
                             const gv::Items row = gvLaneItems(g_gv[0], lanes);
                             gvPair(layout.lane, curLane, row); pairShown(layout.lane, curLane, !row.empty());
@@ -2612,9 +2652,11 @@ int main(int argc, char** argv) {
                     const std::string street = ctext::street(topText, k6waStreetCols);
                     if (street != shown6waStreet) { streetText(k6waStreet, street); shown6waStreet = street; }
                 }
-                if (layout.bar) {   // the colour layout: BMW's bar (gvBar), empty before MAIN, where BMW shows none (KontraCity, 102)
-                    const int v = ph >= 3 && btype != 3 ? gvBar(n.dist) : 0;   // 0x13 stays visible for the texts (kHudSubs)
-                    if (v != lastBar) { bar(v, layout.bar); lastBar = v; }
+                if (layout.bar) {   // the colour layout: BMW's bar (gvBar), hidden before MAIN as BMW hides it (KontraCity, 102).
+                    // Empty its frame still showed; that the texts stay without it (kHudSubs) is not tried in a car
+                    const bool on = ph >= 3 && btype != 3;
+                    if (on && gvBar(n.dist) != lastBar) { lastBar = gvBar(n.dist); bar(lastBar, layout.bar); }
+                    if (on != barShown) { visible(layout.bar, on); barShown = on; }
                 }
             } else {
                 // the arrow is redrawn only when it changes: a new lane row alone used to clear and redraw it too. The
