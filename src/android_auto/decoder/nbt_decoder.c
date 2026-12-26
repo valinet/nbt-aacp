@@ -3795,8 +3795,8 @@ static int camera_coming(long long now)
             gear = g;
         }
         if (p >= 0) {
-            if (g_side != 2 && (p == PDC_SIDE) != (pdc == PDC_SIDE))
-                g_side = p == PDC_SIDE;
+            if (p == PDC_SIDE && pdc != PDC_SIDE && g_side != 2)   /* the car writes its own value into the file too */
+                g_side = 1;
             pdc = p;
         }
     }
@@ -4219,7 +4219,9 @@ static int side_camera(void)
         return 0;
     const int page = access(HIDDEN_FILE, F_OK) != 0;
     if (g_side == 1) {
-        if (!page && g_car.ready && g_bmw_heard && !g_bmw_video && access("decoder.bgvideo", F_OK) != 0) {
+        if (page || !g_car.ready || !g_bmw_heard || access("decoder.bgvideo", F_OK) == 0)
+            g_side = 0;
+        else if (!g_bmw_video) {
             stream_back();
             g_side = 2;
         }
@@ -4457,7 +4459,15 @@ static int read_session(int fd)
                 nal_unit(g_input + start, fill - (size_t)start);
             if (g_au_slices)
                 decode(g_au, g_au_len);
-            return 0;
+            if (g_side != 1)
+                return 0;
+            /* no phone, and BMW's other camera still open: open() would sleep through the gap (side_camera) */
+            fill = scan = g_au_len = 0;
+            start = -1;
+            g_au_slices = 0;
+            g_au_mark = 0;
+            usleep(20000);
+            continue;
         }
         if (n < 0) {
             if (errno == EINTR)

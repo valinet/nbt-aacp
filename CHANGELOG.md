@@ -22,6 +22,8 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   favourites and song are no longer wiped with it (found in tofandao-stack's log, #304): host.
 - **Roller on the steering wheel while a CarPlay call rings, Bluetooth off:** Accept / Reject stays. iDrive's music list came
   up over it and stayed (found by bartekbilin, discussion 40): host.
+- **Reject in the cluster declines a CarPlay call.** It did nothing: our message to the iPhone had its two parameters the wrong
+  way round (bartekbilin's log and logisk's hint, discussion 40): host.
 
 ### Early NBT software (2012, early 2013)
 
@@ -35,7 +37,8 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 
 - **Front side cameras over CarPlay or Android Auto stay on.** They went grey after about a second: with our video stream open
   next to theirs, BMW's window server takes the camera for frozen. Ours is closed while they are open now (Selberg666;
-  PCichowczyc worked out how to close and reopen it in an F11, discussion 120): host.
+  PCichowczyc worked out how to close and reopen it in an F11, discussion 120), also when another camera view was open before
+  them, with or without a phone (logisk): host.
 
 ### Phone and Wi-Fi
 
