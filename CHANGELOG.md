@@ -22,6 +22,8 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   favourites and song are no longer wiped with it (found in tofandao-stack's log, #304): host.
 - **Roller on the steering wheel while a CarPlay call rings, Bluetooth off:** Accept / Reject stays. iDrive's music list came
   up over it and stayed (found by bartekbilin, discussion 40): host.
+- **Roller on the steering wheel with the radio on: a long push no longer opens our overlay menu.** iDrive gets the roller too,
+  so every turn in the menu changed the station. Choose the overlay in Settings then (found by harryberlin, discussion 319): host.
 
 ### Early NBT software (2012, early 2013)
 
