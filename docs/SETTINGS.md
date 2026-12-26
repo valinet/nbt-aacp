@@ -65,6 +65,7 @@ Options marked **\*** take effect after a restart (**System** > **Reboot**). You
 | Developer Options > Logging > Enable persistent logging \* | Keeps the logs after a restart, for bug reports (up to 20 MB). | Off |
 | Developer Options > Enable web interface on port 8000 | iDrive in a laptop's browser over the ENET cable ([docs/REMOTE.md](REMOTE.md)). | Off |
 | Developer Options > Enable SSH and SFTP on port 8000 | SSH and file access with the web interface's user and password ([docs/REMOTE.md](REMOTE.md)). | Off |
+| Developer Options > Show picture outside Park (AU, HK) \* | For Australian and Hong Kong cars, where iDrive hides the picture out of Park. Only for our page, other apps keep the lock. | Off |
 | Developer Options > Hide image | Hides the picture while everything else keeps running. | Off |
 | Developer Options > Decode picture in software \* | Decodes the picture with the NBT's processor instead of its video chip. | Off |
 | Developer Options > Limit display rate to 30 FPS \* | Asks the phone for 30 frames per second instead of up to 60. | Off |

@@ -96,7 +96,7 @@ Inside `nbt_decoder`:
   The window server composes a frame at each picture we hand over and waits for the display, so behind iDrive's window
   they go out on an even beat of 17 ms, a new picture or the last one again (`BEHIND_BEAT_MS`): above 60 a second its
   queue fills up, a hand-over blocks up to 77 ms, decoding with it, and the popup jerks (car 2026-12-23).
-  Its focus back: behind for 1 s more, while iDrive moves its popup out. The page gone: hidden at once; an iDrive key
+  Its focus back: behind for 1 s more, while iDrive moves its popup out (after the drive mode screen: in front at once). The page gone: hidden at once; an iDrive key
   (MENU, MEDIA ...): 1 s later. Never behind with reverse or the parking assistant (the camera is further back). On a
   head unit whose rules file has that page type in another form the picture is hidden for a popup as before.
 - `SIGTERM` hides the window, closes the car stream (`VideoStreamDestroy`, `VideoBufferDestroy`, `VideoClose`; also
