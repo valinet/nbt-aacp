@@ -741,6 +741,10 @@ void hudText(unsigned inst, const std::vector<unsigned>& cps) {
 // distance and unit (ASCII) in UTF-16 as SFGtoha's F15 showed them, then in Latin-1 as Rainer's F11 also got them
 void hudNumber(unsigned inst, const std::string& ascii) { hudText(inst, ctext::codePoints(ascii)); text(inst, ascii); }
 void hudSubs(bool on) { for (size_t i = 0; i < sizeof(kHudSubs) / sizeof(kHudSubs[0]); ++i) visible(kHudSubs[i], on); }
+// the colour layout's arrow and lane pairs (kF15Hud's dec and lane, in kHudSubs too) are shown only with something in them
+// (pairShown): left on and empty they are the likely black box behind the arrow of a full 6WA. dontpannic88's F11 showed
+// none with the 3D layout, which hid all four, and kept its distance (discussion 102, 2026-12-18 and 2026-12-26)
+void pairShown(unsigned a, unsigned cur, bool on) { visible(cur == a ? a + 1 : a, false); visible(cur, on); }
 // the distance or its unit as BMW's controller sends them (0x850a0e4): the caller sends only a change; after a send the
 // field is made visible if it was hidden; no distance: hidden
 void distText(unsigned inst, const std::string& s, const std::string& was, bool utf16) {
@@ -2367,7 +2371,10 @@ int main(int argc, char** argv) {
                 if (guidanceWanted(!colourHud)) guidanceActive(true);
                 clear6wa(layout);
                 visible(layout.area, true); visible(layout.dist, true); visible(layout.unit, true);   // 0x01 gates the HUD too
-                if (layout.street) { visible(layout.street, true); hudSubs(true); }
+                if (layout.street) {
+                    visible(layout.street, true); hudSubs(true);
+                    pairShown(layout.dec, layout.dec, false); pairShown(layout.lane, layout.lane, false);
+                }
                 if (FILE* f = fopen(k6waHud05Flag, "r")) {
                     double s = 0, cx = 0, cy = 0;
                     g_hudScale = 0.63; g_hudCx = 60; g_hudCy = 51;   // an empty file, as before
@@ -2527,8 +2534,13 @@ int main(int argc, char** argv) {
                         g_xf = g_hud05;   // hud-6wa-05: the same picture at the HUD's size
                         gvDraw(nextBuf, v, laneFrom);
                         // the colour layout: the near view's guiding arrow and the lane row in their own pairs
-                        if (layout.dec && (kind != gv::kFar || drawnKind != gv::kFar)) gvPair(layout.dec, curDec, a);
-                        if (layout.lane) gvPair(layout.lane, curLane, gvLaneItems(g_gv[0], lanes));
+                        if (layout.dec && (kind != gv::kFar || drawnKind != gv::kFar)) {
+                            gvPair(layout.dec, curDec, a); pairShown(layout.dec, curDec, !a.empty());
+                        }
+                        if (layout.lane) {
+                            const gv::Items row = gvLaneItems(g_gv[0], lanes);
+                            gvPair(layout.lane, curLane, row); pairShown(layout.lane, curLane, !row.empty());
+                        }
                         // where the frame lies, to see whether it meets our sign or the lane row: logged when it changes
                         int bx0 = 9999, by0 = 9999, bx1 = -9999, by1 = -9999;
                         for (size_t i = 0; i < v.size(); ++i)
@@ -2600,8 +2612,8 @@ int main(int argc, char** argv) {
                     const std::string street = ctext::street(topText, k6waStreetCols);
                     if (street != shown6waStreet) { streetText(k6waStreet, street); shown6waStreet = street; }
                 }
-                if (layout.bar) {   // the colour layout: BMW's bar (gvBar), full before MAIN, as the bar's
-                    const int v = ph >= 3 && btype != 3 ? gvBar(n.dist) : 255;   // 0x13 stays visible for the texts (kHudSubs)
+                if (layout.bar) {   // the colour layout: BMW's bar (gvBar), empty before MAIN, where BMW shows none (KontraCity, 102)
+                    const int v = ph >= 3 && btype != 3 ? gvBar(n.dist) : 0;   // 0x13 stays visible for the texts (kHudSubs)
                     if (v != lastBar) { bar(v, layout.bar); lastBar = v; }
                 }
             } else {
