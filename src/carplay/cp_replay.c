@@ -15,8 +15,8 @@
  *
  * One player for both phones: nbt_carplay's location feed (cp_loc_feed.c) and the Android Auto session
  * (src/android_auto/aa_video_capture.cpp, car_position) call replay_poll(); each says whether the car moves and
- * sends the point its own way. It was cp_loc_feed.c's until 2026-12-26. Test: test_loc_feed_host.c (through
- * nbt_carplay's feed).
+ * sends the point its own way. It was cp_loc_feed.c's until 2026-12-26. Tests: test_loc_feed_host.c (through
+ * nbt_carplay's feed), test_replay_host.c.
  */
 #include <math.h>
 #include <stdarg.h>
@@ -222,4 +222,20 @@ int replay_poll(long long now, int moves, const char* phone, void (*line)(const 
     if (g_on && fix)
         *fix = g_fix;
     return g_on;
+}
+
+int replay_car_moves(const char* vehicle)
+{
+    long long newest = -1, at;
+    long mm = 0, v;
+    const char* p = vehicle;
+    while (p && *p) {
+        if (sscanf(p, "s %lld %ld", &at, &v) == 2 && at >= newest) {
+            newest = at;
+            mm = v;
+        }
+        p = strchr(p, '\n');
+        p = p ? p + 1 : 0;
+    }
+    return newest >= 0 && mm > 0;
 }

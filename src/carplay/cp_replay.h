@@ -19,6 +19,11 @@ struct replay_fix {
  * line: a line for the caller's log, never a position. One drive per process. */
 int replay_poll(long long now, int moves, const char* phone, void (*line)(const char* text), struct replay_fix* fix);
 
+/* For a caller without nbt_carplay's location state: /fs/ram3/nbt-aa-vehicle's text, does the car move? Its newest
+ * speed record ("s <ms> <mm/s>") is above 0, however old it is (the plugin writes a speed when it changes): a drive is
+ * rather not played than played on the road. No record at all: it stands, as far as anyone knows. */
+int replay_car_moves(const char* vehicle);
+
 #ifdef __cplusplus
 }
 #endif
