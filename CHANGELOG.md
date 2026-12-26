@@ -15,6 +15,9 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   across), where it sits on the MOST bus and whether the guidance is on the HUD. Your files still work, and
   `cluster-f15-hud-off` and `guidance-active-off` switch the new part off (logisk, #304): car (F10 and X3 F25 with
   the full 6WA, F32 with the right half one, no files set).
+- **6WA with a head-up display: the arrow has the HUD's size from the start.** It came cut off until the HUD was switched off and
+  on, as the cluster tells the size only when the guidance moves; we ask for its state now (found by mecombat with the trace of
+  Deadlesszombie's F82, discussion 268): host.
 - **Full 6WA: the speed limit and the alert moved left of the arrow.** A right turn went through them (logisk, #304): host.
 - **Trip data, recent calls and favourites also show in cars whose cluster sits at MOST address 0102** instead of 0101 (found
   by T3GGS, discussion 287): host. T3GGS put 0102 in by hand and has both lists: car (X3 F25).
