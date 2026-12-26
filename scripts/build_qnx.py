@@ -381,7 +381,7 @@ LWIP = ["core/init.c", "core/def.c", "core/inet_chksum.c", "core/ip.c", "core/me
         "core/ipv4/etharp.c", "core/ipv4/icmp.c", "core/ipv4/ip4.c", "core/ipv4/ip4_addr.c", "core/ipv4/ip4_frag.c"]
 CARPLAY = ["nbt_carplay", "cp_util", "cp_acp", "cp_usb", "cp_lockdown", "cp_iap2", "cp_ncm", "cp_net_lwip", "cp_bplist",
            "cp_crypto", "cp_airplay", "cp_screen", "cp_alt", "cp_audio", "cp_codec", "cp_mic", "cp_input", "cp_tel",
-           "cp_callplan", "lwip_port/sys_arch", "cp_location", "cp_dr", "cp_loc_feed",
+           "cp_callplan", "lwip_port/sys_arch", "cp_location", "cp_dr", "cp_loc_feed", "cp_replay",
            # local wireless mode (docs/WIRELESS-LOCAL-WIFI.md)
            "cp_wifi", "cp_bt", "cp_mdns", "cp_mdns_msg", "cp_web", "../wifi/wifi_link"]
 # nbt_wifi (src/wifi/): the access point on the USB Wi-Fi stick; rtwn/ is the RTL8821AU code ported from FreeBSD,

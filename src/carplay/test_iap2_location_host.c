@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Valentin Radu
  *
  *   gcc -std=gnu99 -Wall -Wextra -pthread -Isrc/carplay src/carplay/test_iap2_location_host.c src/carplay/cp_iap2.c \
- *       src/carplay/cp_location.c src/carplay/cp_dr.c src/carplay/cp_loc_feed.c -DLOC_RAM='"/tmp/loc"' -lm \
+ *       src/carplay/cp_location.c src/carplay/cp_dr.c src/carplay/cp_loc_feed.c src/carplay/cp_replay.c -DLOC_RAM='"/tmp/loc"' -lm \
  *       -DBT_TICK_DIR='"/tmp/loc/bt"' -o test_iap2_loc
  *   mkdir -p /tmp/loc && ./test_iap2_loc        (exit 0 = every check passed)
  *
