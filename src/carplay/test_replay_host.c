@@ -126,6 +126,7 @@ int main(void)
     check("the car moves: no point any more", !replay_poll(now, 1, "the phone", line, &f));
     check("the car moves: said and in the status", strstr(g_said, "REPLAY over (the car moves)") &&
                                                        status_has("state=stopped") && status_has("why=the car moves"));
+    check("the car moves: the drive's file is removed, for the phone's next connection", access(LOC_RAM "/nbt-aa-location-replay", F_OK) != 0);
     now += 1000;
     check("it stands again: the old drive does not come back", !replay_poll(now, 0, "the phone", line, &f));
 
