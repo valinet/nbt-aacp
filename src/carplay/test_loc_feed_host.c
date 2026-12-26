@@ -3,7 +3,8 @@
  * Copyright (C) 2026 Valentin Radu
  *
  *   mkdir -p /tmp/lf && gcc -std=gnu99 -Wall -Wextra -pthread -Isrc/carplay -DLOC_RAM='"/tmp/lf"' \
- *       src/carplay/test_loc_feed_host.c src/carplay/cp_loc_feed.c src/carplay/cp_location.c src/carplay/cp_dr.c -lm \
+ *       src/carplay/test_loc_feed_host.c src/carplay/cp_loc_feed.c src/carplay/cp_replay.c src/carplay/cp_location.c \
+ *       src/carplay/cp_dr.c -lm \
  *       -o test_loc_feed && ./test_loc_feed        (exit 0 = every check passed)
  *
  * A simulated car writes nbt-aa-gps, -vehicle and -motion as the plugin and nbt_knob do, five times a second; every write

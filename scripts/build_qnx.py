@@ -381,7 +381,7 @@ LWIP = ["core/init.c", "core/def.c", "core/inet_chksum.c", "core/ip.c", "core/me
         "core/ipv4/etharp.c", "core/ipv4/icmp.c", "core/ipv4/ip4.c", "core/ipv4/ip4_addr.c", "core/ipv4/ip4_frag.c"]
 CARPLAY = ["nbt_carplay", "cp_util", "cp_acp", "cp_usb", "cp_lockdown", "cp_iap2", "cp_ncm", "cp_net_lwip", "cp_bplist",
            "cp_crypto", "cp_airplay", "cp_screen", "cp_alt", "cp_audio", "cp_codec", "cp_mic", "cp_input", "cp_tel",
-           "cp_callplan", "lwip_port/sys_arch", "cp_location", "cp_dr", "cp_loc_feed",
+           "cp_callplan", "lwip_port/sys_arch", "cp_location", "cp_dr", "cp_loc_feed", "cp_replay",
            # local wireless mode (docs/WIRELESS-LOCAL-WIFI.md)
            "cp_wifi", "cp_bt", "cp_mdns", "cp_mdns_msg", "cp_web", "../wifi/wifi_link"]
 # nbt_wifi (src/wifi/): the access point on the USB Wi-Fi stick; rtwn/ is the RTL8821AU code ported from FreeBSD,
@@ -562,8 +562,11 @@ def compile_all(b, work, out, hmi_libs):
         aa_wifi_defs = ["-DNBT_AA_WIFI"]
     b.must(b.cc("-Wall", "-Wextra", "-DNBT_AA_TLS_HANDSHAKE", "-DNBT_AA_CAPTURE", *aa_wifi_defs, "-c", "oneplus_aoa.c",
                 "-o", (w / "oneplus_aoa.o").as_posix()), a)
+    # the route simulation's drive for the phone: nbt_carplay's player
+    b.must(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", "-c", (w / "src/carplay/cp_replay.c").as_posix(),
+                "-o", (w / "aa_cp_replay.o").as_posix()), a)
     b.must(b.cxx(*aainc, "aa_video_capture.cpp", "aa_media_out.cpp", "aa_mic.cpp", "tls_usb_probe.cpp",
-                 (w / "oneplus_aoa.o").as_posix(), (w / "core/aa_cryptor.o").as_posix(),
+                 (w / "oneplus_aoa.o").as_posix(), (w / "aa_cp_replay.o").as_posix(), (w / "core/aa_cryptor.o").as_posix(),
                  (w / "libnbt_aa_core.a").as_posix(), *aa_wifi_objs, *tlslibs, "-lsocket", "-lm", "-lusbdi",
                  "-o", o("oneplus_native")), a)
 

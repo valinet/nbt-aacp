@@ -71,6 +71,13 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 - **Android Auto with the car's GPS: the map points the right way.** The heading was up to 105 degrees off. It is read as
   CarPlay reads it now and checked against the way driven; the `AA_GPS` log line says how the car counts, never a heading
   (zikson, #291): car (F10, NBT_O16255A, by eye, before the last clean-up of the code), reversing not driven.
+- **Route simulation plays to an Android phone too.** The web page's Route tab (and `scripts/fake_drive.py`) sends its
+  drive to Android Auto, so Google Maps' guidance and the cluster can be tried parked: with "Offer CarPlay / Android Auto
+  data from vehicle's GPS" ticked only, never while the car moves. The page says "the phone" where it said "the iPhone"
+  ([docs/REMOTE.md](docs/REMOTE.md)): car (F11, 6WA, Pixel 9 Pro XL, 2026-12-26: Google Maps guided along a route simulated
+  from the page, the cluster showed it as on a drive), host. CarPlay's player moved to `cp_replay.c` unchanged and both
+  sessions call it: host for the iPhone, no iPhone here. Driving off removes the drive now, and so does sending
+  one while the car moves, for both phones: it started when the phone reconnected later while the car stood (valinet): host.
 - **Night mode stays dark when the ignition goes off.** The phone's picture turned white, as the car switches its lights off
   then. Lights off while driving counts after 2 s (found by KrIsKa7a, JayJay3071/nbt-android-auto #262): host.
 - **CarPlay's picture is decrypted and converted where it arrived,** without two more copies of every frame: less memory and
