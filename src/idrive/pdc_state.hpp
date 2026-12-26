@@ -92,6 +92,14 @@ inline bool pdcOverInFront(bool pdcOn, bool ourPageFocused, long long msSinceOn)
     return ourPageFocused && pdcOverOnOurFocus(pdcOn, msSinceOn);
 }
 
+// Our page has the focus back after the drive mode screen, which covers the whole page: the picture in front at once, not
+// after the 1 s a popup gets to move out (discussion 320: iDrive's screen seen for that second). driving.mode changes 2-3 ms
+// before our page loses the focus (that car's log, twice). lostMs: when it was lost, modeMs: the last change (0: none)
+inline bool driveModeOverUs(long long lostMs, long long modeMs)
+{
+    return lostMs > 0 && modeMs > 0 && modeMs >= lostMs - 500;
+}
+
 // The hold page's lines (user 2026-12-17: "Device connected" flashed at R and at every return from the park display
 // and the side view). nbt_decoder takes the picture off at R and as a camera display opens (docs/DECODER.md); what
 // shows until iDrive has drawn its own display is the hold page as iDrive last drew it, and it draws about 10 frames

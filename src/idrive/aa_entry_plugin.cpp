@@ -616,7 +616,8 @@ bool onVin(void*,const bmw::BasicString<unsigned short>& v){
 }
 // the drive mode (Comfort / Sport / Eco Pro): nbt_cluster draws everything again when it changes, as the KOMBI keeps the
 // colour each part had when it was drawn (owner 2026-12-21: orange and white mixed in Sport); not known to come on every NBT
-bool onDriveMode(void*,const bmw::BasicString<unsigned short>& v){cdsLog("driving.mode","/fs/ram3/nbt-aa-drivemode",v);return true;}
+long long g_driveModeMs=0;   // driving.mode changed (driveModeOverUs)
+bool onDriveMode(void*,const bmw::BasicString<unsigned short>& v){g_driveModeMs=now_ms();cdsLog("driving.mode","/fs/ram3/nbt-aa-drivemode",v);return true;}
 // Parking assistant over Android Auto (car 2026-11-19, decoder mode):
 // - on: the Checker sometimes saw the hold page still visible under it and took the focus back, so the picture covered
 //   the parking assistant. Now the picture is hidden at once and nothing is held while it is on.
@@ -1751,6 +1752,7 @@ public:
         e->target.start();
         if(focused){
             if(g_covering){g_covering=false;plog("call: our page back under the picture, ms after it lost the focus",(int)(now_ms()-g_lostSinceMs));}
+            const bool driveMode=driveModeOverUs(g_lostSinceMs,g_driveModeMs);
             g_lostSinceMs=0;
             if(g_appOver)g_appOver=2;
             // back on CarPlay / Android Auto during a call (user 2026-12-01: the driver's own way back, the menu entry or a
@@ -1781,8 +1783,9 @@ public:
             unlink(kTuiKey);unlink(kLeave);   // keys from before this focus do not count; from the next line on they do
             if(!g_pdcActive)unlink(kHidden);
             // iDrive's popup moves out over the picture first; coming from another page (a long BACK, the menu entry) the
-            // picture is in front at once (owner 2026-12-23: that second of iDrive's animation at every long BACK)
-            if(access(kBehind,F_OK)==0){if(e->behindArrival)e->behind(false);else e->behindOffMs=now_ms()+1000;}
+            // picture is in front at once (owner 2026-12-23: that second of iDrive's animation at every long BACK), and after
+            // the drive mode screen
+            if(access(kBehind,F_OK)==0){if(e->behindArrival||driveMode)e->behind(false);else e->behindOffMs=now_ms()+1000;}
             touch(kRequest);   // the phone for us now
             if(readStatus(&e->running)==kTxtServiceDown)launchService();   // service not running: start it now
             e->holdLines(e->running);   // before the page's first frame
@@ -2986,6 +2989,11 @@ static int oeReadHmiString(const OeMap* m,int n,unsigned long sObj,char* out,siz
     return (int)j;
 }
 
+// speedlock-exempt (discussion 15; found by ghreyy59, first built by Metsavend): iDrive of Australian and Hong Kong cars
+// hides an app out of Park unless its id is this one (CSpecialAppsHelper::getPreventSpeedLock). Read once, at the start.
+static const char* const kExemptName="SecurityMenu";
+static bool g_lockExempt=false;
+
 // Resolve our plugin's hold page global HmiId (remote id kHoldState = 13) and SHmiResourceHandles for our title texts
 // (Any / Android Auto / Apple CarPlay) by locating our integrated CHmiDescription on the heap.
 static void oeResolvePluginIdsLocked(){
@@ -3019,7 +3027,7 @@ static void oeResolvePluginIdsLocked(){
                 const unsigned long nameStr=((unsigned long(*)(unsigned long))(*(unsigned int*)(appDescVt+12)))(appDesc);
                 char appName[64];
                 if(!oeReadHmiString(maps,nmaps,nameStr,appName,sizeof appName))continue;
-                if(!strstr(appName,"NbtAndroidAuto"))continue;
+                if(!strstr(appName,"NbtAndroidAuto")&&!(g_lockExempt&&!strcmp(appName,kExemptName)))continue;
 
                 // CRemoteApplicationIds is at *(appDesc + g_oeRemIdsOff) (+152 newer NBT, +136 B13322A);
                 // its +g_oeStateMapOff (+128) BST maps remoteId -> global HmiId
@@ -4306,7 +4314,9 @@ static bmw::IPluginApp* createImpl(bmw::IDispatcher& d,const char* name,const bm
         plog("unproven slot: holding splash 20 s for notice startup",20);
         sleep(20);
     }
-    bmw::PluginApp* app=new bmw::PluginApp(d,bmw::BasicString<char>(name),p,c);
+    g_lockExempt=flagSet(kFlagLockExempt);
+    if(g_lockExempt)plog("speed lock: our app goes in as SecurityMenu",1);
+    bmw::PluginApp* app=new bmw::PluginApp(d,bmw::BasicString<char>(g_lockExempt?kExemptName:name),p,c);
     entry.app=app;entry.stopping=false;entry.polling=false;entry.checker.e=&entry;entry.checker.pending=false;entry.verifier.e=&entry;entry.verifier.pending=false;
     entry.focusMask=entry.visibleMask=0;
     entry.backAdvanced.app=app;entry.backAbout.app=app;entry.backDr.app=app;

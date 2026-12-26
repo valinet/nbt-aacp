@@ -129,6 +129,7 @@
       <hmiAction id="1089" target="56"/>
       <raAction id="3301"/>
       <raAction id="3304"/>
+      <raAction id="4531"/>
       <raAction id="725"/>
       <raAction id="721"/>
       <raAction id="722"/>
@@ -285,6 +286,7 @@
       <textIdModel id="6074" textId="303" preinst="false"/>
       <raBoolModel id="3302"/>
       <raBoolModel id="3305"/>
+      <raBoolModel id="4532"/>
       <raBoolModel id="789"/>
       <raBoolModel id="796"/>
       <raBoolModel id="797"/>
@@ -536,6 +538,8 @@
           <checkbox id="3300" action="3301" model="3302" text="Enable web interface on port 8000"/>
           <!-- ssh-server: Dropbear and its sftp-server on the same port, through nbt_remote (docs/REMOTE.md) -->
           <checkbox id="3303" action="3304" model="3305" text="Enable SSH and SFTP on port 8000"/>
+          <!-- speedlock-exempt: Australian / Hong Kong head units, where iDrive hides our page out of Park (discussion 15) -->
+          <checkbox id="4530" action="4531" model="4532" text="Show picture outside Park (AU, HK) *"/>
           <!-- decoder.debuginteraction: the picture stays hidden, to watch what iDrive does on our pages -->
           <checkbox id="835" action="725" model="789" text="Hide image"/>
           <checkbox id="831" action="721" model="796" text="Decode picture in software *"/>

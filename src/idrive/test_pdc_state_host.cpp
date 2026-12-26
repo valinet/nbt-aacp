@@ -423,6 +423,11 @@ int main()
     check(!parkCloseToOurs(kParkAsked, true, true), "but not when the driver pressed an iDrive key meanwhile");
     check(!parkCloseToOurs(kParkAsked, false, false), "nor when the session is over again");
     check(!parkCloseToOurs(0, true, false), "iDrive's page under it and no request: iDrive's page");
+    // the drive mode screen (discussion 320, log of 2026-12-26): driving.mode at 667.501 and 668.299, the focus gone at 667.504,
+    // back at 676.346; again 813.144 / 813.146. A popup long after the last change keeps its second
+    check(driveModeOverUs(667504, 668299) && driveModeOverUs(813146, 813144), "drive mode screen: the picture in front at once");
+    check(!driveModeOverUs(767331, 668299), "another popup 99 s after a drive mode change: the 1 s as before");
+    check(!driveModeOverUs(767331, 0) && !driveModeOverUs(0, 668299), "no change known, or no focus lost: as before");
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
