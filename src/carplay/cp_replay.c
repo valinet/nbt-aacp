@@ -7,9 +7,10 @@
  * While /fs/ram3/nbt-aa-location-replay is there, its points go to the phone instead of the car's position, in real time
  * from when the file appeared (or changed); at its end the last point, standing. Lines
  * "<s from the start> <lat> <lon> <m/s> <course, degrees clockwise> [<the road's limit, km/h; 0 not known>]", "#" a
- * comment. Only while the car stands: should it move, the playback stops and the file is removed (it would start again
- * at the phone's next connection, standing somewhere else). The log has its progress and the road's
- * limit at each change (to set against the speed sign read off Waze's picture), never a position.
+ * comment. Only while the car stands: should it move, the playback stops (one that comes while it moves is refused) and
+ * the file is removed: it would start at the phone's next connection, standing somewhere else. The log has its
+ * progress and the road's limit at each change (to set against the speed sign read off Waze's picture), never a
+ * position.
  * REPLAY_FACTOR is read at every poll: the drive goes on that many times faster from then on (its speeds too).
  * REPLAY_STATUS has, each second while a drive is there, "state=playing|end|stopped", "t=", "total=", "lat=", "lon=",
  * "kmh=", "factor=", "why=" for the page's map: a position, so in RAM only and never in the log.
@@ -153,6 +154,7 @@ static void play(long long now, int moves, const char* phone)
         }
         if (moves) {
             out("REPLAY refused: the car moves");
+            unlink(REPLAY_FILE);   /* as below: not at the phone's next connection either */
             return;
         }
         g_rp_start = g_rp_at = now;

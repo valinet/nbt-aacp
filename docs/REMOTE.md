@@ -265,8 +265,8 @@ in place of the car's position it sends once a second; car 2026-12-26, F11 with 
   stretch of road (from its road type and limits), slower before bends (35 km/h under 45 degrees, 25 under 90, 15 sharper), 1.5 m/s²
   up and 2 m/s² down, a point a second.
 - **Start** sends it to the car (in parts: a WebSocket frame holds 16 KB) as `/fs/ram3/nbt-aa-location-replay`; the phone's session plays it
-  to the phone instead of the car's position. **Stop** removes it. Driving off ends it and removes it too, so that it
-  does not start again when the phone reconnects later.
+  to the phone instead of the car's position. **Stop** removes it. Driving off ends it and removes it too, and one sent while the car
+  moves is refused and removed, so that none starts when the phone reconnects later.
 - **Speed** (0.5x to 10x) applies at once: the drive goes on that much faster, its speeds too (`nbt-aa-location-replay-factor`), to skip
   the dull stretches.
 - The red dot is the position the phone is given (`nbt-aa-location-replay-status`, once a second), the blue one the car's GPS.

@@ -135,6 +135,7 @@ int main(void)
     text_file("nbt-aa-location-replay", "0 45.0 25.0 10 0\n10 45.001 25.0 10 0\n");
     now += 1000;
     check("a new drive while it moves: refused", !replay_poll(now, 1, "the phone", line, &f) && strstr(g_said, "REPLAY refused: the car moves"));
+    check("refused: its file is removed too", access(LOC_RAM "/nbt-aa-location-replay", F_OK) != 0);
     now += 1000;
     check("and not started later by itself", !replay_poll(now, 0, "the phone", line, &f));
 
