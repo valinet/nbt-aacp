@@ -197,6 +197,15 @@ static void test_conf(void)
               !c.ssid[0] && (wifi_ssid_auto(&c, ""), !strcmp(c.ssid, "BMW NBT")));
         check("car_make_is_mini", car_make_is_mini("MINI") && car_make_is_mini("mini") &&
               !car_make_is_mini("BMW") && !car_make_is_mini("MINIs"));
+        check("car_iba_target_is_mini",
+              car_iba_target_is_mini("/mnt/data/iba.mini") &&
+              car_iba_target_is_mini("iba.mini") &&
+              car_iba_target_is_mini("/mnt/data/iba.mini/") &&
+              !car_iba_target_is_mini("/mnt/data/iba.mcv") &&
+              !car_iba_target_is_mini("/mnt/data/iba.bmw") &&
+              !car_iba_target_is_mini("/mnt/data/iba.mini2") &&
+              !car_iba_target_is_mini("") &&
+              !car_iba_target_is_mini(0));
 #ifndef _WIN32
         setenv("NBT_CAR_MAKE", "MINI", 1);
         c.ssid[0] = 0;

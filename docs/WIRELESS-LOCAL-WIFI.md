@@ -206,7 +206,7 @@ killed service.
 
 | Key | Values | Default |
 | --- | --- | --- |
-| `ssid` | 1..32 bytes; empty: `BMW ` (or `MINI ` on MINI NBT, detected via `/mnt/data/iba.mini` or `car-make`) and the last 5 characters of the VIN, as the car's Bluetooth name | empty |
+| `ssid` | 1..32 bytes; empty: `BMW ` (or `MINI ` on MINI NBT, detected via `/mnt/data/iba -> iba.mini`, fallback `/mnt/data/iba.mini`, or `car-make`) and the last 5 characters of the VIN, as the car's Bluetooth name | empty |
 | `passphrase` | 8..63 printable characters; empty: nbt_wifi makes a random one once and keeps it in `wifi.psk` (the iPhone gets it over Bluetooth) | empty |
 | `country` | two capital letters (beacon's country element; with the T3U also rtw88's regulatory domain, as Linux's: the Tx power limits) | `DE` |
 | `channel` | `auto` (= 36), `36` (5 GHz), `1`..`13` (2.4 GHz; 12, 13 not with US / CA) | `36` |

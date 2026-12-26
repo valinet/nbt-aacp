@@ -1021,6 +1021,7 @@ static void drive_side(void)
  * --size. Only with the car's hardware decoder (nbt_decoder --hw: its stream is reconfigured in place for the new size);
  * decoding in software, a stream's size is fixed for the boot, so the boot's layout stays (logged). */
 #define PKG_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
+#define MINI_IBA_LINK "/mnt/data/iba"
 #define MINI_IBA_DIR "/mnt/data/iba.mini"
 #define CAR_MAKE_PKG PKG_DIR "car-make"
 #define CAR_MODEL_PKG PKG_DIR "car-model"
@@ -1030,7 +1031,7 @@ static void drive_side(void)
 static int g_dmode;              /* decoder mode (main) */
 static int g_dmode_sharp = 1;    /* decoder mode: full width (1280x720 canvas, top 480 rows); 0: 800x480 */
 static int g_layout_hw;          /* nbt_decoder decodes on the car's hardware (main): the layout follows each session */
-static int g_car_is_mini;        /* auto-detected via /mnt/data/iba.mini or overridden by car-make / NBT_CAR_MAKE */
+static int g_car_is_mini;        /* auto-detected via /mnt/data/iba -> iba.mini (fallback iba.mini) or overridden */
 static int g_has_pkg_insets;
 static char g_pkg_insets[32];
 
@@ -1098,6 +1099,40 @@ static int valid_insets(const char* s)
     return *p == 0;
 }
 
+static int iba_target_is_mini(const char* target)
+{
+    size_t n;
+    if (!target || !target[0])
+        return 0;
+    n = strlen(target);
+    if (n > 1 && target[n - 1] == '/')
+        --n;
+    if (n == 8 && memcmp(target, "iba.mini", 8) == 0)
+        return 1;
+    return n > 8 && memcmp(target + n - 9, "/iba.mini", 9) == 0;
+}
+
+static int iba_is_mini(const char** from_out)
+{
+#ifndef _WIN32
+    char target[128];
+    const ssize_t n = readlink(MINI_IBA_LINK, target, sizeof(target) - 1);
+    if (n > 0) {
+        target[n] = 0;
+        if (iba_target_is_mini(target)) {
+            *from_out = "/mnt/data/iba -> iba.mini";
+            return 1;
+        }
+        return 0;
+    }
+#endif
+    if (access(MINI_IBA_DIR, F_OK) == 0) {
+        *from_out = MINI_IBA_DIR;
+        return 1;
+    }
+    return 0;
+}
+
 static void detect_car_make(char* buf, size_t sz, const char** from_out)
 {
     const char* env;
@@ -1111,9 +1146,8 @@ static void detect_car_make(char* buf, size_t sz, const char** from_out)
         *from_out = "NBT_CAR_MAKE";
         return;
     }
-    if (access(MINI_IBA_DIR, F_OK) == 0) {
+    if (iba_is_mini(from_out)) {
         snprintf(buf, sz, "MINI");
-        *from_out = MINI_IBA_DIR;
         return;
     }
     snprintf(buf, sz, "BMW");

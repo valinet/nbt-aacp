@@ -21,6 +21,9 @@
 #ifndef CAR_MAKE_FILE
 #define CAR_MAKE_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/car-make"
 #endif
+#ifndef MINI_IBA_LINK
+#define MINI_IBA_LINK "/mnt/data/iba"
+#endif
 #ifndef MINI_IBA_PATH
 #define MINI_IBA_PATH "/mnt/data/iba.mini"
 #endif
@@ -49,7 +52,36 @@ static inline int car_make_is_mini(const char* make)
     return make[i] == 0;
 }
 
-/* car make: CAR_MAKE_FILE override, else NBT_CAR_MAKE env, else "MINI" when MINI_IBA_PATH exists, else "BMW" */
+/* 1 if an /mnt/data/iba symlink target names iba.mini (ignoring a single trailing '/') */
+static inline int car_iba_target_is_mini(const char* target)
+{
+    size_t n;
+    if (!target || !target[0])
+        return 0;
+    n = strlen(target);
+    if (n > 1 && target[n - 1] == '/')
+        --n;
+    if (n == 8 && memcmp(target, "iba.mini", 8) == 0)
+        return 1;
+    return n > 8 && memcmp(target + n - 9, "/iba.mini", 9) == 0;
+}
+
+/* Prefer the /mnt/data/iba symlink target (e.g. /mnt/data/iba -> /mnt/data/iba.mini) so units that ship multiple
+ * iba.* directories are not misidentified; fall back to MINI_IBA_PATH existence only when readlink() fails. */
+static inline int car_iba_is_mini(void)
+{
+#ifndef _WIN32
+    char target[128];
+    const ssize_t n = readlink(MINI_IBA_LINK, target, sizeof(target) - 1);
+    if (n > 0) {
+        target[n] = 0;
+        return car_iba_target_is_mini(target);
+    }
+#endif
+    return access(MINI_IBA_PATH, F_OK) == 0;
+}
+
+/* car make: CAR_MAKE_FILE override, else NBT_CAR_MAKE env, else "MINI" when /mnt/data/iba -> iba.mini (fallback MINI_IBA_PATH), else "BMW" */
 static inline void car_make_get(char* out, size_t size)
 {
     FILE* f;
@@ -77,7 +109,7 @@ static inline void car_make_get(char* out, size_t size)
         snprintf(out, size, "%s", env);
         return;
     }
-    snprintf(out, size, "%s", access(MINI_IBA_PATH, F_OK) == 0 ? "MINI" : "BMW");
+    snprintf(out, size, "%s", car_iba_is_mini() ? "MINI" : "BMW");
 }
 
 static inline int car_is_mini(void)
