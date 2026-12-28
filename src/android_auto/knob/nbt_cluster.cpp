@@ -252,6 +252,9 @@ void readDemo() {
     printf("[cluster] demo: %s\n", d.mode == 1 ? "our scenes" : d.mode == 2 ? "as the page sets it" : "off, the phone's guidance");
     g_demo = d;
 }
+// "Prefer top-down view of roundabouts" (Navigation, 2026-12-26; off by default), a plain 6WA's: near, BMW's roundabout
+// with the way through it also when the phone names the exit's number, if it gives the exit's angle too
+const char* const kRingTopFlag = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/roundabout-top-view";
 const char* const kSpeedFlag = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.speedlimit";
 const char* const kSpeedFile = "/fs/ram3/nbt-aa-speedlimit";
 // A 6WA whose HUD shows the cluster's own 05/06 (BainHAMMER's F34, mmsa-tech's F25 X3, discussions 67 / 69): with iDrive's
@@ -2138,7 +2141,7 @@ int main(int argc, char** argv) {
     const long long t0 = nowMs();
     bool shown = false, barShown = false;
     unsigned cur6waBuf = layout.drawB;   // 6WA: next draw goes into the other buffer, then 20E swaps to it
-    int drawn = -1000, drawnExit = 0, drawnLimit = 0, drawnWhere = 0, hudLimit = 0; long long drawnAngle = -999; std::string drawnExits, drawnLanes; int drawnExitNo = 0;
+    int drawn = -1000, drawnExit = 0, drawnLimit = 0, drawnWhere = 0, hudLimit = 0; long long drawnAngle = -999; std::string drawnExits, drawnLanes; int drawnExitNo = 0; bool drawnRingTop = false;
     bool drawnAlert = false, hudAlert = false;
     unsigned drawnTune = 0;
     std::string shownStreet = "\x01", shownHudStreet, shown6waStreet = "\x01", shownDist = "\x01", shownUnit = "\x01", shownShield, shownHudShield;
@@ -2475,7 +2478,8 @@ int main(int argc, char** argv) {
                 const bool alert = n.alert;
                 // the badges where the word puts them: with hud-6wa-05 and on the colour HUD these buffers are a HUD's
                 const bool here = (where & (g_hud05 || colourHud ? kSpeedHud : kSpeedCluster)) != 0;
-                const bool changed = big != drawn || ang != drawnAngle || n.exits != drawnExits || exitNumber != drawnExit || laneText != drawnLanes ||
+                const bool ringTop = g_plain6wa && isRoundabout(big) && n.hasAngle && access(kRingTopFlag, F_OK) == 0;
+                const bool changed = big != drawn || ringTop != drawnRingTop || ang != drawnAngle || n.exits != drawnExits || exitNumber != drawnExit || laneText != drawnLanes ||
                                      n.exitNo != drawnExitNo ||
                                      limit != drawnLimit || alert != drawnAlert || where != drawnWhere || kind != drawnKind ||
                                      g_tune.version != drawnTune;
@@ -2516,7 +2520,7 @@ int main(int argc, char** argv) {
                             // Not when the roundabout comes with its way out and no number (Waze's picture of a ring
                             // with its arrow, cp_alt_card.h's R<angle>): BMW's near view whole, its arrow through
                             // the ring to that exit (owner 2026-12-23)
-                            const bool ringOnly = isRoundabout(big) && g_plain6wa && !(n.hasAngle && n.exitNo <= 0);
+                            const bool ringOnly = isRoundabout(big) && g_plain6wa && !ringTop && !(n.hasAngle && n.exitNo <= 0);
                             for (size_t i = 0; i < w.size(); ++i) {
                                 const bool arrowPart = gv::guidingArrow(w[i], d.view);
                                 if (ringOnly && arrowPart) continue;
@@ -2530,10 +2534,11 @@ int main(int argc, char** argv) {
                         }
                         // a roundabout's exit number (Waze's ring, Android Auto's, the iPhone's): beside the far view's small
                         // roundabout, in the middle of the near view's ring (user 2026-12-18; the near view without its
-                        // arrow since 2026-12-19)
+                        // arrow since 2026-12-19); none near in the top-down view, whose way goes through the middle
                         gv::NumberAt at = { 0, 0, 0, false };
                         if (ringNumber) { at.x = kOwnRingX; at.y = kOwnRingY; at.h = 26; at.centred = true; }
                         const bool numberHere = n.exitNo > 0 && n.exitNo < 100 && isRoundabout(big) &&
+                                                !(ringTop && kind != gv::kFar) &&
                                                 (ringNumber || ((kind == gv::kFar || kind == gv::kLg) &&
                                                                 gv::exitNumberAt(numberOn, kind == gv::kFar, at)));
                         const size_t laneFrom = v.size();   // the lane row is not moved by cluster-6wa-tune
@@ -2589,7 +2594,7 @@ int main(int argc, char** argv) {
                     g_tuneXf = false;
                     drawnTune = g_tune.version;
                     drawn = big; drawnAngle = ang; drawnExits = n.exits; drawnExit = exitNumber; drawnLanes = laneText; drawnLimit = limit; drawnAlert = alert;
-                    drawnExitNo = n.exitNo;
+                    drawnExitNo = n.exitNo; drawnRingTop = ringTop;
                     drawnWhere = where; drawnKind = kind;
                 }
                 std::string dist = d.number;

@@ -709,8 +709,10 @@ static void testMenu() {
                              menu::act(4404, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/decoder.speedlimit"));
     update::put(pkg + "/decoder.speedlimit", "cluster\n", 0644);
     check("the speed limit: an older choice is on", menu::json('a').find("\"4404\":1") != string::npos);
+    check("the roundabouts' view", menu::json('a').find("\"4411\":0") != string::npos && menu::act(4411, 1, false, 'a') == menu::kDone && Has::f(pkg + "/roundabout-top-view") &&
+                                   menu::json('a').find("\"4411\":1") != string::npos && menu::act(4411, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/roundabout-top-view"));
     menu::act(1131, 0, false, 'a');
-    check("the speed limit greyed while the directions are off", menu::json('a').find(",4403") != string::npos);
+    check("the speed limit greyed while the directions are off", menu::json('a').find(",4403") != string::npos && menu::json('a').find(",4410") != string::npos);
     check("a selection page: its options, each with what it does", j.find("\"4127\":{\"action\":4129,\"one\":1,\"rows\":[[1,\"Automatic\",\"Maintains connection only for Android Auto\"],"
                                                                           "[0,\"Always\",\"Maintains connection for CarPlay and Android Auto\"]]}") != string::npos);
     check("the playback methods", j.find("\"4067\":{\"action\":4069,\"one\":1,\"rows\":[[1,\"Automatic\",\"Override Online Entertainment (F3)\"],[0,\"Legacy\",\"Override Rear-seat Entertainment (F6)\"]]}") != string::npos);

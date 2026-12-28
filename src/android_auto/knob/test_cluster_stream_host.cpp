@@ -63,6 +63,8 @@ const Setup kSetups[] = {
     { "6wa-f15-later", { "--6wa", 0 }, { 0 }, false, true, 9 },         // refused at first, found during a route
     { "6wa-f15-never", { "--6wa", 0 }, { 0 }, false, true, 1000000 },   // refused every time: the plain layout stays
     { "6wa-hud05", { "--6wa", 0 }, { "hud-6wa-05=", 0 }, false, false, 0 },
+    { "6wa-ringtop", { "--6wa", 0 }, { "roundabout-top-view=", 0 }, false, false, 0 },
+    { "6wa-hud05-ringtop", { "--6wa", 0 }, { "hud-6wa-05=", "roundabout-top-view=", 0 }, false, false, 0 },
     { "6wa-silent", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kSilent },
     { "6wa-refuses", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kRefuses },
     { "6wb-found", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kIs6wb },   // stays a 6WB
@@ -472,6 +474,11 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
     if (shapes && (!strcmp(s.name, "6wa") || !strcmp(s.name, "6wa-hud05"))) {
         check(who + ": near, a roundabout's picture with the way out is BMW's, for each of the three ways", redPicture.size() == 3);
         check(who + ": near, a roundabout with its exit's number stays our ring", redNumbered.empty());
+    }
+    if (shapes && strstr(s.name, "ringtop")) {
+        check(who + ": near, a roundabout with its exit's number and angle is BMW's", !redNumbered.empty());
+        for (std::set<std::string>::const_iterator i = redNumbered.begin(); i != redNumbered.end(); ++i)
+            check(who + ": ... without its angle our ring (" + *i + ")", i->find("ring c") == 0);
     }
 }
 

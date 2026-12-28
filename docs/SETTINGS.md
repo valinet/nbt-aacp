@@ -54,6 +54,7 @@ Options marked **\*** take effect after a restart (**System** > **Reboot**). You
 |---|---|---|
 | Show directions in cluster / HUD | Turn arrow, distance and street in the instrument cluster and the head-up display ([docs/CLUSTER-GUIDANCE.md](CLUSTER-GUIDANCE.md)). | On |
 | Show speed limit | Waze only: the speed limit sign on Waze's map next to the arrow, while the map is on screen. It's the map's limit, not the car's own sign. | Off |
+| Prefer top-down view of roundabouts | 6WA-extended clusters and their head-up display: from 320 m a roundabout is drawn from above with your way through it, instead of a ring with the exit's number. Only when the phone sends the exit's angle; otherwise the ring stays. | Off |
 | Mute audio when announcing navigation | The same option as in Sound. | Off |
 | Offer CarPlay / Android Auto data from vehicle's GPS \* | The phone's maps take the car's position instead of the phone's GPS. CarPlay also gets the car's speed and, where the car gives wheel and yaw data, a position in tunnels ([details](CARPLAY.md#the-cars-gps)). | Off |
 | Dead reckoning | What was learned of your car's wheels and turns for tunnels. **Reset dead reckoning learning** starts again. Greyed out without the option above. | |
