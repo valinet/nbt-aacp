@@ -1040,7 +1040,7 @@ struct PictureCell : bmw::Variant::Box {
     Box* clone() const { return new PictureCell(id); }
 };
 // the page each row with a value is on, as its menuMask bit: Connections, Display, Sound, Interaction
-const unsigned kRowPage[kChoiceCount]={kPageBit,kPageBit<<1,kPageBit<<1,kPageBit<<2,kPageBit<<2,kPageBit<<1,kPageBit,kPageBit<<1,kPageBit<<3};
+const unsigned kRowPage[kChoiceCount]={kPageBit,kPageBit<<1,kPageBit<<1,kPageBit<<2,kPageBit<<2,kPageBit<<1,kPageBit,kPageBit<<1,kPageBit<<3,kPageBit<<1};
 class Entry : public bmw::Runnable {
 public:
     BoxSlot boxSlots[kBoxCount];

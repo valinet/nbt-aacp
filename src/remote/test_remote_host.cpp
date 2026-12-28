@@ -757,6 +757,12 @@ static void testMenu() {
                                       Has::f(pkg + "/decoder.novolume"));
     check("volume changes: Regular", menu::act(4089, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/decoder.volpill") &&
                                      !Has::f(pkg + "/decoder.novolume") && chosen(menu::json('a'), 4087, 0));
+    // "Night dimming" (#377): decoder.nightdim
+    check("night dimming: default Off", chosen(menu::json('a'), 4187, 0) && !Has::f(pkg + "/decoder.nightdim"));
+    check("night dimming: Light", menu::act(4189, 1, false, 'a') == menu::kDone && theFile(pkg + "/decoder.nightdim") == "low\n" && chosen(menu::json('a'), 4187, 1));
+    check("night dimming: Medium", menu::act(4189, 2, false, 'a') == menu::kDone && theFile(pkg + "/decoder.nightdim") == "medium\n" && chosen(menu::json('a'), 4187, 2));
+    check("night dimming: Strong", menu::act(4189, 3, false, 'a') == menu::kDone && theFile(pkg + "/decoder.nightdim") == "high\n" && chosen(menu::json('a'), 4187, 3));
+    check("night dimming: Off deletes file", menu::act(4189, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/decoder.nightdim") && chosen(menu::json('a'), 4187, 0));
     check("the rows of the menu before are gone", menu::act(702, 0, false, 'a') == menu::kUnknown && menu::act(711, 0, false, 'a') == menu::kUnknown && menu::act(713, 1, false, 'a') == menu::kUnknown &&
                                                 menu::act(741, 1, false, 'a') == menu::kUnknown && menu::act(917, 1, false, 'a') == menu::kUnknown && menu::act(3201, 0, false, 'a') == menu::kUnknown);
     menu::act(4089, 1, false, 'a');   // Compact, for "reset leaves no file" below

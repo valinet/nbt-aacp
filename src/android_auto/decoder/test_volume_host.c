@@ -30,6 +30,8 @@ static void reset_scene(int fw, int fh)
     memset(&g_notice, 0, sizeof(g_notice));
     memset(&g_lay, 0, sizeof(g_lay));
     memset(&g_win, 0, sizeof(g_win));
+    memset(&g_dim, 0, sizeof(g_dim));
+    g_notice_colour = 0;
     memset(g_test_frame, 0, sizeof(g_test_frame));
     memset(g_fps_px, 0, sizeof(g_fps_px));
     g_notice_started = 0;
@@ -295,6 +297,52 @@ static void test_upstream_palettes_preserved(void)
     check("pill palette uses upstream g_vol_pill_rgb", memcmp(pill_pal + 3 * VOL_DARK, expect_pill, 3) == 0);
 }
 
+static void test_night_dimming(void)
+{
+    check("dim_parse_alpha off/empty", dim_parse_alpha("") == 0 && dim_parse_alpha("off\n") == 0 && dim_parse_alpha(0) == 0);
+    check("dim_parse_alpha presets", dim_parse_alpha("low") == 3 && dim_parse_alpha("medium\n") == 6 && dim_parse_alpha("high") == 9);
+    check("dim_parse_alpha numeric clamped", dim_parse_alpha("5") == 5 && dim_parse_alpha("15") == 12 && dim_parse_alpha("0") == 0);
+
+    reset_scene(1280, 480);
+    g_vol.pill = 1;
+    const int px = vol_x();
+    place_box(px - 4, PILL_Y_TARGET - 2, 24, PILL_H + 10);
+    place_fps();
+
+    /* Enable medium night dimming: full frame filled with alpha=6 idx=0, box/FPS preserved. */
+    dim_apply(6);
+    const uint8_t want_bg = (uint8_t)(6 << 4);
+    check("dim fills empty pixel with alpha 6 idx 0", g_sub.frame[0] == want_bg && g_sub.frame[1280 * 479 + 1279] == want_bg);
+    check("dim preserves box and FPS", box_intact() && fps_intact());
+
+    /* sub_put with src==NULL writes dim bg instead of 0x00. */
+    sub_put(500, 300, 4, 4, 0);
+    check("sub_put clear keeps dim bg", g_sub.frame[300 * 1280 + 500] == want_bg);
+
+    /* Volume pill slide-in and slide-out preserves dim bg and rounded corners. */
+    const long long t0 = 6000;
+    start_pill(t0, 50);
+    vol_policy(t0 + PILL_IN_MS);
+    check("pill transparent corner shows box under dim",
+          g_sub.frame[(size_t)PILL_Y_TARGET * g_sub.fw + px] == box_pattern(PILL_Y_TARGET - g_sub.y, px - g_sub.x));
+    const long long leave = t0 + PILL_IN_MS + PILL_SHOW_MS;
+    vol_policy(leave);
+    vol_policy(leave + PILL_OUT_MS);
+    check("pill dismissal restores dim bg outside box/fps",
+          g_sub.frame[(size_t)PILL_Y_TARGET * g_sub.fw + (px + 100)] == want_bg && box_intact() && fps_intact());
+
+    /* When stability notice recolours palette entry 0, dim bg switches away from entry 0. */
+    g_notice_colour = 1;
+    dim_apply(6);
+    const uint8_t bg_notice = dim_bg_pixel();
+    check("dim avoids palette entry 0 when notice active", (bg_notice & 0x0F) != 0 && (bg_notice >> 4) == 6 && g_sub.frame[0] == bg_notice);
+
+    /* Disabling dim restores empty pixels to 0x00 while keeping box and FPS. */
+    g_notice_colour = 0;
+    dim_apply(0);
+    check("dim off restores transparent 0x00", g_sub.frame[0] == 0 && frame_matches_layers(1, 1, 0));
+}
+
 int main(void)
 {
     test_pill_restores_trip_box();
@@ -303,6 +351,7 @@ int main(void)
     test_notice_stays_on_top_across_vol_clear();
     test_stock_bmw_fade_preserves_and_restores_trip_box();
     test_upstream_palettes_preserved();
+    test_night_dimming();
     printf("%d checks, %d failed\n", g_n, g_bad);
     return g_bad != 0;
 }

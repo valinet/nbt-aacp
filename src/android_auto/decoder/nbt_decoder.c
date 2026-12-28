@@ -746,6 +746,7 @@ static void car_present(const struct picture* p, int repeat)
  * White text on a translucent black background. Shown while Android Auto's window is shown full width and
  * /fs/ram3/nbt-aa-panel-off does not exist ("Show info overlay" in iDrive). */
 #define PANEL_OFF_FILE "/fs/ram3/nbt-aa-panel-off"
+#define NIGHT_FILE "/fs/ram3/nbt-aa-night"
 #define TRIP_KOMBI_FILE "/fs/ram3/nbt-aa-tripkombi"
 #define TRIP_CDS_FILE "/fs/ram3/nbt-aa-trip"
 /* user 2026-11-23: icons before the values, 22 px font, 4 px between lines (380 x 136, x 880, 20 px from the right edge, 12 px inner padding); at y 100, corners rounded like Android Auto's (radius 12), 20 px font
@@ -1232,6 +1233,56 @@ static struct {
     int upload;   /* the frame changed */
 } g_sub;
 
+/* automatic night dimming (Settings > Display > Night dimming, decoder.nightdim) */
+static struct {
+    int alpha;      /* active 4-bit dimming alpha 0..12 in g_sub.frame (0 when off/day/hidden) */
+    int notice_col; /* g_notice_colour at last dim compose */
+} g_dim;
+
+static int dim_parse_alpha(const char* s)
+{
+    if (!s || !s[0])
+        return 0;
+    if (!strncmp(s, "off", 3))
+        return 0;
+    if (!strncmp(s, "low", 3))
+        return 3;
+    if (!strncmp(s, "medium", 6))
+        return 6;
+    if (!strncmp(s, "high", 4))
+        return 9;
+    if (s[0] >= '0' && s[0] <= '9') {
+        const int v = atoi(s);
+        return v <= 0 ? 0 : v > 12 ? 12 : v;
+    }
+    return 0;
+}
+
+static int dim_read_night(const char* path)
+{
+    char b[96];
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    const ssize_t n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n <= 0)
+        return 0;
+    b[n] = 0;
+    const char* p = strstr(b, "\"headlights\":");
+    if (!p || p[13] < '0' || p[13] > '9')
+        return 0;
+    return atoi(p + 13) != 0;
+}
+
+static uint8_t dim_bg_pixel(void)
+{
+    if (g_dim.alpha <= 0)
+        return 0;
+    const int idx = !g_notice_colour ? 0 : (g_bg_r < 32 && g_bg_g < 32 && g_bg_b < 32 ? SUB_BOX_FIRST : VOL_TRACK);
+    return (uint8_t)((g_dim.alpha << 4) | idx);
+}
+
 /* the volume popup's state (vol_policy) */
 static struct {
     long seq;          /* the last line's number; -1 = none read yet (the first is only the starting point) */
@@ -1442,6 +1493,8 @@ static void panel_reset_for_reconfigure(void)
     g_sub_live = 0;
     g_panel.ok = 0;
     g_panel.shown = 0;
+    g_dim.alpha = 0;
+    g_dim.notice_col = 0;
 }
 
 /* the whole palette (see SUB_BOX_FIRST; panel_open's, as before the notice): g_vol_rgb, the box's line, entry 0
@@ -1476,6 +1529,8 @@ static void panel_open(void)
     g_panel.shown = 0;
     g_sub_live = g_sub_failed = 0;
     g_sub.box_in = g_sub.vol_in = g_sub.fps_in = g_sub.notice_in = g_sub.live = g_sub.upload = 0;
+    g_dim.alpha = 0;
+    g_dim.notice_col = 0;
     g_fps.on = 0;
     g_fps.at = 0;
     g_fps.value = -1;
@@ -1543,18 +1598,24 @@ static void panel_open(void)
 /* a w x h block of the frame at x, y: from src (rows of w), or cleared (src 0); clipped to the frame */
 static void sub_put(int x, int y, int w, int h, const uint8_t* src)
 {
+    const uint8_t bg = dim_bg_pixel();
     for (int row = 0; row < h; ++row) {
         const int fy = y + row;
         if (fy < 0 || fy >= g_sub.fh)
             continue;
         for (int col = 0; col < w; ++col) {
             const int fx = x + col;
-            if (fx >= 0 && fx < g_sub.fw)
-                g_sub.frame[(size_t)fy * g_sub.fw + fx] = src ? src[row * w + col] : 0;
+            if (fx >= 0 && fx < g_sub.fw) {
+                const uint8_t p = src ? src[row * w + col] : 0;
+                g_sub.frame[(size_t)fy * g_sub.fw + fx] = p ? p : bg;
+            }
         }
     }
     g_sub.upload = 1;
 }
+
+static void sub_recompose_bg(void);
+static void dim_policy(void);
 
 /* the frame into the mixer: uploaded while anything is in it (the first upload after an abort also puts it back into
  * the mixer), taken out of the mixer (SubPictureAbort) when nothing is */
@@ -1563,7 +1624,7 @@ static void sub_commit(void)
     if (!g_sub.upload)
         return;
     g_sub.upload = 0;
-    if (!g_sub.box_in && !g_sub.vol_in && !g_sub.fps_in && !g_sub.notice_in) {
+    if (!g_sub.box_in && !g_sub.vol_in && !g_sub.fps_in && !g_sub.notice_in && !g_dim.alpha) {
         if (g_sub.live) {
             g_sub.live = g_sub_live = 0;
             const int nvl = nv_lock();
@@ -3278,12 +3339,52 @@ static void settings_poll(long long now)
         fps_policy(now);
     else
         g_fps.at = 0;
+    dim_policy();
 }
 
 /* every window policy round (main thread). The box: drawn every second (the short-term average speed integrates
  * there); put into the picture only while Android Auto's window is shown, it hides and shows with that window by
  * itself (it is part of the window's picture); /fs/ram3/nbt-aa-panel-off ("Show info overlay") hides it. The volume popup:
  * vol_policy. One upload for both. */
+static void sub_recompose_bg(void)
+{
+    if (!g_sub.frame)
+        return;
+    memset(g_sub.frame, dim_bg_pixel(), (size_t)g_sub.fw * g_sub.fh);
+    if (g_sub.box_in)
+        sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.last);
+    if (g_sub.fps_in)
+        sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    if (g_sub.vol_in) {
+        const uint8_t* vsrc = g_vol.last_alpha < 15 ? g_vol_faded : g_vol_px;
+        vol_blit(g_vol.drawn_x, g_vol.drawn_y, g_vol.drawn_w, g_vol.drawn_h, vsrc);
+    }
+    if (g_sub.notice_in)
+        notice_on_top();
+    g_sub.upload = 1;
+}
+
+static void dim_apply(int want_alpha)
+{
+    if (want_alpha != g_dim.alpha || (want_alpha > 0 && g_notice_colour != g_dim.notice_col)) {
+        if (want_alpha != g_dim.alpha)
+            say("night dimming: alpha %d -> %d", g_dim.alpha, want_alpha);
+        g_dim.alpha = want_alpha;
+        g_dim.notice_col = g_notice_colour;
+        sub_recompose_bg();
+    }
+}
+
+static void dim_policy(void)
+{
+    char mode[16] = "";
+    panel_read(RT_DIR "/decoder.nightdim", mode, sizeof(mode));
+    const int level = dim_parse_alpha(mode);
+    const int night = level > 0 ? dim_read_night(NIGHT_FILE) : 0;
+    const int want = (level > 0 && night && g_win.shown == 1) ? level : 0;
+    dim_apply(want);
+}
+
 static void panel_policy(void)
 {
     if (!g_panel.ok)
@@ -3291,6 +3392,8 @@ static void panel_policy(void)
     if (g_sub_failed) {   /* the picture first: nothing more in it for the rest of this program */
         say("panel: VideoRenderFrame failed with the subpicture in the picture, box, volume and notice off");
         g_sub.box_in = g_sub.vol_in = g_sub.fps_in = g_sub.notice_in = 0;
+        g_dim.alpha = 0;
+        g_dim.notice_col = 0;
         g_sub.upload = 1;
         sub_commit();
         g_panel.ok = 0;
@@ -3465,6 +3568,10 @@ static void notice_apply(long long now)
         say("notice: over the phone's picture");
     }
     const int recolour = notice_palette(g_notice.state == NOTICE_CHECKING ? 1 : 2);
+    if (g_dim.alpha > 0 && g_notice_colour != g_dim.notice_col) {
+        g_dim.notice_col = g_notice_colour;
+        sub_recompose_bg();
+    }
     int moved = 0;
     if (!g_sub.notice_in || g_notice.drawn_state != g_notice.state || g_notice.drawn_secs != secs ||
         g_notice.drawn_look != look || recolour) {
