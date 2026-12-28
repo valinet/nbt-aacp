@@ -101,6 +101,7 @@
 //              NBT_KNOB_INVERT=1, NBT_KEY_<MENU|BACK|OPTIONS|COM|MEDIA|NAV|MAP>=keycode (0 = keep for iDrive)
 #include "most/client.hpp"
 #include "kombi_list.hpp"
+#include "mini_zin.hpp"
 #include "cluster_scene.hpp"
 #include "car/ccs_config.hpp"
 #include "car/ccs_input.hpp"
@@ -3801,6 +3802,62 @@ void send(nbt::most::Client& most, uint16_t fkt, const std::vector<uint8_t>& d, 
     m.data = d;
     most.send(m);
 }
+const char* const kZinNavState = "/fs/ram3/nbt-aa-native/nav.state";
+const char* const kZinNavOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-nav-off";
+long long g_zinNavPollMs = 0;
+bool g_zinWasSession = false;
+bool g_zinEnabled = false;
+long long g_zinCheckMs = 0;
+bool g_zinCallRingOn = false;
+int g_zinLastCallSt = 0;
+bool g_zinNavOn = false;
+long long g_zinNavOffMs = 0, g_zinNavLastAt = 0;
+int g_zinLastNavType = -1;
+std::string g_zinLastNavRoad;
+bool g_zinNavNearSent = false;
+bool g_zinVoiceWas = false;
+
+void sendZin(nbt::most::Client& most, uint16_t fkt, const std::vector<uint8_t>& d) {
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 2; m.varVal = 0; m.hdrTag = 0xFFFFu;
+    m.dst = mzin::kDev; m.src = (uint16_t)most.deviceId();
+    m.fblock = mzin::kFBlock; m.inst = mzin::kInst; m.fkt = fkt;
+    m.opType = mzin::kOpStart;
+    m.data = d;
+    most.send(m);
+}
+
+struct ZinNavSnap {
+    int status, type;
+    long long distM;
+    bool active;
+    std::string road;
+};
+
+ZinNavSnap readZinNavSnap() {
+    ZinNavSnap n;
+    n.status = n.type = 0;
+    n.distM = -1;
+    n.active = false;
+    struct stat st;
+    if (stat(kZinNavState, &st) != 0) return n;
+    const long age = (long)(time(0) - st.st_mtime);
+    if (age > 15) return n;
+    FILE* f = fopen(kZinNavState, "r");
+    if (!f) return n;
+    char line[300];
+    while (fgets(line, sizeof(line), f)) {
+        size_t l = strlen(line);
+        while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+        if (!strncmp(line, "status=", 7)) n.status = atoi(line + 7);
+        else if (!strncmp(line, "type=", 5)) n.type = atoi(line + 5);
+        else if (!strncmp(line, "dist_m=", 7)) n.distM = atoll(line + 7);
+        else if (!strncmp(line, "road=", 5)) n.road = line + 5;
+    }
+    fclose(f);
+    n.active = (n.status == 1);
+    return n;
+}
 uint8_t newId() {
     const uint8_t id = g_nextId;
     g_nextId = g_nextId >= 0xFE ? 0x80 : (uint8_t)(g_nextId + 1);
@@ -4222,12 +4279,77 @@ void step(nbt::most::Client& most) {
         // 16 messages and ~0.36 s of this loop every 10 s for the whole drive; the others answered the first
         g_subscribeAt = now + (++g_subscribeTries < 6 ? kSubscribeMs : 6 * kSubscribeMs);
     }
-    const bool phoneMode = telModeOn() && sessionRunning() && carPlaySession();
+    const bool sessNow = sessionRunning();
+    const bool phoneMode = telModeOn() && sessNow && carPlaySession();
     if (now - g_callPollMs >= 150) {
         g_callPollMs = now;
         if (phoneMode) callPoll(most);
         else if (g_call.st || !g_call.number.empty()) { g_call = Call(); g_call.st = g_call.dir = 0; }
     }
+    // MINI central LED ring (ZIN, 2002 D1/07): auto-enabled on MINI, opt-out via mini-ring-off
+    if (!g_zinCheckMs || now - g_zinCheckMs >= 10000) {
+        g_zinCheckMs = now;
+        g_zinEnabled = mzin::isMiniZinEnabled();
+    }
+    if (g_zinEnabled) {
+        if (sessNow && !g_zinWasSession) {
+            sendZin(most, mzin::kFktAnim, mzin::animPayload(mzin::kAnimWelcome));
+            printf("[ZIN] session welcome animation 0x%02X\n", mzin::kAnimWelcome);
+        }
+        const bool ringNow = phoneMode && g_call.st == 2 && access("/fs/ram3/nbt-aa-call", F_OK) != 0;
+        if (ringNow && !g_zinCallRingOn) {
+            sendZin(most, mzin::kFktOverlay, mzin::overlayPayload(mzin::kOverlayCallRing, 0x01, true));
+            g_zinCallRingOn = true;
+            printf("[ZIN] incoming call ring overlay ON\n");
+        } else if (!ringNow && g_zinCallRingOn) {
+            sendZin(most, mzin::kFktOverlay, mzin::overlayPayload(mzin::kOverlayCallRing, 0x01, false));
+            g_zinCallRingOn = false;
+            printf("[ZIN] incoming call ring overlay OFF\n");
+        }
+        const bool activeCallNow = phoneMode && g_call.st >= 3 && g_call.st <= 5 && access("/fs/ram3/nbt-aa-call", F_OK) != 0;
+        const bool activeCallWas = g_zinLastCallSt >= 3 && g_zinLastCallSt <= 5;
+        if (activeCallNow && !activeCallWas) {
+            sendZin(most, mzin::kFktAnim, mzin::animPayload(mzin::kAnimCallActive));
+            printf("[ZIN] active call animation 0x%02X\n", mzin::kAnimCallActive);
+        }
+        g_zinLastCallSt = phoneMode ? g_call.st : 0;
+        const bool voiceNow = sessNow && access(kVoice, F_OK) == 0;
+        if (voiceNow && !g_zinVoiceWas) {
+            sendZin(most, mzin::kFktAnim, mzin::animPayload(mzin::kAnimVoice));
+            printf("[ZIN] voice assistant animation 0x%02X\n", mzin::kAnimVoice);
+        }
+        g_zinVoiceWas = voiceNow;
+        if (g_zinNavOn && now >= g_zinNavOffMs) {
+            sendZin(most, mzin::kFktAnim, mzin::animPayload(mzin::kAnimOff));
+            g_zinNavOn = false;
+        }
+        if (now - g_zinNavPollMs >= 500) {
+            g_zinNavPollMs = now;
+            const bool navAllowed = sessNow && access(kZinNavOff, F_OK) != 0;
+            const ZinNavSnap ns = navAllowed ? readZinNavSnap() : ZinNavSnap();
+            if (navAllowed && ns.active) {
+                if (ns.type != g_zinLastNavType || ns.road != g_zinLastNavRoad || ns.distM > 250) {
+                    g_zinLastNavType = ns.type;
+                    g_zinLastNavRoad = ns.road;
+                    g_zinNavNearSent = false;
+                }
+                if (!g_zinNavNearSent && ns.distM > 0 && ns.distM <= 150 &&
+                    (!g_zinNavLastAt || now - g_zinNavLastAt >= 20000)) {
+                    sendZin(most, mzin::kFktAnim, mzin::animPayload(mzin::kAnimNavArcs));
+                    g_zinNavNearSent = true;
+                    g_zinNavOn = true;
+                    g_zinNavOffMs = now + 4000;
+                    g_zinNavLastAt = now;
+                    printf("[ZIN] nav maneuver arcs 0x%02X ON (type=%d, dist=%lld)\n", mzin::kAnimNavArcs, ns.type, ns.distM);
+                }
+            } else if (!ns.active) {
+                g_zinLastNavType = -1;
+                g_zinLastNavRoad.clear();
+                g_zinNavNearSent = false;
+            }
+        }
+    }
+    g_zinWasSession = sessNow;
     for (int i = 0; i < n; ++i) {
         if (q[i].ev == kTurn) onTurn(most, q[i].arg);
         else if (q[i].ev == kPush) onPush(most);
@@ -4235,7 +4357,7 @@ void step(nbt::most::Client& most) {
         else if (q[i].ev == kPhone && phoneMode) onPhone(most);
     }
     if (g_cur.kind == kNone) return;
-    if (!sessionRunning()) { close(most, "no session"); return; }
+    if (!sessNow) { close(most, "no session"); return; }
     if ((g_cur.kind == kRing && g_call.st != 2) || (g_cur.kind == kDial && !(g_call.st == 1 || g_call.st == 3))) {
         close(most, "call state");
         return;
