@@ -84,7 +84,7 @@ out and restart: everything is as before. Not tried in the car yet: whether the 
 | Folder | Content |
 |---|---|
 | `/var/opt/hmi/data/rw/NbtAndroidAutoRT/` | Settings files, CarPlay pairing (`carplay/`), `logs/`, `snapshots/`, the slot file `slot`, and the two slots `slot-a/` and `slot-b/`: each a complete version (the iDrive plugin and its pages, its `libnbt_aa_hook.so`, `boot.sh`, the programs, the certificates) |
-| `/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/` | The small loader iDrive loads, which loads the plugin of a slot, and its manifest |
+| `/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/` | The small loader iDrive loads, which loads the plugin of a slot, and its manifest. A USB stick puts the loader there as `libNbtAndroidAutoNew.so` until the next start, because the one iDrive has loaded cannot be written over |
 | `/var/opt/sys/` (only with **Install with SRM**) | `srm.cfg`, `libnbt_aa_guard.so`: SRM's config and global preload guard; the matching hook is in the slot |
 | `/var/opt/hmi/data/rw/NbtAndroidAutoUpdate/` | transient staged package + request applied by the boot service on the next start, then removed |
 
