@@ -869,10 +869,10 @@ void stop_live(int)
 const char* const kInputFifo = "/fs/ram3/nbt-aa-native/input.fifo";
 
 // Car day/night for Android Auto's night mode (dark maps at night). "Color scheme" in Advanced (user 2026-12-06:
-// color-scheme in the package, "day" / "night") forces it; Automatic (no file) follows the headlights, as before: this
-// NBT has no day/night car data property, so the HMI plugin writes CDS controls.headlights to kHeadlightsFile (nightPoll) as
+// color-scheme in the package, "day" / "night") forces it; Automatic (no file) follows the car: the HMI plugin
+// decides between the car's own day / night signal and the headlights (day_night.h) and writes kHeadlightsFile (nightPoll) as
 // '{"headlights":N}'; 0 = day, anything else = night. Returns 1 night, 0 day, -1 unknown (Automatic without the
-// headlights' value, or an error answer: keep what the phone has). Checked once a second, so a change applies at once.
+// car's value, or an error answer: keep what the phone has). Checked once a second, so a change applies at once.
 // The rule is day_night.h's (nbt_decoder.c takes the same for Android Auto's volume look).
 const char* const kHeadlightsFile = NBT_DAY_NIGHT_HEADLIGHTS;
 const char* const kColorSchemeFile = NBT_DAY_NIGHT_SCHEME;

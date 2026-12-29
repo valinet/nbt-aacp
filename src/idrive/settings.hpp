@@ -167,7 +167,7 @@ const char* const kSideAbout[]={"Adjusts image based on steering wheel positioni
                                 "Driver sits on the right"};
 const char* const kSchemeValues[]={"auto","day","night"};          // patch 57: night mode
 const char* const kSchemeShown[]={"Automatic","Always Light","Always Dark"};
-const char* const kSchemeAbout[]={"Suggests dark mode when the headlights are on","Suggests light mode at all times",
+const char* const kSchemeAbout[]={"Follows the instrument cluster or the lights","Suggests light mode at all times",
                                   "Suggests dark mode at all times"};
 const char* const kAudioSourceValues[]={"f3","f6"};                // native_service (audio_source_f6)
 const char* const kAudioSourceShown[]={"Automatic","Legacy"};

@@ -743,6 +743,18 @@ static void testMenu() {
     check("the overlay's side", menu::act(4407, 1, false, 'a') == menu::kDone && Has::f(pkg + "/decoder.altoverlay") && menu::act(4407, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/decoder.altoverlay"));
     check("a selection", menu::act(4029, 2, false, 'a') == menu::kDone && theFile(pkg + "/drive-side") == "right\n" && menu::json('a').find("[\"Driver side\",\"Right-hand\"]") != string::npos &&
                          menu::act(4029, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/drive-side"));
+    // "Suggested Appearance": three options; a word of a test version is Automatic, and the next pick writes the usual one
+    static const char* const kOldWords[] = {"auto-sensor\n", "auto-parking\n", "auto\n", "dusk\n"};
+    for (int i = 0; i < 4; ++i) {
+        update::put(pkg + "/color-scheme", kOldWords[i], 0644);
+        check("appearance: another word is Automatic", menu::json('a').find("[\"Suggested Appearance\",\"Automatic\"]") != string::npos && chosen(menu::json('a'), 4047, 0) &&
+                                                       !chosen(menu::json('a'), 4047, 1) && !chosen(menu::json('a'), 4047, 2));
+        check("appearance: then Always Dark", menu::act(4049, 2, false, 'a') == menu::kDone && theFile(pkg + "/color-scheme") == "night\n" && chosen(menu::json('a'), 4047, 2));
+        update::put(pkg + "/color-scheme", kOldWords[i], 0644);
+        check("appearance: then Automatic", menu::act(4049, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/color-scheme") && chosen(menu::json('a'), 4047, 0));
+    }
+    check("appearance: three options", menu::act(4049, 1, false, 'a') == menu::kDone && theFile(pkg + "/color-scheme") == "day\n" && menu::act(4049, 3, false, 'a') == menu::kUnknown &&
+                                       menu::act(4049, 0, false, 'a') == menu::kDone);
     // "Layout": two files, MINI over split800
     check("layout: Split screen", menu::act(4109, 1, false, 'a') == menu::kDone && Has::f(pkg + "/split800") && !Has::f(pkg + "/mini-screen") && chosen(menu::json('a'), 4107, 1));
     check("layout: MINI", menu::act(4109, 2, false, 'a') == menu::kDone && !Has::f(pkg + "/split800") && Has::f(pkg + "/mini-screen"));

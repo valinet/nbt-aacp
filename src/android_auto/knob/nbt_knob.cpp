@@ -132,7 +132,9 @@
 #include "ctrl_sources.hpp"
 #include "bt_user.hpp"
 #include "touchpad.hpp"
+#include "daynight_ask.hpp"
 #include "../nbt_devices.h"
+#include "../day_night.h"
 #define printf stamped
 
 namespace {
@@ -4613,12 +4615,77 @@ pthread_mutex_t g_motionMx = PTHREAD_MUTEX_INITIALIZER;
 motion::Feed g_motion;
 unsigned g_motionNew = 0;   // kinds heard for the first time, for the main loop's log
 
-void onMotionTap(const nbt::most::View& m, nbt::most::MsgClass c, void*) {
+// ---- the car's own day / night, which the instrument cluster follows (Display > Suggested Appearance > Automatic;
+// day_night.h). FBlock 05 instance 00 C31, op Status, from 3002 to other devices, 1 byte: 1 day, 2 night, 0 no
+// change (car 2026-12-26, F10 with a 6WB). It is "lights on and dark", what the cluster's look follows: day in the light
+// with the low beam on, day at once too when the car's light status says lights off, night again with the lights on while
+// it is dark outside. Sent only when it changes. Always listened to, through the same message tap; the main loop writes
+// NBT_DAY_NIGHT_SIGNAL at each change.
+pthread_mutex_t g_dayNightMx = PTHREAD_MUTEX_INITIALIZER;
+int g_dayNight = 0;   // the last valid one, 0 none yet
+unsigned g_dayAddr = 0;   // the device with FBlock 05 instance 00 (the MOST server's registry), 0 not known; same mutex
+
+void onVehicleTap(const nbt::most::View& m, nbt::most::MsgClass c, void*) {
     if (m.fblock != 0x05 || m.inst != 0x00 || m.op != nbt::most::kOpStatus ||
         (c != nbt::most::kNormal && c != nbt::most::kNoInfo)) return;
+    if (m.fkt == 0xC31 && m.len == 1 && (m.data[0] == 1 || m.data[0] == 2)) {
+        pthread_mutex_lock(&g_dayNightMx);
+        g_dayNight = m.data[0];
+        pthread_mutex_unlock(&g_dayNightMx);
+    }
+    if (!g_motionOn) return;
     pthread_mutex_lock(&g_motionMx);
     if (motion::take(g_motion, m.fkt, m.src, m.dst, m.data, m.len, nowMs())) g_motionNew |= 1u << motion::kindOf(m.fkt);
     pthread_mutex_unlock(&g_motionMx);
+}
+
+void dayNightIfNeeded() {
+    static int written = 0;
+    static long long next = 0;
+    pthread_mutex_lock(&g_dayNightMx);
+    const int v = g_dayNight;
+    pthread_mutex_unlock(&g_dayNightMx);
+    if (v == written || nowMs() < next) return;
+    if (!writeWhole(NBT_DAY_NIGHT_SIGNAL, v == 2 ? "2\n" : "1\n")) { next = nowMs() + 5000; return; }   // tried again
+    written = v;
+    printf("[DayNight] MOST 05/00 C31: the car says %s\n", v == 2 ? "night" : "day");
+}
+
+// the registry, for iDrive's screen (onScrInfo) and for the ask below: the client has one info tap
+void onRegistryInfo(uint32_t id, const uint8_t* p, uint32_t len, void* user) {
+    onScrInfo(id, p, len, user);
+    if (id != nbt::most::kAttrRegistry) return;
+    const unsigned addr = dayask::addressOf(p, len, dayask::kKey);
+    if (!addr) return;
+    pthread_mutex_lock(&g_dayNightMx);
+    g_dayAddr = addr;
+    pthread_mutex_unlock(&g_dayNightMx);
+}
+
+// Suggested Appearance on Automatic and no value yet: the car asked for it, three times at most (daynight_ask.hpp). The answer, a
+// Status to our own device, comes through the message tap as the car's own messages do
+void dayAskIfNeeded(nbt::most::Client& most) {
+    static dayask::Ask a;
+    pthread_mutex_lock(&g_dayNightMx);
+    const bool known = g_dayNight != 0;
+    const unsigned addr = g_dayAddr;
+    pthread_mutex_unlock(&g_dayNightMx);
+    const long long now = nowMs();
+    const dayask::Step s = dayask::step(a, most.state() == nbt::most::kUp, g_selfDev, addr, known, now);
+    if (s == dayask::kUsedUp)
+        printf("[DayNight] asked the car %d times, no day / night came: the headlights until it sends one\n", a.asks);
+    if (s != dayask::kReadScheme) return;
+    char scheme[32] = "";
+    if (FILE* f = fopen(NBT_DAY_NIGHT_SCHEME, "r")) {
+        if (!fgets(scheme, sizeof(scheme), f)) scheme[0] = 0;
+        fclose(f);
+    }
+    if (!dayask::ask(a, nbt_day_night(scheme, 0) < 0, now)) return;
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 1; m.varVal = 0; m.hdrTag = 0xFFFFu;
+    m.dst = (uint16_t)addr; m.src = g_selfDev; m.fblock = 0x05; m.inst = 0x00; m.fkt = 0xC31; m.opType = nbt::most::kOpGet;
+    const bool ok = most.send(m);
+    printf("[DayNight] asked the car for its day / night (Get 05/00 C31 at %04X): %s\n", addr, ok ? "sent" : "FAILED");
 }
 
 void motionIfNeeded() {
@@ -4810,13 +4877,13 @@ int main(int argc, char** argv) {
     }
     if (trace && !most.setTap(&onTap, NULL)) return 3;
     if (const char* v = getenv("NBT_CAR_GPS")) g_motionOn = !trace && !strcmp(v, "1");
-    if (g_motionOn && !most.setTap(&onMotionTap, NULL)) {
+    if (!trace && !most.setTap(&onVehicleTap, NULL) && g_motionOn) {
         g_motionOn = false;
         printf("[Motion] no message tap: no wheel counters or yaw rate for CarPlay\n");
     }
     // iDrive's current screen, for the redirected keys (see g_scr)
     if (!trace && (!most.addRoute(0xCF, nbt::most::kAny, nbt::most::kAny, nbt::most::kAny, &onScrStatus, NULL) ||
-                   !most.setInfoTap(&onScrInfo, NULL)))
+                   !most.setInfoTap(&onRegistryInfo, NULL)))
         printf("[Redirect] no room for iDrive's screen (HMIControl): the redirect goes without it\n");
     if (!trace && !most.addRoute(0xDA, 0x01, 0x201, 0xC, &onMapView, NULL)) printf("[Map] no room for the map's status\n");
     if (!most.start("NBTPROJ_KNOB")) return 3;
@@ -4914,6 +4981,7 @@ int main(int argc, char** argv) {
         if (!trace) callSourceIfNeeded(most);
         callIfNeeded();
         motionIfNeeded();
+        if (!trace) { dayNightIfNeeded(); dayAskIfNeeded(most); }
         clock_gettime(CLOCK_MONOTONIC, &t);
         long el = (long)(t.tv_sec - t0.tv_sec);
         if (seconds && el >= seconds) break;

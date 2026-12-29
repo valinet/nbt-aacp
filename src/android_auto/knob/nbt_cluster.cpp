@@ -32,6 +32,7 @@
 #include "cluster_detect.hpp"
 #include "gv_shapes.hpp"
 #include "cluster_scene.hpp"
+#include "../day_night.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <math.h>
@@ -2265,8 +2266,9 @@ int main(int argc, char** argv) {
             if (t >= next) {
                 next = t + 1000;
                 std::string now;
-                static const char* const kFiles[] = {"/fs/ram3/nbt-aa-headlights", "/fs/ram3/nbt-aa-drivemode"};
-                for (int i = 0; i < 2; ++i) {
+                // the lights, the drive mode, and the car's day / night signal, which the KOMBI's look follows
+                static const char* const kFiles[] = {"/fs/ram3/nbt-aa-headlights", "/fs/ram3/nbt-aa-drivemode", NBT_DAY_NIGHT_SIGNAL};
+                for (int i = 0; i < 3; ++i) {
                     char b[160] = "";
                     if (FILE* fp = fopen(kFiles[i], "r")) { size_t k = fread(b, 1, sizeof(b) - 1, fp); b[k] = 0; fclose(fp); }
                     now += b; now += '|';

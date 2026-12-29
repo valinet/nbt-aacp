@@ -22,7 +22,7 @@ Options marked **\*** take effect after a restart (**System** > **Reboot**). You
 |---|---|---|
 | Layout | Full screen, Split screen (leaves room for iDrive's split screen) or MINI (leaves the round display's edges free). From the next connection. | Full screen |
 | Driver side | Which side the CarPlay dock and the Android Auto bar sit on. Automatic follows the car. | Automatic |
-| Suggested Appearance | Light or dark maps. Automatic follows the headlights. | Automatic |
+| Suggested Appearance | Light or dark maps. Automatic follows the car's own day / night signal, as the instrument cluster does. Until that is known after a start, and in a car that does not send it, it follows the headlights. | Automatic |
 | Overlay | A box with trip data, vehicle data or both over the picture; **Show overlay on the left side**; **Show frame rate**. | None |
 
 ## Sound

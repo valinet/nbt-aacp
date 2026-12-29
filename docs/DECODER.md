@@ -445,7 +445,8 @@ setting for it. Until 2026-12-28 there were three (page 64, `decoder.volpill`, `
   dot at its end. Night: light blue (168,199,250), blue-grey (62,71,89), a white handle and icon on near-black. Day
   (Material's light scheme): blue (11,87,208), pale blue (211,227,253), a near-black icon and handle on white.
 - Android Auto's day is what the session tells the phone (`day_night.h`, the same rule as `aa_video_capture.cpp` `car_night`: "Suggested
-  Appearance" Always Light / Always Dark, else the headlights in Automatic), read from `color-scheme` and
+  Appearance" Always Light / Always Dark, else what the car says in Automatic: its day / night signal,
+  or the headlights while that is not known; the plugin decides), read from `color-scheme` and
   `/fs/ram3/nbt-aa-night` each time the popup comes in; night, no answer or no file is the dark look. It follows what the
   car tells the phone, not what the phone shows (its own setting may keep it dark or light).
 - Palette (16 entries for all): 0 the stability notice's text colour (transparent pixels are byte 0, alpha 0, so

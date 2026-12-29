@@ -1429,7 +1429,7 @@ void airplay_request_ui(const char* url)
 }
 
 /* Night mode (user 2026-12-06: "Color scheme" in Advanced, color-scheme in the package: "day" / "night"; none =
- * Automatic, by the headlights as for Android Auto: the HMI plugin writes CDS controls.headlights to
+ * Automatic, by the car as for Android Auto (day_night.h: its day / night signal, else the headlights): the HMI plugin writes
  * /fs/ram3/nbt-aa-night (nightPoll) as '{"headlights":N}', 0 = day). The iPhone is told with the command setNightMode
  * {params: {nightMode: bool}} on the event connection, once it is up and whenever the value changes (checked once a
  * second, airplay_night_poll from nbt_carplay's watch thread), as ChairPlay (GPL-3.0, upstream AirPlaySession
@@ -1439,7 +1439,7 @@ void airplay_request_ui(const char* url)
 #define HEADLIGHTS_FILE "/fs/ram3/nbt-aa-night"
 static int g_night_told = -1;   /* what the iPhone was told on this event connection; -1 nothing yet */
 
-/* 1 night, 0 day, -1 unknown (Automatic without the headlights' value: the iPhone keeps its own) */
+/* 1 night, 0 day, -1 unknown (Automatic without the car's value: the iPhone keeps its own) */
 static int night_wanted(const char** why)
 {
     char b[96];
@@ -1457,7 +1457,7 @@ static int night_wanted(const char** why)
     p = strstr(b, "\"headlights\":");
     if (!p || p[13] < '0' || p[13] > '9')
         return -1;
-    *why = "Automatic, the headlights";
+    *why = "Automatic, by the car";
     return atoi(p + 13) != 0;
 }
 

@@ -65,6 +65,7 @@ struct Setup { const char* name; const char* args[4]; const char* files[4]; bool
 // later: ... after that many refusals with an ErrorAck (9)
 const Setup kSetups[] = {
     { "6wb", { "--6wb", 0 }, { 0 }, false, false, 0 },
+    { "6wb-nosignal", { "--6wb", 0 }, { 0 }, false, false, 0 },   // a car that never sends its day / night
     { "6wb-hud", { "--6wb", 0 }, { "hud.on=", 0 }, true, false, 0 },
     { "6wb-hud-auto", { "--6wb", 0 }, { "hud.on=0101 02 1 auto\n", 0 }, true, false, 0 },
     { "6wb-hud-found", { "--6wb", 0 }, { 0 }, true, false, 0 },            // no hud.on: the HUD found by its answer
@@ -141,7 +142,7 @@ void drop(const std::string& path) { unlink(real(path.c_str()).c_str()); g_mtime
 const char* const kPkg = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
 const char* const kNavFile = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kSpeedFile = "/fs/ram3/nbt-aa-speedlimit";
-struct Step { long at; std::string label, nav, speed, speedWord; bool keepNav, foreign, lights, stale; };
+struct Step { long at; std::string label, nav, speed, speedWord, signal; bool keepNav, foreign, lights, stale; };
 std::vector<Step> g_script;
 size_t g_next = 0;
 long g_end = 0;
@@ -160,6 +161,7 @@ void runScript() {
         if (s.speed == "-") drop(kSpeedFile);
         else if (!s.speed.empty()) put(kSpeedFile, s.speed);
         if (s.lights) put("/fs/ram3/nbt-aa-headlights", "on\n");
+        if (!s.signal.empty()) put("/fs/ram3/nbt-aa-daynight-car", s.signal);
         if (s.stale) g_mtime[kNavFile] = -1;   // an hour old from here on
         if (s.foreign && g_foreign) g_foreign();
     }
@@ -244,6 +246,13 @@ void buildScript(bool brief) {
     step(8, "next manoeuvre", nav(7, 400));
     // day / night, no guidance, a stale file, the iDrive navigation drawing
     { step(8, "lights on", nav(7, 390)); g_script.back().keepNav = true; g_script.back().lights = true; }
+    // the car's own day / night: everything drawn again at each change
+    static const char* const kSignal[] = { "2\n", "1\n", "1\n" };
+    for (int i = 0; i < 3; ++i) {
+        step(14, "the car's day / night signal", nav(7, 390));
+        g_script.back().keepNav = true;
+        if (strcmp(g_setup->name, "6wb-nosignal")) g_script.back().signal = kSignal[i];
+    }
     step(12, "guidance ended (status 0)", "status=0\ntype=0\n");
     step(8, "guidance again", nav(34, 150, "angle=90\nhas_angle=1\nexitno=1\n"));
     { step(170, "nav.state no longer written", nav(8, 100)); g_script.back().stale = true; }
@@ -576,10 +585,10 @@ static Area15 area15(const std::string& path) {
 // which pairs of a 6WA the arrows went into, in their order: w the wide 0x09 / 0x0A, s the small 0x05 / 0x06, c the colour
 // layout's 0x04 / 0x05; B a 6WB's area shown; how often "guidance active" (52/00 fkt 276) went out; and BMW's bar 0x16
 // sent while the arrows went into the wide pair, and into the small one
-// shown: how often the guidance area was shown (everything drawn again)
-struct Pairs { std::string order; int active, asked01, barWide, barSmall, over, overBmw, shown; };
+// shown: how often the guidance area was shown (everything drawn again); shown6wb: a 6WB's
+struct Pairs { std::string order; int active, asked01, barWide, barSmall, over, overBmw, shown, shown6wb; };
 static Pairs pairs(const std::string& path) {
-    Pairs r; r.active = r.asked01 = r.barWide = r.barSmall = r.over = r.overBmw = r.shown = 0;
+    Pairs r; r.active = r.asked01 = r.barWide = r.barSmall = r.over = r.overBmw = r.shown = r.shown6wb = 0;
     bool bmw = false;
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return r;
@@ -593,7 +602,7 @@ static Pairs pairs(const std::string& path) {
         if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 01 01")) ++r.shown;
         if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 16 ") && !r.order.empty())
             ++(r.order[r.order.size() - 1] == 's' ? r.barSmall : r.barWide);
-        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 17 01")) c = 'B';
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 17 01")) { c = 'B'; ++r.shown6wb; }
         if (!strncmp(line, "20E ", 4)) {
             const char* p = strstr(line, "82/00: ");
             c = !p ? 0 : strstr(p, "00 04") ? 'c' : strstr(p, "00 06") ? 's' : strstr(p, "00 09") ? 'w' : 0;
@@ -824,6 +833,8 @@ int main(int argc, char** argv) {
         check(std::string(kWent[i].name) + (kWent[i].active ? ": guidance active sent" : ": guidance active not sent"),
               kWent[i].active ? p.active > 0 : p.active == 0);
     }
+    check("the car's day / night signal: drawn again at night and at day", went["6wb-nosignal"].shown6wb > 0 &&
+          went["6wb"].shown6wb == went["6wb-nosignal"].shown6wb + 2);
     check("a plain 6WA: BMW's bar", went["6wa"].barWide > 0 && !went["6wa"].barSmall);
     check("at the HUD's size by the file: BMW's bar as often", went["6wa-hud05"].barSmall == went["6wa"].barWide && !went["6wa-hud05"].barWide);
     check("moved to the HUD and back: BMW's bar in both", went["6wa-moves"].barWide > 0 && went["6wa-moves"].barSmall > 0);
