@@ -54,6 +54,10 @@ takes any phone's certificate), so do not set a simple one.
 
 What happened over Bluetooth is in `btlink.log`, the session in `capture-N.log`.
 
+The TL-WN823N v2/v3 (`2357:0109`, RTL8192EU) is 2.4 GHz-only and uses channel 6 when configured for channel 36 or
+`auto`. Wireless CarPlay was car-tested on a 2014 F10 LCI (`NBT_M15392A`, iPhone 15 Pro, iOS 27.2.1); Wireless Android
+Auto has not been tested on this adapter yet. See [the adapter support section](WIRELESS-LOCAL-WIFI.md#what-it-needs).
+
 ---
 
 ## 5. Car-Tested Results (BMW F11 NBT + Mercusys MA30N)

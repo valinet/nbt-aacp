@@ -13,6 +13,7 @@ struct wusb_id {
     unsigned vendor, product;
     const char* name;
     int rtw88;   /* driven by Linux's rtw88 (rtw88/), else by FreeBSD's rtwn (rtwn/) */
+    int chip;    /* FIRMWARE[] index: 0 = RTL8821AU, 1 = RTL8812BU, 2 = RTL8192EU */
 };
 extern const struct wusb_id WUSB_IDS[];   /* the sticks nbt_wifi drives (nbt_wifi.c) */
 

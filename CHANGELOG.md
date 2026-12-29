@@ -353,6 +353,8 @@ switched on.
 - With a USB Wi-Fi stick in the car's USB port, one of these four: TP-Link Archer T3U (F10), T3U Nano (F15) and Mercusys
   MA30N (F11), all RTL8812BU at 5 GHz, 40 MHz and two streams, or TP-Link Archer T2U Nano (F30, RTL8821AU): car. What to
   buy and how to set it up: [docs/WIRELESS.md](docs/WIRELESS.md).
+- TP-Link TL-WN823N v2/v3 support (RTL8192EU, 2.4 GHz, USB ID 2357:0109): CarPlay tested on a 2014 F10 LCI
+  (`NBT_M15392A`, iPhone 15 Pro, iOS 27.2.1); Android Auto not tested on this adapter yet.
 - With the head unit's own Wi-Fi module, no extra hardware (2.4 GHz, 802.11g): car, on two head units. It needs the
   car's Wi-Fi antenna (without it the signal is too weak, measured on two cars) and is used when nothing is on USB.
 - A phone is used without a cable once it is ticked in Settings > Connections > Wireless; there is no other switch: car.

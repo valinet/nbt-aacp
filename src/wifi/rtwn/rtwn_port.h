@@ -29,9 +29,9 @@
  *
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * Source: FreeBSD sys/dev/rtwn (freebsd-src main, commit c87fbaa73f68, 2026-12-14). Only the RTL8821AU on USB, one
- * port (vap 0) in hostap mode, software crypto, a 20 MHz channel. The headers included below come from the same
- * commit: the build downloads them (scripts/wifi_deps.py) and applies patches/freebsd-rtwn-headers.patch.
+ * Source: FreeBSD sys/dev/rtwn (freebsd-src main, commit c87fbaa73f68, 2026-12-14). The RTL8821AU and RTL8192EU on
+ * USB, one port (vap 0) in hostap mode, software crypto, a 20 MHz channel. The headers included below come from the
+ * same commit: the build downloads them (scripts/wifi_deps.py) and applies patches/freebsd-rtwn-headers.patch.
  */
 #ifndef NBT_WIFI_RTWN_PORT_H
 #define NBT_WIFI_RTWN_PORT_H
@@ -133,6 +133,7 @@ struct ieee80211_channel {
 #define RTWN_TX_DESC_SIZE 64
 #define RTWN_PHY_STATUS_SIZE 32
 #define RTWN_MACID_BC 1
+#define RTWN_MACID_VALID 0x8000
 #define RTWN_PORT_COUNT 2
 #define RTWN_VAP_ID_INVALID -1
 #define RTWN_NOISE_FLOOR -95
@@ -149,13 +150,14 @@ struct rtwn_softc {
     void* usb;                   /* the stick (nbt_wifi's wifi_usb.c) */
     volatile int gone;           /* a control transfer found the device gone */
     int sc_flags;
-    struct r12a_softc* sc_priv;
+    void* sc_priv;
     int sc_hwcrypto;
     int sc_ant;
     struct {
         uint8_t ic_macaddr[IEEE80211_ADDR_LEN];
         struct ieee80211_channel* ic_curchan;
         int ic_flags, ic_promisc, ic_allmulti;
+        int ic_txpowlimit;
     } sc_ic;
     /* vaps: one hostap port (id 0) */
     int nvaps, ap_vaps, bcn_vaps, mon_vaps;
@@ -185,6 +187,12 @@ struct rtwn_softc {
     /* USB */
     int ntx;                       /* bulk-out pipes */
     int tx_agg_desc_num;
+    /* chip hooks shared across rtwn backends (r21au, r92eu) */
+    uint32_t (*rf_read)(struct rtwn_softc*, int, uint8_t);
+    void (*rf_write)(struct rtwn_softc*, int, uint8_t, uint32_t);
+    void (*fw_reset)(struct rtwn_softc*, int);
+    int (*llt_init)(struct rtwn_softc*);
+    int (*init_bcnq1_boundary)(struct rtwn_softc*);
 };
 
 /* register access (wifi_usb.c): vendor request 0x05, wValue = the address */
@@ -241,21 +249,26 @@ static __inline int rtwn_setbits_4(struct rtwn_softc* sc, uint16_t addr, uint32_
 #define rtwn_bb_read rtwn_read_4
 #define rtwn_bb_setbits rtwn_setbits_4
 
-/* the RTL8821AU's methods (r21au_attach) as direct calls */
-uint32_t r12a_c_cut_rf_read(struct rtwn_softc* sc, int chain, uint8_t addr);
-void r12a_rf_write(struct rtwn_softc* sc, int chain, uint8_t addr, uint32_t val);
-#define rtwn_rf_read r12a_c_cut_rf_read
-#define rtwn_rf_write r12a_rf_write
+/* chip RF methods (set in attach) */
+#define rtwn_rf_read(sc, c, a) ((sc)->rf_read((sc), (c), (a)))
+#define rtwn_rf_write(sc, c, a, v) ((sc)->rf_write((sc), (c), (a), (v)))
 static __inline void rtwn_rf_setbits(struct rtwn_softc* sc, int chain, uint8_t addr, uint32_t clr, uint32_t set)
 {
     rtwn_rf_write(sc, chain, addr, (rtwn_rf_read(sc, chain, addr) & ~clr) | set);
 }
 
-/* ---- rtwn_r21au.c: the stick, as rtwn_init / rtwn_run / rtwn_stop do it for one hostap vap ---- */
+/* ---- rtwn_r21au.c / rtwn_r92eu.c: the stick, as rtwn_init / rtwn_run / rtwn_stop do it for one hostap vap ---- */
 
 int rtwn_r21au_attach(struct rtwn_softc* sc);          /* softc values, power on, ROM (MAC address); 0 = ok */
 int rtwn_r21au_init(struct rtwn_softc* sc, struct ieee80211_channel* c);   /* firmware, MAC/BB/RF, channel */
 int rtwn_r21au_run_ap(struct rtwn_softc* sc, const uint8_t bssid[6], uint16_t intval);   /* AP mode, beacons */
+int rtwn_r92eu_attach(struct rtwn_softc* sc);
+int rtwn_r92eu_init(struct rtwn_softc* sc, struct ieee80211_channel* c);
+int rtwn_r92eu_run_ap(struct rtwn_softc* sc, const uint8_t bssid[6], uint16_t intval);
+int rtwn_r92eu_beacon(struct rtwn_softc* sc, const uint8_t* frame, int len);
+void rtwn_r92eu_beacon_enable(struct rtwn_softc* sc, int on);
+void rtwn_r92eu_stop(struct rtwn_softc* sc);
+void rtwn_r92eu_media_status(struct rtwn_softc* sc, int macid, int connected);
 int rtwn_r21au_beacon(struct rtwn_softc* sc, const uint8_t* frame, int len, int is5ghz);   /* push one into the
                                                                                             chip (beacon queue) */
 void rtwn_r21au_beacon_enable(struct rtwn_softc* sc, int on);
@@ -270,5 +283,35 @@ void rtwn_r21au_tx_desc(struct rtwn_softc* sc, uint8_t* desc, int len, int mgmt,
 /* one received frame from an Rx transfer: the frame (FCS removed) or 0; *used = bytes to skip to the next one */
 const uint8_t* rtwn_r21au_rx_next(struct rtwn_softc* sc, const uint8_t* buf, int len, int* used, int* flen,
                                   int* rssi, int* c2h);
+
+/* shared helpers in rtwn_r21au.c reused by rtwn_r92eu.c */
+int rtwn_efuse_read_prepare(struct rtwn_softc* sc, uint8_t* rom, uint16_t size);
+int rtwn_load_firmware(struct rtwn_softc* sc);
+int rtwn_mac_init(struct rtwn_softc* sc);
+int rtwn_dma_init(struct rtwn_softc* sc);
+void rtwn_usb_drop_incorrect_tx(struct rtwn_softc* sc);
+void rtwn_set_mode(struct rtwn_softc* sc, uint8_t mode, int id);
+int rtwn_set_macaddr(struct rtwn_softc* sc, const uint8_t* addr, int id);
+void rtwn_rxfilter_init(struct rtwn_softc* sc);
+void rtwn_init_beacon_reg(struct rtwn_softc* sc);
+void rtwn_init_cam(struct rtwn_softc* sc);
+void rtwn_init_seccfg(struct rtwn_softc* sc);
+void rtwn_mrr_init(struct rtwn_softc* sc);
+void rtwn_usb_setup_queues(struct rtwn_softc* sc);
+int rtwn_set_bssid(struct rtwn_softc* sc, const uint8_t* bssid, int id);
+void rtwn_set_ack_preamble(struct rtwn_softc* sc);
+void rtwn_set_basicrates(struct rtwn_softc* sc, uint32_t rates);
+void rtwn_set_rts_rate(struct rtwn_softc* sc, uint32_t rates);
+void r12a_init_intr(struct rtwn_softc* sc);
+void r12a_init_edca(struct rtwn_softc* sc);
+void r12a_beacon_init(struct rtwn_softc* sc, void* buf, int id);
+void r12a_beacon_set_rate(void* buf, int is5ghz);
+void rtwn_reset_beacon_valid(struct rtwn_softc* sc, int id);
+int rtwn_check_beacon_valid(struct rtwn_softc* sc, int id);
+void rtwn_switch_bcnq(struct rtwn_softc* sc, int id);
+void r21au_init_tx_agg(struct rtwn_softc* sc);
+void r92c_beacon_enable(struct rtwn_softc* sc, int id, int enable);
+int r92c_init_rf_chain(struct rtwn_softc* sc, const struct rtwn_rf_prog* rf_prog, int chain);
+int r88e_fw_cmd(struct rtwn_softc* sc, uint8_t id, const void* buf, int len);
 
 #endif
