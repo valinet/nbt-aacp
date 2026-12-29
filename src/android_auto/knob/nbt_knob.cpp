@@ -123,6 +123,7 @@
 #include "log_stamp.hpp"
 #include "call_after_ring.hpp"
 #include "panel_keys.hpp"
+#include "mute_pause.hpp"
 #include "source_restore.hpp"
 #include "motion_feed.hpp"
 #include "bt_start.hpp"
@@ -2664,6 +2665,60 @@ void voiceSourceState(int auxState, int other, const nbt::most::View& m) {
     pthread_mutex_unlock(&g_voiceMx);
 }
 
+// --- the radio's power button pauses the phone's music (mute_pause.hpp) ---
+// onVolume and onSource tell it what happened (MOST thread), the main loop sends the keys. NBT_MUTE_PAUSE=0 off.
+bool g_mutePause = true;
+mutep::State g_mp;
+pthread_mutex_t g_mpMx = PTHREAD_MUTEX_INITIALIZER;
+
+mutep::Now muteNow() {
+    mutep::Now n;
+    n.ms = nowMs();
+    n.session = sessionRunning();
+    n.ours = g_lastSource == (int)g_auxSource;
+    n.call = g_callActive || access(kPhoneCall, F_OK) == 0;
+    n.carplay = carPlaySession();
+    n.media = mediaState();
+    return n;
+}
+
+// how the car says that it is muted: kNoAudio, connection 008 beside our source in the 100E table (car 2026-12-28; it is
+// "No Audio" in AudioProcess's table of connections, not the shutdown's 012 or the emergency call's 015), with no change
+// of the volume; or kVolumeZero, the volume 0 right after the button (car trace 2026-11-27)
+enum { kNoAudio = 1, kVolumeZero = 2 };
+unsigned g_muteBy = 0;   // MOST thread only
+
+void muteChanged(unsigned how, bool on) {
+    const bool was0 = g_muteBy != 0;
+    if (on) g_muteBy |= how; else g_muteBy &= ~how;
+    if (!g_mutePause || was0 == (g_muteBy != 0)) return;
+    const mutep::Now n = muteNow();
+    pthread_mutex_lock(&g_mpMx);
+    const bool was = g_mp.held;
+    bool pause = false;
+    if (on) pause = mutep::muted(g_mp, n); else mutep::unmuted(g_mp, n);
+    pthread_mutex_unlock(&g_mpMx);
+    printf("[Mute] %s (source %02X, phone media state %d): %s\n", on ? "muted by the power button" : "sound back",
+           g_lastSource < 0 ? 0xFF : g_lastSource, n.media,
+           on ? pause ? "the phone pauses" : "nothing to pause" : was ? "the phone plays again" : "nothing to play");
+}
+
+// main thread, every loop
+void muteIfNeeded() {
+    pthread_mutex_lock(&g_mpMx);
+    const bool idle = g_mp.idle();
+    pthread_mutex_unlock(&g_mpMx);
+    if (idle) return;
+    const mutep::Now n = muteNow();
+    pthread_mutex_lock(&g_mpMx);
+    const mutep::Act a = mutep::step(g_mp, n);
+    pthread_mutex_unlock(&g_mpMx);
+    if (a == mutep::kNone) return;
+    const unsigned key = a == mutep::kPause ? 127 : a == mutep::kPlay ? 126 : 85;
+    wheelKeyLine(key, 1, "MUTE_PAUSE");
+    wheelKeyLine(key, 0, "MUTE_PAUSE");
+}
+
 // Main audio sources: the connection IDs of category 01 in HmiMain3D's connection table (0x9877344, car 2026-11-18).
 // The C03 table can list more than one connection: an interrupting one (traffic news, a prompt, the browser b8) sits
 // next to the main source and mutes it. The source is the first main-source entry; none = -2 (car 2026-11-18: CD/DVD
@@ -2688,7 +2743,7 @@ void onSource(const nbt::most::View& m, void*) {
     // {00 00} then per connection {id hi, id lo, state}: state 00 playing, 01 muted, 03 paused by the car (a
     // traffic announcement), 04 muted by an interrupting connection
     int s = -2, aux = -1, other = -1, call = -1;
-    bool interrupting = false, micBusy = false, ring093 = false, call090 = false;
+    bool interrupting = false, micBusy = false, ring093 = false, call090 = false, noAudio = false;
     unsigned foreign = 0;   // the CarPlay-only call mode's guard: a telephone connection not ours
     for (size_t i = 2; i + 2 < (size_t)m.len && i < 2 + 3 * 8; i += 3) {
         const unsigned id = (unsigned)m.data[i] << 8 | m.data[i + 1];
@@ -2696,6 +2751,7 @@ void onSource(const nbt::most::View& m, void*) {
         const bool ours = (id == 0x093 && g_telRing.ours) || (id == 0x090 && g_telCall.ours);
         if (id == 0x093) ring093 = true;
         if (id == 0x090) call090 = true;
+        if (id == 0x008) noAudio = true;
         if (id == g_auxSource && aux < 0) aux = m.data[i + 2];
         if (s == -2 && isMainSource(id)) s = (int)id;
         if (other < 0 && !isMainSource(id)) other = (int)id;
@@ -2719,6 +2775,7 @@ void onSource(const nbt::most::View& m, void*) {
     }
     g_bmwMicBusy = micBusy;
     voiceSourceState(aux, other, m);
+    muteChanged(kNoAudio, noAudio);
     callState(call, interrupting);
     if (s == g_lastSource) return;                        // the same status once per receiver
     const int prev = g_lastSource;
@@ -2747,13 +2804,16 @@ void onSource(const nbt::most::View& m, void*) {
     if (nowMs() - g_callBackMs < 3000) return;            // our own switch back after a CarPlay call: no pause
     if (prev == (int)g_auxSource && s != (int)g_auxSource) {
         const int st = mediaState();
-        const bool paused = sessionRunning() && st != 3;   // already paused: nothing to do, nothing to resume
+        pthread_mutex_lock(&g_mpMx);
+        const bool byMute = mutep::left(g_mp);             // paused by the power button: no key now, resumed like ours
+        pthread_mutex_unlock(&g_mpMx);
+        const bool paused = sessionRunning() && (byMute || st != 3);   // already paused: nothing to do, nothing to resume
         pthread_mutex_lock(&g_auxMx);
         g_wePaused = paused;
         if (paused) g_auxLeftMs = nowMs();
         pthread_mutex_unlock(&g_auxMx);
         printf("[Source] Android Auto source %02X left, phone media state %d\n", g_auxSource, st);
-        if (paused) { wheelKeyLine(85, 1, "AUX_LEFT_PAUSE"); wheelKeyLine(85, 0, "AUX_LEFT_PAUSE"); }
+        if (paused && !byMute) { wheelKeyLine(85, 1, "AUX_LEFT_PAUSE"); wheelKeyLine(85, 0, "AUX_LEFT_PAUSE"); }
     } else if (s == (int)g_auxSource) {
         pthread_mutex_lock(&g_auxMx);
         const bool wasPaused = g_wePaused;
@@ -3066,6 +3126,11 @@ void onVolume(const nbt::most::View& m, void*) {
     const long long now = nowMs();
     const unsigned level = be16(m.data + 1), kind = m.data[3], max = m.data[4] ? m.data[4] : 100;
     const unsigned type = kind == 0 ? 1 : kind == 0x19 ? 2 : 0x100 + kind;
+    // the power button pauses the phone too; back only by a key of the driver's, not by a source's or a prompt's volume
+    static bool silent = false;
+    if (kind == 0 && level == 0 && !silent && now - g_muteKeyAt < 1000) muteChanged(kVolumeZero, silent = true);
+    else if (kind == 0 && level > 0 && silent && (now - g_volKeyAt < 1000 || g_volKnobHeld || g_volWheelHeld))
+        muteChanged(kVolumeZero, silent = false);
     if (level == 0 && now - g_muteKeyAt < 1000) g_muted = true;
     else if (level > 0) g_muted = false;
     // Only show the popup in response to user volume controls (knob, mute, wheel +/-); ignore unsolicited
@@ -4424,6 +4489,7 @@ int main(int argc, char** argv) {
     if (g_trip && !most.addRoute(0xE0, 0x00, nbt::most::kAny, nbt::most::kAny, &onTripStatus, NULL))
         printf("[Knob] no room for the trip computer route\n");
     g_callPause = wheelKey("NBT_CALL_PAUSE", 1) != 0 && !trace;
+    g_mutePause = wheelKey("NBT_MUTE_PAUSE", 1) != 0 && !trace;
     if (!most.addRoute(0xE5, 0x0F, 0xC06, 0xC, &onE5Periodic, NULL)) printf("[Knob] no room for the HMI address route\n");
     {
         const char* v = getenv("NBT_AUX_SOURCE");
@@ -4611,6 +4677,7 @@ int main(int argc, char** argv) {
         siriMicIfNeeded();
         if (g_telMode) telIfNeeded();
         voiceIfNeeded();
+        muteIfNeeded();
         if (!trace) callSourceIfNeeded(most);
         callIfNeeded();
         motionIfNeeded();

@@ -147,6 +147,7 @@ change on the picture stays, for 1 s if no connection follows. Plugin log: `call
 | Switch the source | `03/00 fkt 053` (BuildHighSyncConnection) to 100E with {request number, connection}; `fkt 054` removes one |
 | Leaving Android Auto's source | Sends PLAY_PAUSE (85) to the phone if it is playing (`NBT_AUX_PAUSE`); keys 126 / 127 are not used, they dropped the session |
 | Back on it | Sends PLAY_PAUSE again if the pause was ours (`NBT_AUX_RESUME`) |
+| The radio's power button (connection `008`, "No Audio", beside our source; or `15/0C C04`, then volume 0) | Pauses the phone if it plays on our source; it plays again with the sound back (the button again, or the volume turned), only if that pause was ours (`NBT_MUTE_PAUSE=0` off, `mute_pause.hpp`). Car 2026-12-28 (F32, wireless CarPlay, music and an audiobook): pauses and plays again; Android Auto not car-tested |
 | Phone starts playing | Switches to Android Auto's source if it is not active (`NBT_PLAY_AUX`) |
 | Our source chosen in iDrive | Brings Android Auto / CarPlay to the front (`NBT_AUX_OPENS_AA`, on since 2026-12-06): `f3`'s Online Entertainment row (cars with it coded), or AUX with `media-jack` |
 
