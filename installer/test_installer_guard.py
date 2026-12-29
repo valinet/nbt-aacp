@@ -167,6 +167,14 @@ with tarfile.open(fileobj=io.BytesIO(data)) as tar:
     members = tar.getmembers()
     request = tar.extractfile(members[-1]).read()
     names = [member.name for member in members]
+    files = {name.split('/opt/hmi/data/rw/')[1]: tar.extractfile(name).read() for name in names if '/data/rw/' in name}
+direct, staged = 'Plugins/NbtAndroidAuto/', 'NbtAndroidAutoUpdate/plugin/'
+check(sorted(n for n in files if n.startswith(direct)) == sorted([direct + 'NbtAndroidAuto.manifest', direct + m.USB_LOADER]),
+      'USB: the loader iDrive has loaded is not written over, the new one goes next to it')
+check(files[direct + m.USB_LOADER] == files[staged + 'libNbtAndroidAuto.so'], 'USB: it is the same loader')
+check(b'<file>{pluginDir}/' + m.USB_LOADER.encode() + b'</file>' in files[direct + 'NbtAndroidAuto.manifest'] and
+      b'<file>{pluginDir}/libNbtAndroidAuto.so</file>' in files[staged + 'NbtAndroidAuto.manifest'],
+      'USB: the manifest names the new loader, the staged one the usual name')
 check(members[-1].name.endswith('/NbtAndroidAutoUpdate/request') and request == b'install auto\n',
       'USB auto slot: request marker install auto')
 check(any(name.endswith('/NbtAndroidAutoUpdate/slot/libNbtAndroidAutoMain.so') for name in names),

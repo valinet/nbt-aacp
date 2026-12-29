@@ -73,6 +73,7 @@ SRM_MARK = '/fs/ram3/nbt-aa-srm'                # the guard's marker of this boo
 SRM_LOG = '/dev/shmem/nbt-aa-srm-hook.log'      # the hook's fallback log, in RAM
 UPDATE_DIR = '/var/opt/hmi/data/rw/NbtAndroidAutoUpdate'   # staged package + request for the boot service
 USB_BIN = 'UPD12345.BIN'                        # BMW NBT Settings > Software update looks for UPD*.BIN
+USB_LOADER = 'libNbtAndroidAutoNew.so'          # the loader's name on the stick, see usb_bootstrap
 USB_BIN_LEGACY = ('NBT_AACP.BIN', 'NBT_AACP_SRM.BIN', 'NBT_AACP_UNINSTALL.BIN')
 SWIP_PREFIX = 'SWIP_000014AF_002_255_077.xml'
 SWIP_IDENT = '423/114'
@@ -564,6 +565,26 @@ def bootstrap_entries(manifest, srm=False):
     return [(e['target'], e['mode'], e['data']) for e in plugin]
 
 
+def usb_bootstrap(manifest):
+    """bootstrap_entries for the stick, without SRM. BMW's updater writes over the files in place, and it cannot write
+    over the loader while iDrive has it loaded ("Resource busy"). A version from before the boot service then kept its
+    own loader, which reads no request, and the stick did nothing (discussion 426). So the loader goes next to it under
+    another name, and the manifest, which iDrive only reads at its start, names that one. The staged plugin folder has
+    the usual names: they are back once the boot service has swapped it in."""
+    old, new = (b'{pluginDir}/' + name.encode('ascii') + b'<' for name in ('libNbtAndroidAuto.so', USB_LOADER))
+    entries = []
+    for target, mode, data in bootstrap_entries(manifest):
+        folder, name = posixpath.split(target)
+        if name == 'libNbtAndroidAuto.so':
+            target = folder + '/' + USB_LOADER
+        elif name == 'NbtAndroidAuto.manifest':
+            if data.count(old) != 1:
+                raise InstallError('the manifest does not name the loader as expected')
+            data = data.replace(old, new)
+        entries.append((target, mode, data))
+    return entries
+
+
 def build_swip_update(manifest, slot=None, srm=False, action='install'):
     """The SWIP tar: staged files under NbtAndroidAutoUpdate, bootstrap files, request last."""
     root_under_var = UPDATE_DIR[len('/var/'):]
@@ -577,7 +598,7 @@ def build_swip_update(manifest, slot=None, srm=False, action='install'):
             raise InstallError('Install needs slot A, B or auto.')
         for rel, mode, data in staged_entries(manifest, slot, srm):
             entries.append((root_under_var + '/' + rel, int(mode, 8), data))
-        for target, mode, data in bootstrap_entries(manifest, srm):
+        for target, mode, data in bootstrap_entries(manifest, srm) if srm else usb_bootstrap(manifest):
             if not target.startswith('/var/'):
                 raise InstallError('bootstrap target outside /var: ' + target)
             entries.append((target[len('/var/'):], int(mode, 8), data))
