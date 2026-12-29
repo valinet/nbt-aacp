@@ -445,6 +445,12 @@ setting for it. Until 2026-12-28 there were three (page 64, `decoder.volpill`, `
   Auto's wide layout at the top of the map; a 16 px track with a filled part, a thin handle and an empty part with a stop
   dot at its end. Night: light blue (168,199,250), blue-grey (62,71,89), a white handle and icon on near-black. Day
   (Material's light scheme): blue (11,87,208), pale blue (211,227,253), a near-black icon and handle on white.
+- Around Android Auto's pill (not CarPlay's) lies a soft shadow, the ambient part of Material's elevation level 2 (2 px
+  down, blur 6 px, spread 2 px, opacity 0.15): alphas 1 and 2 of 15, in the look's near-black entry (10, the panel's; in
+  the day 15, the icon's). The level's key part (1 px down, blur 2 px, opacity 0.30) is left out: it drew a dark line
+  right under the bar, harder than the shadow of Android Auto's own buttons (seen in a car, F10). The shadow reaches 4 px
+  to the sides, 2 px up and 6 px down (352x64 drawn), never into the navigation bar's columns; the pill's own pixels and
+  place do not depend on it.
 - Android Auto's day is what the session tells the phone (`day_night.h`, the same rule as `aa_video_capture.cpp` `car_night`: "Suggested
   Appearance" Always Light / Always Dark, else the headlights in Automatic), read from `color-scheme` and
   `/fs/ram3/nbt-aa-night` each time the popup comes in; night, no answer or no file is the dark look. It follows what the

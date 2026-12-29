@@ -414,29 +414,38 @@ static long long run_to(long long now, long long until)
     return until;
 }
 
-/* how many pixels of the frame's rectangle differ from the look drawn by itself at hx */
+/* Android Auto's look's bytes with its shadow around the pill, at its widest */
+enum { AA_BYTES = VAA_OUT_W * VAA_OUT_H };
+
+/* how many pixels of the frame's rectangle (the pill and its shadow) differ from the look drawn by itself at hx */
 static int aa_frame_diff(const struct vaa_geom* g, int hx, int muted, int type)
 {
-    static uint8_t ref[VAA_W * VAA_H];
+    static uint8_t ref[AA_BYTES];
     vaa_base(g, muted, type, ref);
     if (g->carplay && !muted)
         vaa_percent(g, (g_vol.level * 100 + g_vol.max / 2) / g_vol.max, ref);
     vaa_bar_at(g, hx, ref);
     int bad = 0;
-    for (int row = 0; row < g->h; ++row)
-        for (int col = 0; col < g->w; ++col) {
-            const uint8_t p = ref[row * g->w + col];
+    const int left = vaa_left(g), top = vaa_top(g);
+    for (int row = -top; row < vaa_out_h(g) - top; ++row)
+        for (int col = -left; col < vaa_out_w(g) - left; ++col) {
+            const uint8_t p = ref[vaa_at(g, col, row)];
+            if (g->x + col < 0 || g->x + col >= g_sub.fw) {   /* cut there */
+                bad += p != 0;
+                continue;
+            }
             const uint8_t f = g_sub.frame[(size_t)(g->y + row) * g_sub.fw + g->x + col];
             bad += p ? f != p : 0;
         }
     return bad;
 }
 
+/* the pill's own pixels in the entry index (its shadow, at most alpha 2, shares one: not counted) */
 static int count_index(const uint8_t* px, int n, int index)
 {
     int c = 0;
     for (int i = 0; i < n; ++i)
-        c += px[i] && (px[i] & 15) == index;
+        c += (px[i] >> 4) > 2 && (px[i] & 15) == index;
     return c;
 }
 
@@ -454,15 +463,18 @@ static void test_aa_drawn_where_expected(void)
         vol_policy(1000);
         const char* log = log_end();
         check("Android Auto's look: the volume line said as before", !strcmp(log, "volume: 14 of 40\n"));
-        check("Android Auto's look slides in from above", g_sub.vol_in && g_vol.fade == 1 && g_vol.drawn_y == VOL_Y_START &&
-                                                             g_vol.drawn_w == VAA_W && g_vol.drawn_h == VAA_H);
+        check("Android Auto's look slides in from above", g_sub.vol_in && g_vol.fade == 1 &&
+                                                             g_vol.drawn_y == VOL_Y_START - VAA_PAD_TOP &&
+                                                             g_vol.drawn_w == VAA_OUT_W && g_vol.drawn_h == VAA_OUT_H);
         run_to(1000, 1000 + VOL_IN_MS);
         check(right ? "Android Auto's look held at the top, right-hand drive" : "Android Auto's look held at the top",
-              g_vol.fade == 2 && g_vol.drawn_x == x && g.x == x && g_vol.drawn_y == VAA_TOP && g_vol.last_alpha == 15);
+              g_vol.fade == 2 && g_vol.drawn_x == x - VAA_PAD_LEFT && g.x == x &&
+                  g_vol.drawn_y == VAA_TOP - VAA_PAD_TOP && g_vol.last_alpha == 15);
         check("Android Auto's look: its pixels as nbt_volume_aa.h draws them",
               aa_frame_diff(&g, vaa_handle(&g, 14, 40), 0, 1) == 0);
-        check("Android Auto's look: clear of the frame rate box", fps_x() + FPS_W <= g.x || g.x + g.w <= fps_x() ||
-                                                                       fps_y() + FPS_H <= VAA_TOP);
+        check("Android Auto's look and its shadow: clear of the frame rate box",
+              fps_x() + FPS_W <= g_vol.drawn_x || g_vol.drawn_x + g_vol.drawn_w <= fps_x() ||
+                  fps_y() + FPS_H <= g_vol.drawn_y);
         /* a step up: the handle eases to its new column */
         put_file(VOL_FILE, "2 30 40 0 1\n");
         run_to(1300, 1700);
@@ -517,14 +529,14 @@ static void test_aa_reversal(void)
     put_file(VOL_FILE, "1 10 40 0 1\n");
     const long long leave = 1000 + VOL_IN_MS + VOL_SHOW_MS;
     run_to(1000, leave + 120);
-    check("Android Auto's look leaving", g_vol.fade == 3 && g_vol.drawn_y < VAA_TOP && g_sub.vol_in);
+    check("Android Auto's look leaving", g_vol.fade == 3 && g_vol.drawn_y < VAA_TOP - VAA_PAD_TOP && g_sub.vol_in);
     put_file(VOL_FILE, "2 11 40 0 1\n");
     g_vol.read_at = 0;
     vol_policy(leave + 140);
     check("a step while it leaves: it comes back (sliding in from where it was)",
           g_vol.fade == 1 && g_sub.vol_in && g_vol.last_alpha > 0 && g_vol.until > leave);
     run_to(leave + 140, leave + 140 + VOL_IN_MS);
-    check("and holds again at the top", g_vol.fade == 2 && g_vol.drawn_y == VAA_TOP && g_vol.last_alpha == 15);
+    check("and holds again at the top", g_vol.fade == 2 && g_vol.drawn_y == VAA_TOP - VAA_PAD_TOP && g_vol.last_alpha == 15);
 }
 
 /* mute and the call: the icon changes, muted the handle at the start (nothing filled) */
@@ -533,8 +545,8 @@ static void test_aa_mute_and_call(void)
     aa_scene(1280, 0);
     struct vaa_geom g;
     vaa_place(&g);
-    const int n = g.w * g.h;
-    static uint8_t plain[VAA_W * VAA_H], muted[VAA_W * VAA_H], call[VAA_W * VAA_H], call_muted[VAA_W * VAA_H];
+    const int n = vaa_out_w(&g) * vaa_out_h(&g);
+    static uint8_t plain[AA_BYTES], muted[AA_BYTES], call[AA_BYTES], call_muted[AA_BYTES];
     g_vol.level = 20;
     g_vol.max = 40;
     g_vol.type = 1;
@@ -560,7 +572,7 @@ static void test_aa_mute_and_call(void)
     for (int k = 1; k < 4; ++k)
         for (int row = g.icon_y; row < g.icon_y + VAA_ICON; ++row)
             for (int col = g.icon_x; col < g.icon_x + VAA_ICON; ++col)
-                icon_differs[k] += v[k][row * g.w + col] != v[k - 1][row * g.w + col];
+                icon_differs[k] += v[k][vaa_at(&g, col, row)] != v[k - 1][vaa_at(&g, col, row)];
     check("the four icons differ (speaker, crossed out, handset, crossed out)",
           icon_differs[1] > 10 && icon_differs[2] > 10 && icon_differs[3] > 10);
 }
@@ -769,17 +781,17 @@ static void test_aa_light_shape(void)
     struct vaa_geom g;
     vaa_layout(1280, 480, 110, 1280, 0, &g);
     g.light = 1;
-    static uint8_t a[VAA_W * VAA_H], b[VAA_W * VAA_H];
+    static uint8_t a[AA_BYTES], b[AA_BYTES];
     vaa_base(&g, 0, 1, a);
     vaa_bar_at(&g, vaa_travel(&g) / 2, a);
     g.light = 0;
     vaa_base(&g, 0, 1, b);
     vaa_bar_at(&g, vaa_travel(&g) / 2, b);
+    const int n = vaa_out_w(&g) * vaa_out_h(&g);
     int same_alpha = 1;
-    for (int i = 0; i < g.w * g.h; ++i)
+    for (int i = 0; i < n; ++i)
         same_alpha &= (a[i] >> 4) == (b[i] >> 4);
     check("light: the same shape (opacities) as the dark look", same_alpha);
-    const int n = g.w * g.h;
     check("light: panel, track, fill and icon all there", count_index(a, n, VAA_PANEL) > 10000 &&
                                                              count_index(a, n, VAA_TRACK) > 500 &&
                                                              count_index(a, n, VAA_ACTIVE) > 500 &&
@@ -798,7 +810,7 @@ static void test_aa_kind_flip_while_up(void)
     place_fps();
     put_file(VOL_FILE, "1 25 40 0 1\n");
     run_to(1000, 1000 + VOL_IN_MS);
-    check("before: Android Auto's look up", g_sub.vol_in && g_vol.drawn_w == VAA_W);
+    check("before: Android Auto's look up", g_sub.vol_in && g_vol.drawn_w == VAA_OUT_W);
     put_file(STATE_FILE, "state=running\nkind=carplay\n");
     log_begin();
     layout_poll();
@@ -830,7 +842,8 @@ static void test_aa_kind_flip_while_up(void)
     put_file(VOL_FILE, "3 27 40 0 1\n");
     run_to(1600, 1600 + VOL_IN_MS);
     vaa_place(&g);
-    check("the next step: Android Auto's look", g_sub.vol_in && g_vol.drawn_w == VAA_W && g_vol.drawn_x == g.x &&
+    check("the next step: Android Auto's look", g_sub.vol_in && g_vol.drawn_w == VAA_OUT_W &&
+                                                    g_vol.drawn_x == g.x - VAA_PAD_LEFT &&
                                                     aa_frame_diff(&g, vaa_handle(&g, 27, 40), 0, 1) == 0);
     g_carplay = 1;
 }
@@ -847,7 +860,7 @@ static void test_aa_moves_with_the_bar(void)
     struct vaa_geom g;
     vaa_place(&g);
     check("right-hand drive now: Android Auto's look at its new place", g_sub.vol_in && g_lay.right &&
-                                                                         g_vol.drawn_x == g.x &&
+                                                                         g_vol.drawn_x == g.x - VAA_PAD_LEFT &&
                                                                          g.x == 413 + VAA_SHIFT &&
                                                                          aa_frame_diff(&g, vaa_handle(&g, 25, 40), 0, 1) == 0);
     run_to(1300, 1300 + VOL_SHOW_MS + VOL_OUT_MS + 40);
@@ -963,17 +976,18 @@ static void test_aa_pure(void)
                                  vaa_handle(&g, 20, 40) == (int)(travel / 2.0 + 0.5));
     check("fill: none at 0, a gap before the handle", vaa_fill(&g, 0, 40) == 0 && vaa_fill_at(VAA_GAP) == 0 &&
                                                           vaa_fill(&g, 40, 40) == travel - VAA_GAP);
-    static uint8_t a[VAA_W * VAA_H], b[VAA_W * VAA_H];
-    const int n = g.w * g.h;
+    static uint8_t a[AA_BYTES], b[AA_BYTES];
+    const int n = vaa_out_w(&g) * vaa_out_h(&g);
     vaa_base(&g, 0, 1, a);
     check("base: transparent corners, an opaque panel in the middle", a[0] == 0 && a[n - 1] == 0 &&
-                                                                          a[(g.h / 2) * g.w + g.w / 2] == (VAA_SOLID | VAA_PANEL));
+                                                                          a[vaa_at(&g, g.w / 2, g.h / 2)] == (VAA_SOLID | VAA_PANEL));
     int alphas[16] = {0}, other = 0;
-    for (int i = 0; i < n; ++i)
-        ++alphas[a[i] >> 4];
+    for (int row = 0; row < g.h; ++row)   /* the pill's own pixels: the shadow is where it has none */
+        for (int col = 0; col < g.w; ++col)
+            ++alphas[vaa_pill(&g, col, row) < 3 ? 0 : a[vaa_at(&g, col, row)] >> 4];
     for (int k = 1; k < 15; ++k)
         other += k != 6 && k != 10 ? alphas[k] : 0;
-    check("base: the outer edge in the screen's opacities (a third, two thirds) only",
+    check("base: the pill's outer edge in the screen's opacities (a third, two thirds) only",
           !other && alphas[6] > 0 && alphas[10] > 0 && alphas[0] > 0);
     memcpy(b, a, (size_t)n);
     vaa_bar_at(&g, travel, a);
@@ -981,21 +995,216 @@ static void test_aa_pure(void)
     check("track: a handle past its end drawn at the end", !memcmp(a, b, (size_t)n));
     const int dot_x = g.track_x + g.track_w - VAA_END / 2, dot_y = g.track_y + g.track_h / 2;
     check("track at the maximum: the empty end and its dot still there",
-          (a[dot_y * g.w + dot_x] & 15) == VAA_ACTIVE && (a[dot_y * g.w + dot_x + 5] & 15) == VAA_TRACK);
+          (a[vaa_at(&g, dot_x, dot_y)] & 15) == VAA_ACTIVE && (a[vaa_at(&g, dot_x + 5, dot_y)] & 15) == VAA_TRACK);
     vaa_base(&g, 0, 1, b);
     vaa_bar_at(&g, 0, b);
-    check("track at 0: nothing filled before the handle", (b[dot_y * g.w + g.track_x + 1] & 15) == VAA_WHITE ||
-                                                              (b[dot_y * g.w + g.track_x + 1] & 15) == VAA_PANEL);
-    check("track at 0: the empty part from the handle on", (b[dot_y * g.w + g.track_x + 40] & 15) == VAA_TRACK);
+    check("track at 0: nothing filled before the handle", (b[vaa_at(&g, g.track_x + 1, dot_y)] & 15) == VAA_WHITE ||
+                                                              (b[vaa_at(&g, g.track_x + 1, dot_y)] & 15) == VAA_PANEL);
+    check("track at 0: the empty part from the handle on", (b[vaa_at(&g, g.track_x + 40, dot_y)] & 15) == VAA_TRACK);
     /* the narrowest: all of it still inside its own width */
     vaa_layout(400, 480, 50, 350, 0, &g);
     vaa_base(&g, 1, 2, a);
     vaa_bar_at(&g, vaa_travel(&g), a);
     check("at its minimum width: the handle stops before the track's end",
           vaa_travel(&g) > 0 && g.track_x + vaa_travel(&g) + VAA_HANDLE_W < g.track_x + g.track_w);
-    check("at its minimum width: corners transparent", a[0] == 0 && a[g.w - 1] == 0 && a[g.w * g.h - 1] == 0);
+    check("at its minimum width: corners transparent", a[0] == 0 && a[vaa_out_w(&g) - 1] == 0 &&
+                                                        a[vaa_out_w(&g) * vaa_out_h(&g) - 1] == 0);
 }
 
+/* the pill as it was drawn before the shadow, g->w x g->h bytes: the reference for its own pixels */
+static void aa_base_plain(const struct vaa_geom* g, int muted, int type, uint8_t* out)
+{
+    for (int row = 0; row < g->h; ++row)
+        for (int col = 0; col < g->w; ++col) {
+            const int c = vaa_pill(g, col, row);
+            uint8_t p = (uint8_t)(c < 3 ? 0 : c < 8 ? VAA_THIRD | VAA_PANEL : c < 14 ? VAA_TWO_THIRDS | VAA_PANEL
+                                                                                  : VAA_SOLID | VAA_PANEL);
+            const int ix = col - g->icon_x, iy = row - g->icon_y;
+            if (ix >= 0 && ix < VAA_ICON && iy >= 0 && iy < VAA_ICON) {
+                const int ic = vaa_icon(g, ix, iy, muted, type);
+                if (ic)
+                    p = vaa_edge(g, VAA_WHITE, VAA_PANEL, ic);
+            }
+            out[row * g->w + col] = p;
+        }
+}
+
+/* the drawn rectangle's alpha at the pill's pixel col, row; 0 past the rectangle, -1 where the pill itself is drawn */
+static int aa_shadow_at(const struct vaa_geom* g, const uint8_t* px, int col, int row)
+{
+    if (col < -VAA_PAD_LEFT || col >= g->w + VAA_PAD_RIGHT || row < -VAA_PAD_TOP || row >= g->h + VAA_PAD_BOTTOM)
+        return 0;
+    return vaa_pill(g, col, row) < 3 ? px[vaa_at(g, col, row)] >> 4 : -1;
+}
+
+/* the shadow has no hard line: outward from the pill, straight or diagonal, never more than one alpha from a pixel to
+ * the next (the last one to nothing too), and none above 2 */
+static int aa_shadow_soft(const struct vaa_geom* g, const uint8_t* px)
+{
+    for (int row = -VAA_PAD_TOP; row < g->h + VAA_PAD_BOTTOM; ++row)
+        for (int col = -VAA_PAD_LEFT; col < g->w + VAA_PAD_RIGHT; ++col) {
+            const int a = aa_shadow_at(g, px, col, row);
+            if (a > 2)
+                return 0;
+            for (int k = 0; a >= 0 && k < 9; ++k) {
+                const int b = aa_shadow_at(g, px, col + k % 3 - 1, row + k / 3 - 1);
+                if (b >= 0 && abs(a - b) > 1)
+                    return 0;
+            }
+        }
+    return 1;
+}
+
+/* the shadow by itself: around the pill only, in the look's near-black entry, falling downward, whole, soft */
+static void test_aa_shadow(void)
+{
+    static const int widths[3] = {VAA_W, 330, VAA_MIN_W};
+    static uint8_t px[AA_BYTES + 16], plain[VAA_W * VAA_H];
+    int laid = 1, own = 1, outside = 1, index = 1, alpha = 1, mirror = 1, down = 1, inside = 1, reach = 1, soft = 1;
+    for (int k = 0; k < 3 * 2 * 4; ++k) {
+        const int fw = widths[k % 3], light = k / 3 % 2, muted = k / 6 % 2, type = 1 + k / 12;
+        struct vaa_geom g;
+        laid &= vaa_layout(1280, 480, 200, 200 + fw, 0, &g) && g.w == fw && !g.cut_left && !g.cut_right;
+        g.light = light;
+        memset(px, 0xee, sizeof(px));
+        vaa_base(&g, muted, type, px);
+        aa_base_plain(&g, muted, type, plain);
+        const int w = vaa_out_w(&g), h = vaa_out_h(&g);
+        for (int i = w * h; i < (int)sizeof(px); ++i)
+            inside &= px[i] == 0xee;
+        int edge[4] = {0, 0, 0, 0};   /* the shadow's pixels in the first and last column and row */
+        for (int row = 0; row < h; ++row)
+            for (int col = 0; col < w; ++col) {
+                const int pc = col - VAA_PAD_LEFT, pr = row - VAA_PAD_TOP;
+                const uint8_t p = px[row * w + col],
+                              q = pc >= 0 && pc < g.w && pr >= 0 && pr < g.h ? plain[pr * g.w + pc] : 0;
+                if (q) {
+                    own &= p == q;
+                    continue;
+                }
+                if (!p)
+                    continue;
+                index &= (p & 15) == (light ? VAA_WHITE : VAA_PANEL);
+                alpha &= (p >> 4) >= 1 && (p >> 4) <= 2;
+                mirror &= p == px[row * w + w - 1 - col];
+                edge[0] += col == 0;
+                edge[1] += row == 0;
+                edge[2] += col == w - 1;
+                edge[3] += row == h - 1;
+            }
+        soft &= aa_shadow_soft(&g, px);
+        reach &= edge[0] > 0 && edge[1] > 0 && edge[2] > 0 && edge[3] > 0;
+        /* nothing cut off: one pixel past the rectangle on every side the shadow has no alpha left */
+        for (int col = -VAA_PAD_LEFT - 1; col <= g.w + VAA_PAD_RIGHT; ++col)
+            outside &= !vaa_shadow(&g, col, -VAA_PAD_TOP - 1) && !vaa_shadow(&g, col, g.h + VAA_PAD_BOTTOM);
+        for (int row = -VAA_PAD_TOP - 1; row <= g.h + VAA_PAD_BOTTOM; ++row)
+            outside &= !vaa_shadow(&g, -VAA_PAD_LEFT - 1, row) && !vaa_shadow(&g, g.w + VAA_PAD_RIGHT, row);
+        const int mid = g.w / 2;
+        for (int d = 0; d < VAA_PAD_BOTTOM; ++d) {
+            const int below = px[vaa_at(&g, mid, g.h + d)] >> 4,
+                      above = d < VAA_PAD_TOP ? px[vaa_at(&g, mid, -1 - d)] >> 4 : 0;
+            down &= below > 0 && below > above && (!d || below <= px[vaa_at(&g, mid, g.h + d - 1)] >> 4);
+        }
+        down &= px[vaa_at(&g, mid, -1)] >> 4 > 0;
+    }
+    check("shadow: the three widths laid out, nothing cut", laid);
+    check("shadow: the pill's own pixels as without it", own);
+    check("shadow: nothing written past the rectangle", inside);
+    check("shadow: in the panel's entry, in the light colours the icon's", index);
+    check("shadow: alphas 1..2", alpha);
+    check("shadow: no hard line, one alpha at most from a pixel to the next", soft);
+    check("shadow: left and right mirror images", mirror);
+    check("shadow: falls downward, weaker with the distance", down);
+    check("shadow: none cut off at the rectangle's border", outside);
+    check("shadow: reaches the rectangle's border on every side (no larger than needed)", reach);
+    check("shadow: the rectangle stays in the picture at rest", (int)VAA_PAD_TOP <= (int)VAA_TOP);
+}
+
+/* the pill's place does not move for the shadow: at every step of its life where CarPlay's is, which has none */
+static void test_aa_shadow_slide(void)
+{
+    enum { STEPS = (VOL_IN_MS + VOL_SHOW_MS + VOL_OUT_MS) / 10 + 4 };
+    static int y[2][STEPS], a[2][STEPS];
+    int same = 1, slid = 0, x_ok = 1;
+    for (int look = 0; look < 2; ++look) {
+        aa_scene(1280, 0);
+        g_carplay = look;
+        put_file(VOL_FILE, "1 14 40 0 1\n");
+        for (int k = 0; k < STEPS; ++k) {
+            vol_policy(1000 + 10 * k);
+            y[look][k] = g_sub.vol_in ? g_vol.drawn_y + (look ? 0 : VAA_PAD_TOP) : -1000;
+            a[look][k] = g_sub.vol_in ? g_vol.last_alpha : 0;
+            if (!look && g_sub.vol_in)
+                x_ok &= g_vol.drawn_x == 512 - VAA_PAD_LEFT;
+        }
+    }
+    for (int k = 0; k < STEPS; ++k) {
+        same &= y[0][k] == y[1][k] && a[0][k] == a[1][k];
+        slid += y[0][k] != VAA_TOP && y[0][k] != -1000;
+    }
+    check("shadow: the pill's place and fade at every step as CarPlay's", same && slid > 20 && x_ok);
+    g_carplay = 1;
+}
+
+/* only the columns lo..hi have pixels, and the pill's are all there */
+static int aa_only_in(int lo, int hi)
+{
+    for (int row = 0; row < g_sub.fh; ++row)
+        for (int col = 0; col < g_sub.fw; ++col)
+            if (g_sub.frame[(size_t)row * g_sub.fw + col] && (col < lo || col >= hi))
+                return 0;
+    struct vaa_geom g;
+    vaa_place(&g);
+    return g_sub.vol_in && g.x >= lo && g.x + g.w <= hi && aa_frame_diff(&g, vaa_handle(&g, 25, 40), 0, 1) == 0;
+}
+
+/* CarPlay's look has no shadow: the pill's rectangle, every pixel as before it */
+static void test_carplay_no_shadow(void)
+{
+    static uint8_t px[VAA_W * VAA_H + 16], plain[VAA_W * VAA_H];
+    int same = 1, inside = 1;
+    for (int k = 0; k < 2 * 2; ++k) {
+        struct vaa_geom g;
+        vaa_layout(1280, 480, CP_NAVBAR_W, 1280, 1, &g);
+        g.waves = 2;
+        vaa_cut(&g, g.x, g.x + g.w);
+        memset(px, 0xee, sizeof(px));
+        vaa_base(&g, k & 1, 1 + (k >> 1), px);
+        aa_base_plain(&g, k & 1, 1 + (k >> 1), plain);
+        same &= vaa_out_w(&g) == VAA_W && vaa_out_h(&g) == VAA_H && !g.cut_left && !g.cut_right &&
+                !memcmp(px, plain, sizeof(plain));
+        for (int i = VAA_W * VAA_H; i < (int)sizeof(px); ++i)
+            inside &= px[i] == 0xee;
+    }
+    check("CarPlay's look: no shadow, the pill's rectangle", same && inside);
+}
+
+/* the shadow stays out of the navigation bar's columns; the base follows a cut that changes with the width the same */
+static void test_aa_shadow_beside_the_bar(void)
+{
+    static const int room[5] = {VAA_W, VAA_W + 2, VAA_W + 2 * VAA_SHIFT + 20, VAA_MIN_W, VAA_W};
+    int in = 1, cut = 1;
+    for (int right = 0; right < 2; ++right)
+        for (int k = 0; k < 5; ++k) {
+            const int fw = AA_NAVBAR_W + room[k], lo = right ? 0 : AA_NAVBAR_W, hi = right ? room[k] : fw;
+            aa_scene(fw, right);
+            put_file(VOL_FILE, "1 25 40 0 1\n");
+            run_to(1000, 1000 + VOL_IN_MS);
+            in &= aa_only_in(lo, hi);
+            /* toward the bar: whole only where the look has room to shift; the pill at its place */
+            const int c = g_vol_px[(VAA_PAD_TOP + VAA_H / 2) * g_vol.drawn_w + (right ? g_vol.drawn_w - 1 : 0)];
+            cut &= k == 2 ? c != 0 : c == 0;
+        }
+    check("shadow: never in the navigation bar's columns nor out of the picture", in);
+    check("shadow: cut only where there is no room beside the bar, drawn anew when that changes", cut);
+
+    /* too little room for the pill: nothing at all */
+    aa_scene(AA_NAVBAR_W + VAA_MIN_W - 1, 0);
+    put_file(VOL_FILE, "1 25 40 0 1\n");
+    run_to(1000, 1000 + VOL_IN_MS);
+    check("shadow: none without the pill", g_vol.drawn_w == 0 && g_vol.drawn_h == 0 && frame_matches_layers(0, 0, 0));
+    g_carplay = 1;
+}
 int main(void)
 {
     snprintf(g_root, sizeof(g_root), "/tmp/test_volume_XXXXXX");
@@ -1018,7 +1227,11 @@ int main(void)
     test_aa_kind_flip_while_up();
     test_aa_moves_with_the_bar();
     test_aa_pure();
+    test_aa_shadow();
+    test_aa_shadow_slide();
+    test_aa_shadow_beside_the_bar();
     test_carplay();
+    test_carplay_no_shadow();
     printf("%d checks, %d failed\n", g_n, g_bad);
     root_remove();
     return g_bad != 0;

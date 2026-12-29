@@ -1651,11 +1651,12 @@ static void box_take(void)
  * on screen). */
 #define VOL_FILE "/fs/ram3/nbt-aa-volume"
 enum { VOL_POLL_MS = 50, VOL_SHOW_MS = 1800, VOL_IN_MS = 180, VOL_OUT_MS = 220, VOL_Y_START = -24, VOL_Y_END = -18 };
-static uint8_t g_vol_faded[VAA_W * VAA_H];
-static uint8_t g_vol_px[VAA_W * VAA_H];
+static uint8_t g_vol_faded[VAA_OUT_W * VAA_OUT_H];
+static uint8_t g_vol_px[VAA_OUT_W * VAA_OUT_H];
 
 /* its place now: at the top, centred in the columns beside the phone's navigation bar, VAA_W wide (narrower where they
- * leave less room); 0, and g all 0, when they leave too little (the popup then drawn nowhere, an empty rectangle) */
+ * leave less room); 0, and g all 0, when they leave too little (the popup then drawn nowhere, an empty rectangle). The
+ * shadow around Android Auto's stays in those columns too (vaa_cut) */
 static int vaa_place(struct vaa_geom* g)
 {
     const int lo = g_lay.right ? 0 : g_lay.bar, hi = g_lay.right ? g_sub.fw - g_lay.bar : g_sub.fw;
@@ -1666,6 +1667,7 @@ static int vaa_place(struct vaa_geom* g)
     const int x = g->x + (g_lay.right ? shift : -shift);
     g->x = x < first ? first : x > last ? last : x;
     g->light = g_vol_day;
+    vaa_cut(g, lo, hi);
     return 1;
 }
 
@@ -1676,10 +1678,11 @@ static int vol_target(void)
     return !g_vol.muted && vaa_place(&g) ? vaa_handle(&g, g_vol.level, g_vol.max) : 0;
 }
 
-/* the popup as it is now into g_vol_px: the pill and its icon only when they changed, then the track */
+/* the popup as it is now into g_vol_px (rows of vaa_out_w): the pill, its icon and shadow only when they changed, then
+ * the track */
 static void vol_draw(void)
 {
-    static uint8_t base[VAA_W * VAA_H];
+    static uint8_t base[VAA_OUT_W * VAA_OUT_H];
     static struct {
         struct vaa_geom g;
         int muted, type;
@@ -1691,7 +1694,7 @@ static void vol_draw(void)
     if (memcmp(&was, &is, sizeof(is)) != 0)
         vaa_base(&is.g, is.muted, is.type, base);
     was = is;
-    memcpy(g_vol_px, base, (size_t)is.g.w * is.g.h);
+    memcpy(g_vol_px, base, (size_t)vaa_out_w(&is.g) * vaa_out_h(&is.g));
     if (g_carplay && !g_vol.muted && g_vol.max > 0)
         vaa_percent(&is.g, (g_vol.level * 100 + g_vol.max / 2) / g_vol.max, g_vol_px);
     vaa_bar_at(&is.g, g_vol.disp_fill >> 4, g_vol_px);
@@ -1830,6 +1833,12 @@ static void vol_put_rect(int x, int y, int w, int h, const uint8_t* src, int alp
     g_sub.vol_in = 1;
 }
 
+/* g_vol_px into the frame, the pill's top at y: with the shadow's reach around it in Android Auto's look */
+static void vol_put(const struct vaa_geom* g, int y, int alpha15)
+{
+    vol_put_rect(g->x - vaa_left(g), y - vaa_top(g), vaa_out_w(g), vaa_out_h(g), g_vol_px, alpha15);
+}
+
 /* the stability notice over whatever was just drawn where they overlap (the volume popup stays under it); its
  * transparent pixels (look 0's rounded corners) leave what is under them */
 static void notice_on_top(void)
@@ -1948,8 +1957,9 @@ static void vol_policy(long long now)
     }
     struct vaa_geom g;
     vaa_place(&g);
-    if (dirty || !g_sub.vol_in || y != g_vol.drawn_y || g.x != g_vol.drawn_x || alpha15 != g_vol.last_alpha) {
-        vol_put_rect(g.x, y, g.w, g.h, g_vol_px, alpha15);
+    if (dirty || !g_sub.vol_in || y - vaa_top(&g) != g_vol.drawn_y || g.x - vaa_left(&g) != g_vol.drawn_x ||
+        alpha15 != g_vol.last_alpha) {
+        vol_put(&g, y, alpha15);
         if (g_notice_started)
             notice_on_top();
     }
@@ -2133,7 +2143,7 @@ static void layout_poll(void)
     if (vol_in) {   /* drawn again at its new place's width (it may be narrower there) */
         g_vol.fade = 2;
         vol_draw();
-        vol_put_rect(g.x, g.y, g.w, g.h, g_vol_px, 15);
+        vol_put(&g, g.y, 15);
     }
     if (fps_in)
         sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);

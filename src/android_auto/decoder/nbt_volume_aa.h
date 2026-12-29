@@ -13,6 +13,13 @@
  * CarPlay, after iOS's volume bar: the pill is the bar, white up to the level with the speaker in the dark on it, the rest
  * two thirds opaque; the speaker's waves by the level (vaa_waves), the level in percent at the other end (vaa_percent).
  *
+ * Around Android Auto's pill a soft shadow (vaa_shadow), the ambient part of Material's elevation level 2: 2 px down,
+ * blur 6, spread 2, opacity 0.15, alphas 1 and 2, only where the pill itself is transparent. Without the level's key part
+ * (1 px down, blur 2, opacity 0.30): that one is a dark line right under the pill, harder than the shadow of Android
+ * Auto's own buttons. No entry is free for it: it takes the look's near-black one, the panel's (light: the icon's). The
+ * drawn rectangle is the pill's with the shadow's reach around it (VAA_PAD_*, VAA_OUT_W x VAA_OUT_H); CarPlay's has no
+ * shadow and is the pill's.
+ *
  * Flat colours in palette entries 10..15 (nbt_decoder.c VOL_DARK..VOL_PALE), one set per phone and Android Auto's per day
  * or night (vaa_rgb), in the palette only while the popup is in the picture. The pill's outer edge is soft in the screen's
  * opacities (a third, two thirds, opaque); edges inside it take the nearest of the two colours that meet and, over the
@@ -23,6 +30,7 @@
  */
 #pragma once
 
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -40,16 +48,21 @@ enum { VAA_ICON_X = 18, VAA_ICON = 24, VAA_TRACK_X = 56, VAA_TRACK_RIGHT = 24, V
 /* the handle 4 x 28 (corners 2 px), the gaps beside it, the parts' inner corners, the stop dot's radius, the empty
  * part's end that the handle never reaches (the dot at its middle) */
 enum { VAA_HANDLE_W = 4, VAA_HANDLE_H = 28, VAA_GAP = 4, VAA_INNER_R = 2, VAA_DOT_R = 2, VAA_END = VAA_TRACK_H };
+/* the shadow's reach around the pill (more below than above: it falls downward), and the drawn rectangle at its largest */
+enum { VAA_PAD_LEFT = 4, VAA_PAD_TOP = 2, VAA_PAD_RIGHT = 4, VAA_PAD_BOTTOM = 6 };
+enum { VAA_OUT_W = VAA_PAD_LEFT + VAA_W + VAA_PAD_RIGHT, VAA_OUT_H = VAA_PAD_TOP + VAA_H + VAA_PAD_BOTTOM };
 /* the opacities the screen has (alpha << 4): a third, two thirds, opaque */
 enum { VAA_THIRD = 6 << 4, VAA_TWO_THIRDS = 10 << 4, VAA_SOLID = 15 << 4 };
 
-/* where it goes: x, y, w, h in the frame; the rest in the pill; carplay: Apple's look; light: in the light colours,
- * waves: of the speaker in Apple's look (both 0 from vaa_layout, the caller's to set) */
+/* where it goes: x, y, w, h the pill in the frame; the rest in the pill; carplay: Apple's look; light: in the light
+ * colours, waves: of the speaker in Apple's look (both 0 from vaa_layout, the caller's to set); cut_left, cut_right: the
+ * drawn rectangle's outer columns without shadow (0 from vaa_layout, vaa_cut sets them) */
 struct vaa_geom {
     int x, y, w, h;
     int track_x, track_y, track_w, track_h;
     int icon_x, icon_y;
     int carplay, light, waves;
+    int cut_left, cut_right;
 };
 
 /* the pill in a fw x fh frame, centred in the columns lo..hi (clear of the phone's navigation bar: the caller's),
@@ -76,6 +89,34 @@ static inline int vaa_layout(int fw, int fh, int lo, int hi, int carplay, struct
     g->icon_x = VAA_ICON_X;
     g->icon_y = (VAA_H - VAA_ICON) / 2;
     return 1;
+}
+
+/* the drawn rectangle: the pill and in Android Auto's look the shadow's reach around it, its corner vaa_left, vaa_top
+ * before the pill's; nothing where the pill has no place. CarPlay's is the pill's, g->w x g->h from its corner (vaa_bar_at
+ * and vaa_percent count on it) */
+static inline int vaa_left(const struct vaa_geom* g) { return g->carplay ? 0 : VAA_PAD_LEFT; }
+static inline int vaa_top(const struct vaa_geom* g) { return g->carplay ? 0 : VAA_PAD_TOP; }
+static inline int vaa_out_w(const struct vaa_geom* g)
+{
+    return g->w > 0 ? g->w + (g->carplay ? 0 : VAA_PAD_LEFT + VAA_PAD_RIGHT) : 0;
+}
+static inline int vaa_out_h(const struct vaa_geom* g)
+{
+    return g->w > 0 ? g->h + (g->carplay ? 0 : VAA_PAD_TOP + VAA_PAD_BOTTOM) : 0;
+}
+
+/* the pill's pixel col, row in that rectangle's bytes */
+static inline int vaa_at(const struct vaa_geom* g, int col, int row)
+{
+    return (row + vaa_top(g)) * vaa_out_w(g) + col + vaa_left(g);
+}
+
+/* the shadow kept in the frame's columns lo..hi (out of the phone's navigation bar), for the pill where g has it now */
+static inline void vaa_cut(struct vaa_geom* g, int lo, int hi)
+{
+    const int left = lo - (g->x - vaa_left(g)), right = g->x - vaa_left(g) + vaa_out_w(g) - hi;
+    g->cut_left = left < 0 ? 0 : left > VAA_PAD_LEFT ? VAA_PAD_LEFT : left;
+    g->cut_right = right < 0 ? 0 : right > VAA_PAD_RIGHT ? VAA_PAD_RIGHT : right;
 }
 
 /* the handle's farthest column in the track: VAA_END, a gap and the handle short of the track's end; Apple's look, the
@@ -253,12 +294,40 @@ static inline int vaa_pill(const struct vaa_geom* g, int col, int row)
     return vaa_cover(col, row, 0, 0, g->w, g->h, g->h / 2.0);
 }
 
-/* the popup without its track, g->w x g->h bytes (alpha << 4 | index; 0 transparent), every pixel drawn: the pill
- * (its outer edge in the screen's opacities), the icon */
+/* the normal distribution's upper tail (of 65536) at z / 256, straight lines between its values every 1/4 */
+static inline int vaa_tail(int z)
+{
+    static const int q[] = {32768, 26299, 20220, 14852, 10398, 6924, 4378, 2625, 1491, 801, 407, 195, 88, 0};
+    const int a = z < 0 ? -z : z, k = a >> 6;
+    const int t = k >= (int)(sizeof(q) / sizeof(q[0])) - 1 ? 0 : q[k] - (q[k] - q[k + 1]) * (a & 63) / 64;
+    return z < 0 ? 65536 - t : t;
+}
+
+/* the distance (1/256 px, negative inside) of the middle of the pixel col, row from the pill's outline moved down px */
+static inline int vaa_dist(const struct vaa_geom* g, int col, int row, int down)
+{
+    const int x = 2 * col + 1, y = 2 * row + 1, r = g->h;   /* in half px */
+    const int dx = x < r ? r - x : x > 2 * g->w - r ? x - (2 * g->w - r) : 0, dy = y - (g->h + 2 * down);
+    return (int)(sqrt((double)(dx * dx + dy * dy)) * 128 + 0.5) - 128 * r;
+}
+
+/* the shadow's alpha (0..15) at the pixel col, row of the pill (also outside it): the ambient part of Material's
+ * elevation level 2, a blur of sigma = half its radius. Whole numbers after the one square root, so every compiler draws
+ * the same */
+static inline int vaa_shadow(const struct vaa_geom* g, int col, int row)
+{
+    const int ambient = vaa_tail((vaa_dist(g, col, row, 2) - 2 * 256) / 3) * 15 / 100;
+    return (ambient * 15 + 32768) >> 16;
+}
+
+/* the popup without its track, vaa_out_w x vaa_out_h bytes (alpha << 4 | index; 0 transparent), every pixel drawn: the
+ * pill (its outer edge in the screen's opacities), the icon, in Android Auto's look the shadow where the pill is
+ * transparent */
 static inline void vaa_base(const struct vaa_geom* g, int muted, int type, uint8_t* out)
 {
-    for (int row = 0; row < g->h; ++row)
-        for (int col = 0; col < g->w; ++col) {
+    const int right = vaa_out_w(g) - vaa_left(g), bottom = vaa_out_h(g) - vaa_top(g);
+    for (int row = -vaa_top(g); row < bottom; ++row)
+        for (int col = -vaa_left(g); col < right; ++col) {
             const int c = vaa_pill(g, col, row);
             uint8_t p = (uint8_t)(c < 3 ? 0 : c < 8 ? VAA_THIRD | VAA_PANEL : c < 14 ? VAA_TWO_THIRDS | VAA_PANEL
                                                                                   : VAA_SOLID | VAA_PANEL);
@@ -268,7 +337,11 @@ static inline void vaa_base(const struct vaa_geom* g, int muted, int type, uint8
                 if (ic)
                     p = vaa_edge(g, VAA_WHITE, VAA_PANEL, ic);
             }
-            out[row * g->w + col] = p;
+            if (!p && !g->carplay && col >= g->cut_left - vaa_left(g) && col < right - g->cut_right) {
+                const int a = vaa_shadow(g, col, row);
+                p = (uint8_t)(a ? a << 4 | (g->light ? VAA_WHITE : VAA_PANEL) : 0);
+            }
+            out[vaa_at(g, col, row)] = p;
         }
 }
 
@@ -291,6 +364,8 @@ static inline void vaa_bar_at(const struct vaa_geom* g, int hx, uint8_t* out)
         return;
     }
     const int hy = (g->h - VAA_HANDLE_H) / 2;
+    const int stride = vaa_out_w(g);
+    uint8_t* const pill = out + vaa_at(g, 0, 0);
     const double dx = tx + tw - VAA_END / 2.0 - VAA_DOT_R, dy = ty + th / 2.0 - VAA_DOT_R;   /* the dot's box */
     for (int row = hy; row < hy + VAA_HANDLE_H; ++row)
         for (int col = g->track_x; col < g->track_x + g->track_w; ++col) {
@@ -311,7 +386,7 @@ static inline void vaa_bar_at(const struct vaa_geom* g, int hx, uint8_t* out)
                         ca += vaa_in(x, y, tx, ty, fill, th, VAA_INNER_R);
                         ce += vaa_in(x, y, tx + rest, ty, tw - rest, th, VAA_INNER_R);
                     }
-            uint8_t* const d = out + row * g->w + col;
+            uint8_t* const d = pill + row * stride + col;
             if (ch)
                 *d = vaa_edge(g, VAA_WHITE, VAA_PANEL, ch);
             else if (ca)
