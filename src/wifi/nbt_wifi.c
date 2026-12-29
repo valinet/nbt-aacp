@@ -459,11 +459,10 @@ static void ap_event(void* ctx, int ev, const unsigned char mac[6], unsigned arg
         pthread_mutex_unlock(&g_link_m);
         if (g_rtw88)
             rtw88_nbt_sta(&g_ap.sta, 0);
+        else if (!g_sc.gone && g_r92eu)
+            rtwn_r92eu_media_status(&g_sc, 2, 0);
         else if (!g_sc.gone)
-            if (g_r92eu)
-                rtwn_r92eu_media_status(&g_sc, 2, 0);
-            else
-                rtwn_r21au_media_status(&g_sc, 2, 0);   /* rtwn_node_free() */
+            rtwn_r21au_media_status(&g_sc, 2, 0);   /* rtwn_node_free() */
         memcpy(b, mac, 6);
         b[6] = (unsigned char)(arg >> 8);
         b[7] = (unsigned char)arg;
