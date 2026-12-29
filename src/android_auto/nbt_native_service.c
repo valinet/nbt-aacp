@@ -356,7 +356,8 @@ static void keep_wireless(unsigned session)
 #define USB_VENDOR_LINUX 0x1d6b /* the board's USB gadget 1d6b:0104 */
 #define BRIDGE_PRODUCT 0x0104
 /* Local wireless mode (2026-12-14, docs/WIRELESS-LOCAL-WIFI.md): a USB Wi-Fi stick, TP-Link 2357:011e / 2357:011f /
- * 2357:0120 (RTL8821AU) or 2357:012d / 2357:012e (RTL8812BU), nbt_wifi's WUSB_IDS (test_usb_sticks_host.c: the same list).
+ * 2357:0120 (RTL8821AU), 2357:012d / 2357:012e (RTL8812BU), 2357:0109 (RTL8192EU), or Mercusys 2c4e:010a (RTL8812BU),
+ * nbt_wifi's WUSB_IDS (test_usb_sticks_host.c: the same list).
  * Never a phone candidate (no AOA switch tried on it); with nbt_wifi in the runtime directory it makes the access
  * point for wireless CarPlay when no phone and no board are plugged in. Precedence: an iPhone or Android phone on USB,
  * then the bridge board, then the stick. */
@@ -366,6 +367,7 @@ static void keep_wireless(unsigned session)
 #define WIFI_STICK_T3U_NANO 0x012e
 #define WIFI_STICK_T2U_V3 0x011f
 #define WIFI_STICK_T2U_PLUS 0x0120
+#define WIFI_STICK_PRODUCT4 0x0109 /* TL-WN823N v2/v3 (RTL8192EU) */
 #define USB_VENDOR_MERCUSYS 0x2c4e
 #define WIFI_STICK_PRODUCT3 0x010a /* Mercusys MA30N (RTL8812BU) */
 static int g_stick_present; /* find_phone saw the stick */
@@ -653,7 +655,7 @@ again:
         char id[NBT_USB_ID_MAX + 1] = "";
         if ((u->v == USB_VENDOR_TPLINK && (u->p == WIFI_STICK_PRODUCT || u->p == WIFI_STICK_PRODUCT2 ||
                                          u->p == WIFI_STICK_T3U_NANO || u->p == WIFI_STICK_T2U_V3 ||
-                                         u->p == WIFI_STICK_T2U_PLUS)) ||
+                                         u->p == WIFI_STICK_T2U_PLUS || u->p == WIFI_STICK_PRODUCT4)) ||
             (u->v == USB_VENDOR_MERCUSYS && u->p == WIFI_STICK_PRODUCT3)) {
             g_stick_present = 1;
             continue;
@@ -1698,10 +1700,11 @@ int main(int argc, char** argv)
     g_local_wifi = g_carplay && access("nbt_wifi", X_OK) == 0 && access("nbt_iapgate", X_OK) == 0 &&
                    access("nbt_btlink", X_OK) == 0;
     if (g_local_wifi)
-        printf("[native] local wireless mode: while a phone is ticked for wireless, a USB Wi-Fi stick %04x:%04x, %04x, %04x "
-               "%04x or %04x, else the head unit's own Wi-Fi module, starts nbt_wifi (when no phone of ours and no board are "
-               "plugged in)\n", USB_VENDOR_TPLINK, WIFI_STICK_PRODUCT, WIFI_STICK_T2U_V3, WIFI_STICK_T2U_PLUS,
-               WIFI_STICK_PRODUCT2, WIFI_STICK_T3U_NANO);
+        printf("[native] local wireless mode: while a phone is ticked for wireless, a USB Wi-Fi stick %04x:%04x, %04x, %04x, "
+               "%04x, %04x or %04x, or Mercusys %04x:%04x, else the head unit's own Wi-Fi module, starts nbt_wifi (when no "
+               "phone of ours and no board are plugged in)\n", USB_VENDOR_TPLINK, WIFI_STICK_PRODUCT, WIFI_STICK_T2U_V3,
+               WIFI_STICK_T2U_PLUS, WIFI_STICK_PRODUCT2, WIFI_STICK_T3U_NANO, WIFI_STICK_PRODUCT4, USB_VENDOR_MERCUSYS,
+               WIFI_STICK_PRODUCT3);
     unlink(WIFI_SOCKET);
     unlink(NBT_AA_PHONE);
 

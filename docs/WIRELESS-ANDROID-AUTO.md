@@ -54,6 +54,9 @@ takes any phone's certificate), so do not set a simple one.
 
 What happened over Bluetooth is in `btlink.log`, the session in `capture-N.log`.
 
+The TL-WN823N v2/v3 (`2357:0109`, RTL8192EU) is 2.4 GHz-only and uses channel 6 when configured for channel 36 or
+`auto`. Its QNX build and hardware test are still pending; see [the adapter support section](WIRELESS-LOCAL-WIFI.md#what-it-needs).
+
 ---
 
 ## 5. Car-Tested Results (BMW F11 NBT + Mercusys MA30N)

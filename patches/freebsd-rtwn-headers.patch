@@ -408,3 +408,142 @@ diff --git a/sys/dev/rtwn/rtl8192c/usb/r92cu_reg.h b/sys/dev/rtwn/rtl8192c/usb/r
  
  /*
   * MAC registers.
+diff --git a/sys/dev/rtwn/rtl8192e/r92e.h b/sys/dev/rtwn/rtl8192e/r92e.h
+--- a/sys/dev/rtwn/rtl8192e/r92e.h
++++ b/sys/dev/rtwn/rtl8192e/r92e.h
+@@ -23,6 +23,8 @@
+  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+  * SUCH DAMAGE.
+  */
++
++/* nbt_wifi: only the constants kept; the function prototypes removed. */
+ 
+ #ifndef RTL8192E_H
+ #define RTL8192E_H
+@@ -41,40 +43,4 @@
+ /*
+  * Function declarations.
+  */
+-/* r92e_attach.c */
+-void	r92e_detach_private(struct rtwn_softc *);
+-
+-/* r92e_chan.c */
+-void	r92e_set_chan(struct rtwn_softc *, struct ieee80211_channel *);
+-int	r92e_set_tx_power(struct rtwn_softc *sc, struct ieee80211vap *vap);
+-
+-/* r92e_fw.c */
+-#ifndef RTWN_WITHOUT_UCODE
+-void	r92e_fw_reset(struct rtwn_softc *, int);
+-void	r92e_set_media_status(struct rtwn_softc *, int);
+-int	r92e_set_pwrmode(struct rtwn_softc *, struct ieee80211vap *, int);
+-#endif
+-
+-/* r92e_init.c */
+-int	r92e_llt_init(struct rtwn_softc *);
+-void	r92e_init_bb(struct rtwn_softc *);
+-void	r92e_init_rf(struct rtwn_softc *);
+-int	r92e_power_on(struct rtwn_softc *);
+-void	r92e_power_off(struct rtwn_softc *);
+-
+-/* r92e_led.c */
+-void	r92e_set_led(struct rtwn_softc *, int, int);
+-
+-/* r92e_rf.c */
+-uint32_t	r92e_rf_read(struct rtwn_softc *, int, uint8_t);
+-void		r92e_rf_write(struct rtwn_softc *, int, uint8_t, uint32_t);
+-
+-/* r92e_rom.c */
+-void	r92e_parse_rom_common(struct rtwn_softc *, uint8_t *);
+-void	r92e_parse_rom(struct rtwn_softc *, uint8_t *);
+-
+-/* r92e_rx.c */
+-void	r92e_handle_c2h_report(struct rtwn_softc *, uint8_t *, int);
+-int8_t	r92e_get_rssi_cck(struct rtwn_softc *, void *);
+-
+ #endif	/* RTL8192E_H */
+diff --git a/sys/dev/rtwn/rtl8192e/r92e_reg.h b/sys/dev/rtwn/rtl8192e/r92e_reg.h
+--- a/sys/dev/rtwn/rtl8192e/r92e_reg.h
++++ b/sys/dev/rtwn/rtl8192e/r92e_reg.h
+@@ -27,8 +27,8 @@
+ #ifndef R92E_REG_H
+ #define R92E_REG_H
+ 
+-#include <dev/rtwn/rtl8188e/r88e_reg.h>
+-#include <dev/rtwn/rtl8812a/r12a_reg.h>
++#include "r88e_reg.h"
++#include "r12a_reg.h"
+ 
+ /*
+  * MAC registers.
+diff --git a/sys/dev/rtwn/rtl8192e/r92e_rom_defs.h b/sys/dev/rtwn/rtl8192e/r92e_rom_defs.h
+--- a/sys/dev/rtwn/rtl8192e/r92e_rom_defs.h
++++ b/sys/dev/rtwn/rtl8192e/r92e_rom_defs.h
+@@ -27,7 +27,7 @@
+ #ifndef R92E_ROM_DEFS_H
+ #define R92E_ROM_DEFS_H
+ 
+-#include <dev/rtwn/rtl8192c/r92c_rom_defs.h>
++#include "r92c_rom_defs.h"
+ 
+ #define R92E_GROUP_2G		6
+ 
+diff --git a/sys/dev/rtwn/rtl8192e/r92e_rom_image.h b/sys/dev/rtwn/rtl8192e/r92e_rom_image.h
+--- a/sys/dev/rtwn/rtl8192e/r92e_rom_image.h
++++ b/sys/dev/rtwn/rtl8192e/r92e_rom_image.h
+@@ -17,7 +17,7 @@
+ #ifndef R92E_ROM_IMAGE_H
+ #define R92E_ROM_IMAGE_H
+ 
+-#include <dev/rtwn/rtl8192e/r92e_rom_defs.h>
++#include "r92e_rom_defs.h"
+ 
+ #define	R92E_DEF_TX_PWR_2G		0x2d
+ #define	R92E_DEF_TX_PWR_HT20_DIFF	0x02
+diff --git a/sys/dev/rtwn/rtl8192e/r92e_var.h b/sys/dev/rtwn/rtl8192e/r92e_var.h
+--- a/sys/dev/rtwn/rtl8192e/r92e_var.h
++++ b/sys/dev/rtwn/rtl8192e/r92e_var.h
+@@ -27,7 +27,7 @@
+ #ifndef R92E_VAR_H
+ #define R92E_VAR_H
+ 
+-#include <dev/rtwn/rtl8192e/r92e_rom_defs.h>
++#include "r92e_rom_defs.h"
+ 
+ struct r92e_softc {
+ 	uint8_t	chip;
+diff --git a/sys/dev/rtwn/rtl8192e/usb/r92eu.h b/sys/dev/rtwn/rtl8192e/usb/r92eu.h
+--- a/sys/dev/rtwn/rtl8192e/usb/r92eu.h
++++ b/sys/dev/rtwn/rtl8192e/usb/r92eu.h
+@@ -27,14 +27,9 @@
+ #ifndef RTL8192EU_H
+ #define RTL8192EU_H
+ 
+-#include <dev/rtwn/rtl8812a/r12a.h>
+-#include <dev/rtwn/rtl8192e/r92e.h>
++#include "r12a.h"
++#include "r92e.h"
+ 
+-/*
+- * Function declarations.
+- */
+-/* r92eu_init.c */
+-void	r92eu_init_rx_agg(struct rtwn_softc *);
+-void	r92eu_post_init(struct rtwn_softc *);
++/* nbt_wifi: function prototypes removed. */
+ 
+ #endif	/* RTL8192EU_H */
+diff --git a/sys/dev/rtwn/rtl8192e/usb/r92eu_reg.h b/sys/dev/rtwn/rtl8192e/usb/r92eu_reg.h
+--- a/sys/dev/rtwn/rtl8192e/usb/r92eu_reg.h
++++ b/sys/dev/rtwn/rtl8192e/usb/r92eu_reg.h
+@@ -27,8 +27,8 @@
+ #ifndef R92EU_REG_H
+ #define R92EU_REG_H
+ 
+-#include <dev/rtwn/rtl8188e/usb/r88eu_reg.h>
+-#include <dev/rtwn/rtl8192e/r92e_reg.h>
+-#include <dev/rtwn/rtl8812a/r12a_reg.h>
++#include "r88eu_reg.h"
++#include "r92e_reg.h"
++#include "r12a_reg.h"
+ 
+ #endif	/* R92EU_REG_H */
