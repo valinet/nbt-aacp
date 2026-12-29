@@ -35,7 +35,7 @@ other (`WUSB_IDS` in `nbt_wifi.c`):
 | 2357:012d | TP-Link Archer T3U AC1300 | RTL8812BU | Linux's rtw88 (GPL-2.0 OR BSD-3-Clause), 40 MHz, two streams | CarPlay, F10 (2026-12-18, 2026-12-22) |
 | 2357:012e | TP-Link Archer T3U Nano | RTL8812BU | the same | CarPlay, X5 F15 |
 | 2c4e:010a | Mercusys MA30N AC1300 Nano | RTL8812BU | the same | Android Auto, F11 |
-| 2357:0109 | TP-Link TL-WN823N v2/v3 | RTL8192EU | the RTL8192EU part of FreeBSD's rtwn(4), ported (`src/wifi/rtwn/`), 2.4 GHz | experimental (QNX build and car test pending) |
+| 2357:0109 | TP-Link TL-WN823N v2/v3 | RTL8192EU | the RTL8192EU part of FreeBSD's rtwn(4), ported (`src/wifi/rtwn/`), 2.4 GHz | CarPlay, F10 LCI (2014, `NBT_M15392A`, iPhone 15 Pro) |
 
 rtw88 is compiled unchanged; the build downloads its files from the kernel, as rtwn's headers from FreeBSD, at a pinned
 commit (`scripts/wifi_deps.py`). `src/wifi/rtw88/` gives it what it takes from the kernel and mac80211 (`kcompat.h`) and
@@ -43,9 +43,9 @@ drives it the way mac80211 does for an access point (`rtw88_glue.c`). Its regist
 ([Tests](#tests)). Protected frames come up from the chip with no keys in it and are decrypted in software, as with the
 T2U. All three chip families need Realtek's firmware ([Firmware](#firmware)).
 
-**The TP-Link TL-WN823N v2/v3 (USB ID 2357:0109, RTL8192EU) is experimental.** It uses the FreeBSD rtwn(4) port
-(`src/wifi/rtwn/`), is limited to 2.4 GHz, and selects channel 6 when configured for channel 36 or `auto`. Its QNX build
-and car test are pending.
+**The TP-Link TL-WN823N v2/v3 (USB ID 2357:0109, RTL8192EU)** uses the FreeBSD rtwn(4) port (`src/wifi/rtwn/`), is
+limited to 2.4 GHz, and selects channel 6 when configured for channel 36 or `auto`. Wireless CarPlay was tested on a
+2014 BMW F10 LCI (`NBT_M15392A`, iPhone 15 Pro, iOS 27.2.1); Wireless Android Auto has not been tested on it yet.
 
 The T3U on an F10 (2026-12-22, channel 36, iPhone): started 0.5 s after `nbt_wifi`, access point up 6 s after the phone was
 ticked, CarPlay's picture 20 s later. In 16 minutes about 246,000 frames came in, 1 in 1000 never did, and none failed its
