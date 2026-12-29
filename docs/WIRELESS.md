@@ -73,7 +73,7 @@ together: the one that comes first is used.
 
 Good to know:
 - A phone on a cable always goes first: with a USB hub you can plug one in and it takes over.
-- The network is called `BMW` and five characters, like the car's Bluetooth name. It has no internet: the phone keeps
+- The network is called `BMW` (or `MINI` on MINI NBT) and five characters, like the car's Bluetooth name. It has no internet: the phone keeps
   using its mobile data.
 - To stop using wireless, untick the phone in the same place.
 

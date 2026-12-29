@@ -76,6 +76,7 @@
 #include "stats.hpp"
 #include "term.hpp"
 #include "update.hpp"
+#include "../wifi/vin7.h"
 
 // the page's features: default_navs_<f>.html, default_tabs_<f>.html, static/<f>.js, lang/<language>/<f>.json
 const char* const kFeatures[] = { "idrive_4C1B7E52A9D3", "stats_8A2F51C07E64", "terminal_B37D90E4126F", "files_05E9C8A1D73B", "menu_7C2E90B5D416", "route_6D2A94F17C3B", "cluster_9E3B6A51C2D8", 0 };
@@ -1578,7 +1579,11 @@ Str pageHtml() {
     t["_proj_compiledOn"] = NBT_COMPILED_ON;
     t["_systemUptime"] = uptime();
     t["_appName"] = APP_NAME;
-    t["_vendorName"] = VENDOR_NAME;
+    {
+        char make[24];
+        car_make_get(make, sizeof(make));
+        t["_vendorName"] = make;
+    }
     t["_packageVersion"] = packageVersion();
     const char running = update::runningSlot(SLOT_INFO);
     for (char x = 'a'; x <= 'b'; ++x) {

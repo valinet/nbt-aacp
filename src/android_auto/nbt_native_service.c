@@ -46,6 +46,7 @@
 #include <dirent.h>
 #include <strings.h>
 #include "nbt_devices.h"
+#include "../wifi/vin7.h"
 
 #define RUNTIME_DIR "/fs/ram3/nbt-aa-native"
 #define CARPLAY_HOLD RUNTIME_DIR "/carplay.go"   /* nbt_carplay --hold: iDrive is up */
@@ -1050,16 +1051,76 @@ static void drive_side(void)
  * --size. Only with the car's hardware decoder (nbt_decoder --hw: its stream is reconfigured in place for the new size);
  * decoding in software, a stream's size is fixed for the boot, so the boot's layout stays (logged). */
 #define PKG_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
+#define CAR_MODEL_PKG PKG_DIR "car-model"
+#define VID_INSETS_PKG PKG_DIR "vid.insets"
+
 static int g_dmode;              /* decoder mode (main) */
 static int g_dmode_sharp = 1;    /* decoder mode: full width (1280x720 canvas, top 480 rows); 0: 800x480 */
 static int g_layout_hw;          /* nbt_decoder decodes on the car's hardware (main): the layout follows each session */
+static int g_has_pkg_insets;
+static char g_pkg_insets[32];
+
+static int read_pkg_line(const char* path, char* buf, size_t sz)
+{
+    FILE* f;
+    size_t a = 0, n;
+    if (!sz)
+        return 0;
+    buf[0] = 0;
+    f = fopen(path, "r");
+    if (!f)
+        return 0;
+    if (!fgets(buf, (int)sz, f)) {
+        fclose(f);
+        buf[0] = 0;
+        return 0;
+    }
+    fclose(f);
+    n = strlen(buf);
+    while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ' || buf[n - 1] == '\t'))
+        buf[--n] = 0;
+    while (a < n && (buf[a] == ' ' || buf[a] == '\t'))
+        ++a;
+    if (a)
+        memmove(buf, buf + a, n - a + 1);
+    return buf[0] != 0;
+}
+
+static int valid_insets(const char* s)
+{
+    int part;
+    const char* p = s;
+    if (!s || !*s)
+        return 0;
+    for (part = 0; part < 4; ++part) {
+        if (*p < '0' || *p > '9')
+            return 0;
+        while (*p >= '0' && *p <= '9')
+            ++p;
+        if (part < 3) {
+            if (*p != ',')
+                return 0;
+            ++p;
+        }
+    }
+    return *p == 0;
+}
+
+static void apply_aa_insets(int sharp, int split)
+{
+    const int mini = car_mini_screen();
+    const char* insets = g_has_pkg_insets ? g_pkg_insets
+                         : (!mini ? (sharp ? "0,240,0,0" : "0,0,0,0")
+                                  : (sharp ? "0,240,40,40" : split ? "0,0,0,25" : "0,0,25,25"));
+    setenv("NBT_VID_INSETS", insets, 1);
+}
 
 static void layout_session(void)
 {
     static int last = -1;
     if (!g_dmode)
         return;
-    const int mini = access(PKG_DIR "mini-screen", F_OK) == 0;
+    const int mini = car_mini_screen();
     const int split = !mini && access(PKG_DIR "split800", F_OK) == 0;
     const int layout = split ? 1 : mini ? 2 : 0;
     static const char* const name[] = {"full screen", "split screen", "MINI"};
@@ -1079,7 +1140,7 @@ static void layout_session(void)
         unlink("split800");
     g_dmode_sharp = sharp;
     setenv("NBT_VID_RES", sharp ? "2" : "1", 1);
-    setenv("NBT_VID_INSETS", sharp ? "0,240,0,0" : "0,0,0,0", 1);   /* the MINI's insets: at the Android Auto start */
+    apply_aa_insets(sharp, split);
     if (split || sharp)
         unsetenv("NBT_VID_PAR");
     else
@@ -1482,13 +1543,28 @@ int main(int argc, char** argv)
     setenv("NBT_AA_CAPTURE_PREFIX", RUNTIME_DIR "/session", 1);
     setenv("NBT_AA_LIVE_FIFO", RUNTIME_DIR "/annexb.fifo", 1);
     /* identity the head unit reports to the phone in the service discovery response */
-    setenv("NBT_SDR_IDENTITY", "1", 1);
-    setenv("NBT_CAR_MAKE", "BMW", 1);
-    setenv("NBT_CAR_MODEL", "F07", 1);
-    /* Phone canvas 800x480 (NBT_VID_RES=1 in capture). The reference default insets 0,240,0,0 are meant for a 1280x720 canvas
-     * and left the phone only the top 240 rows (vehicle 2026-11-06: picture in the upper half only). 0,180,0,0 leaves
-     * 800x300 = the 8:3 shape of the 1280x480 display, stretched 1.6x both ways. Not overwritten when the caller sets it. */
-    setenv("NBT_VID_INSETS", "0,180,0,0", 0);
+    {
+        char car_make[32], car_model[32];
+        const char* make_from = "default";
+        int is_mini;
+        car_make_get_from("", car_make, sizeof(car_make), &make_from);
+        is_mini = car_make_is_mini(car_make);
+        if (!read_pkg_line(CAR_MODEL_PKG, car_model, sizeof(car_model)))
+            snprintf(car_model, sizeof(car_model), "%s", is_mini ? "MINI" : "F07");
+        g_has_pkg_insets = read_pkg_line(VID_INSETS_PKG, g_pkg_insets, sizeof(g_pkg_insets)) &&
+                           valid_insets(g_pkg_insets);
+        setenv("NBT_SDR_IDENTITY", "1", 1);
+        setenv("NBT_CAR_MAKE", car_make, 1);
+        setenv("NBT_HU_MAKE", car_make, 1);
+        setenv("NBT_CAR_MODEL", car_model, 1);
+        printf("[native] car identity: make=%s (%s), model=%s, mini-screen=%s\n", car_make, make_from, car_model,
+               car_mini_screen() ? "on" : "off");
+        /* Phone canvas 800x480 (NBT_VID_RES=1 in capture). 0,180,0,0 leaves 800x300 = 8:3 shape of 1280x480. */
+        if (g_has_pkg_insets)
+            setenv("NBT_VID_INSETS", g_pkg_insets, 1);
+        else
+            setenv("NBT_VID_INSETS", car_mini_screen() ? "0,180,25,25" : "0,180,0,0", 0);
+    }
     /* pad each H.264 access unit to 8 KB with a filler NAL so the decoder's byte buffers fill quickly (input lag) */
     setenv("NBT_AA_PAD", "8192", 0);
     setenv("NBT_CAR_YEAR", "2014", 1);
@@ -1646,7 +1722,9 @@ int main(int argc, char** argv)
         center = right = res720 = 0;
         ana = !gsplit && !sharp;
         setenv("NBT_VID_RES", sharp ? "2" : "1", 1);
-        setenv("NBT_VID_INSETS", sharp ? "0,240,0,0" : "0,0,0,0", 1);
+        apply_aa_insets(sharp, gsplit);
+        printf("[native] video insets: %s (%s)\n", getenv("NBT_VID_INSETS"),
+               g_has_pkg_insets ? "package file vid.insets" : (car_mini_screen() ? "MINI rounded bezel" : "default"));
         if (gsplit || sharp)
             unsetenv("NBT_VID_PAR");
         else
@@ -1853,9 +1931,8 @@ int main(int argc, char** argv)
             drive_side();
             if (wifi_aa) {
                 interface_dpi();
-                if (dmode && g_dmode_sharp)
-                    setenv("NBT_VID_INSETS", access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/mini-screen", F_OK) == 0
-                                                 ? "0,240,40,40" : "0,240,0,0", 1);
+                if (dmode)
+                    apply_aa_insets(g_dmode_sharp, access("split800", F_OK) == 0);
                 snprintf(logname, sizeof(logname), "capture-%u.log", session % LOG_SESSIONS);
                 args[na++] = "./oneplus_native";
                 args[na++] = "--wireless-local";
@@ -2213,9 +2290,8 @@ int main(int argc, char** argv)
                 unlink(RECONNECT_FILE);   /* first: a change after this goes with a new request */
                 interface_dpi();
                 drive_side();
-                if (dmode && g_dmode_sharp)   /* "Enable MINI screen": 40 px side insets (1200x480), per session */
-                    setenv("NBT_VID_INSETS", access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/mini-screen", F_OK) == 0
-                                                 ? "0,240,40,40" : "0,240,0,0", 1);
+                if (dmode)
+                    apply_aa_insets(g_dmode_sharp, access("split800", F_OK) == 0);
                 step("Android Auto: connecting");   /* oneplus_native goes on (aa_video_capture.cpp, the core) */
                 capture = spawn(args, 0, capname);
             }

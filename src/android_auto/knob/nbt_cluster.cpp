@@ -32,6 +32,7 @@
 #include "cluster_detect.hpp"
 #include "gv_shapes.hpp"
 #include "cluster_scene.hpp"
+#include "../../wifi/vin7.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <math.h>
@@ -158,6 +159,7 @@ void gvForget(unsigned inst) { for (int t = 0; inst < 0x40 && t < 2; ++t) memset
 const char* const kNav = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kAaState = "/fs/ram3/nbt-aa-state";
 const char* const kCoded6wa = "/fs/ram3/nbt-aa-kombi-6wa";   // aa_entry_plugin: iDrive is coded for a 6WA's guidance
+const char* const kClusterNone = "/fs/ram3/nbt-cluster-none";
 const char* const kNavOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-nav-off";
 // A plain 6WA's drawing (g_wide6wa), tried live in the car (owner 2026-12-19: the arrows too far left, over the car's own
 // sign column, and a little big; where the speed sign and the alert go), from nbt_remote's Cluster page:
@@ -1978,6 +1980,7 @@ int main(int argc, char** argv) {
     for (int w = 0; w < 50 && g_most.state() != nbt::most::kUp && !g_stop; ++w) usleep(100000);
     if (g_most.state() != nbt::most::kUp) { printf("[cluster] MOST link not up\n"); return 3; }
     printf("[cluster] v2 up, own device 0x%04X\n", g_most.deviceId());
+    unlink(kClusterNone);
     if (forceCluster == 1) { g_6wa = true; printf("[cluster] forced 6WA\n"); }
     else if (forceCluster == 2) { g_6wa = false; printf("[cluster] forced 6WB\n"); }
     else {
@@ -1985,6 +1988,11 @@ int main(int argc, char** argv) {
         for (int again = 0; again < 8 && cdetect::silent(g_probeFktDone != 0, g_probeC04) && !g_stop; ++again) {   // 6 s each
             printf("[cluster] no answer at all: asked again\n");
             detectCluster();
+        }
+        if (cdetect::silent(g_probeFktDone != 0, g_probeC04) && car_is_mini()) {
+            if (FILE* f = fopen(kClusterNone, "w")) { fputs("silent-0101-mini\n", f); fclose(f); }
+            printf("[cluster] MOST 0101 silent on MINI after all probes -> no MOST cluster, guidance disabled\n");
+            fflush(stdout); _exit(0);
         }
     }
     g_fastTx = true;

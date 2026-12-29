@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include "../wifi/vin7.h"
 
 namespace settings {
 
@@ -72,7 +73,7 @@ enum Flag { kFlagSplit, kFlagBackOff, kFlagPanelAuto, kFlagLarge, kFlagSw, kFlag
             kFlagDebug, kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp, kFlagFavFirst,
             kFlagNavPhone, kFlagResumeOff, kFlagVoiceOff, kFlagMediaPhone, kFlagSessionLogs,
             kFlagResumeBack, kFlagPromptsMute, kFlagNavOff, kFlagSpeed, kFlag500mA, kFlagMini, kFlagCarGps,
-            kFlagWebServer, kFlagPushHome, kFlagPanelPage2, kFlagTouchpad, kFlagSshServer, kFlags };
+            kFlagWebServer, kFlagPushHome, kFlagPanelPage2, kFlagTouchpad, kFlagSshServer, kFlagMiniOff, kFlags };
 const char* const kFlagFile[kFlags]={"split800","hold-back-off","panel-at-start","decoder.panelsize","decoder.sw",
                                      "decoder.30fps","decoder.showfps","decoder.debuginteraction",
                                      "restore-source-off","decoder.altoverlay","carplay.rounded","maintain-bt-on",
@@ -80,7 +81,7 @@ const char* const kFlagFile[kFlags]={"split800","hold-back-off","panel-at-start"
                                      "voice-off","media-to-phone","session-logs","resume-back",
                                      "prompts-mute","cluster-nav-off","decoder.speedlimit","carplay.500ma",
                                      "mini-screen","car-gps-on","web-server","push-long-home",
-                                     "decoder.panelpage2","touchpad","ssh-server"};
+                                     "decoder.panelpage2","touchpad","ssh-server","mini-screen.off"};
 // the files "Reset values" removes besides kFlagFile: settings of older versions that nothing reads any more. Since
 // 2026-12-21 (owner: devices are chosen one by one, the cluster's options are automatic) also gate-on ("Connect
 // automatically"), wifi.off, wifi-onboard.on, bmw-to-fav8 (now bmw-app), hud-lanes, hud.on, hud-modern-3d,
@@ -212,9 +213,10 @@ static inline unsigned choiceListAction(const Choice& c) { return c.base+9; }
 //     Entertainment 1, input_multich_0, the default: Automatic) or F6 (Online Entertainment 2, input_stereo_1, as
 //     until 2026-12-06: Legacy), for a car without sound on F3. native_service reads audio-source once at its start
 //     (so: after a reboot). With F6 this plugin still takes over Multimedia's Online Entertainment row.
-//   "Layout" (kLayoutChoice): Full screen (no file), Split screen (split800: the 800x480 picture at the left, iDrive's
-//     own on the right) or MINI (mini-screen: 1200x480 in the middle), as boot.sh, nbt_carplay, native_service and
-//     nbt_decoder read them; MINI wins when both are there. From the next connection (native_service's
+//   "Layout" (kLayoutChoice): Full screen (no file; mini-screen.off on an auto-detected MINI), Split screen (split800:
+//     the 800x480 picture at the left, iDrive's own on the right) or MINI (mini-screen: 1200x480 in the middle; also
+//     the default on an auto-detected MINI without split800 / mini-screen.off), as boot.sh, nbt_carplay, native_service
+//     and nbt_decoder read them; MINI wins when both are there. From the next connection (native_service's
 //     layout_session).
 //   "Keep telephone connected over Bluetooth" (kBtChoice): Always is maintain-bt-on, Automatic none (the CarPlay-only
 //     call mode; an Android Auto session keeps the telephone anyway); boot.sh at the next boot.
@@ -267,7 +269,7 @@ static inline Choice dpiChoice() {
 }
 static inline int choiceGet(const Choice& c) {
     char path[128];pkgPath(c.file,path,sizeof(path));
-    if(&c==&kChoices[kLayoutChoice])return flagSet(kFlagMini)?2:flagSet(kFlagSplit)?1:0;
+    if(&c==&kChoices[kLayoutChoice])return flagSet(kFlagMini)?2:flagSet(kFlagSplit)?1:(car_is_mini_at(g_top)&&!flagSet(kFlagMiniOff))?2:0;
     if(&c==&kChoices[kBtChoice])return flagSet(kFlagBtOn)?1:0;
     if(&c==&kChoices[kOverlayChoice])return !flagSet(kFlagPanelAuto)?3:flagSet(kFlagLarge)?2:flagSet(kFlagPanelPage2)?1:0;
     char b[16]={0};const int fd=open(path,O_RDONLY);
@@ -282,6 +284,7 @@ static inline void choiceSet(const Choice& c,int i) {
     if(&c==&kChoices[kLayoutChoice]){   // (flagWrite drops the old anamorph file with split800)
         flagWrite(kFlagSplit,i==1);
         flagWrite(kFlagMini,i==2);
+        flagWrite(kFlagMiniOff,i==0&&car_is_mini_at(g_top));
         return;
     }
     if(&c==&kChoices[kBtChoice]){flagWrite(kFlagBtOn,i==1);return;}

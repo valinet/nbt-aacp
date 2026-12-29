@@ -749,6 +749,19 @@ static void testMenu() {
     update::put(pkg + "/split800", "", 0644);
     check("layout: MINI wins over split800", chosen(menu::json('a'), 4107, 2) && !chosen(menu::json('a'), 4107, 1));
     check("layout: Full screen", menu::act(4109, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/split800") && !Has::f(pkg + "/mini-screen"));
+    update::put(pkg + "/car-make", "MINI\n", 0644);
+    check("layout on MINI: defaults to MINI", chosen(menu::json('a'), 4107, 2));
+    check("layout on MINI: Full screen writes mini-screen.off and sticks",
+          menu::act(4109, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/split800") && !Has::f(pkg + "/mini-screen") &&
+          Has::f(pkg + "/mini-screen.off") && chosen(menu::json('a'), 4107, 0));
+    check("layout on MINI: Split screen clears mini-screen.off",
+          menu::act(4109, 1, false, 'a') == menu::kDone && Has::f(pkg + "/split800") && !Has::f(pkg + "/mini-screen") &&
+          !Has::f(pkg + "/mini-screen.off") && chosen(menu::json('a'), 4107, 1));
+    check("layout on MINI: MINI clears mini-screen.off",
+          menu::act(4109, 2, false, 'a') == menu::kDone && !Has::f(pkg + "/split800") && Has::f(pkg + "/mini-screen") &&
+          !Has::f(pkg + "/mini-screen.off") && chosen(menu::json('a'), 4107, 2));
+    unlink((pkg + "/car-make").c_str());
+    menu::act(4109, 0, false, 'a');
     // "Keep telephone connected": maintain-bt-on; "Phone button shows Favourites first" greyed while it is kept
     check("telephone: Always", menu::act(4129, 1, false, 'a') == menu::kDone && Has::f(pkg + "/maintain-bt-on") && menu::json('a').find(",845") != string::npos);
     check("telephone: Automatic", menu::act(4129, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/maintain-bt-on") && menu::json('a').find(",845") == string::npos);

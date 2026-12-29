@@ -195,6 +195,62 @@ static void test_conf(void)
         check("a name that is set stays", !strcmp(c.ssid, "BMW 56985"));
         check("an empty ssid line: automatic; without the VIN", !wifi_conf_parse("ssid=\n", &c, err, sizeof(err)) &&
               !c.ssid[0] && (wifi_ssid_auto(&c, ""), !strcmp(c.ssid, "BMW NBT")));
+        check("car_make_is_mini", car_make_is_mini("MINI") && car_make_is_mini("mini") &&
+              !car_make_is_mini("BMW") && !car_make_is_mini("MINIs"));
+        check("car_iba_target_is_mini",
+              car_iba_target_is_mini("/mnt/data/iba.mini") &&
+              car_iba_target_is_mini("iba.mini") &&
+              car_iba_target_is_mini("/mnt/data/iba.mini/") &&
+              !car_iba_target_is_mini("/mnt/data/iba.mcv") &&
+              !car_iba_target_is_mini("/mnt/data/iba.bmw") &&
+              !car_iba_target_is_mini("/mnt/data/iba.mini2") &&
+              !car_iba_target_is_mini("") &&
+              !car_iba_target_is_mini(0));
+#ifndef _WIN32
+        setenv("NBT_CAR_MAKE", "MINI", 1);
+        c.ssid[0] = 0;
+        wifi_ssid_auto(&c, "3A16354");
+        check("MINI automatic name", !strcmp(c.ssid, "MINI 16354"));
+        c.ssid[0] = 0;
+        wifi_ssid_auto(&c, "");
+        check("MINI fallback name without VIN", !strcmp(c.ssid, "MINI NBT"));
+        unsetenv("NBT_CAR_MAKE");
+        c.ssid[0] = 0;
+        wifi_ssid_auto(&c, "F256985");
+        check("BMW name restored after unsetting NBT_CAR_MAKE", !strcmp(c.ssid, "BMW 56985"));
+        {
+            char tmpl[] = "/tmp/nbt-vin7-XXXXXX";
+            char* root = mkdtemp(tmpl);
+            if (root) {
+                char dir[256], fpath[300], make[24], cmd[384];
+                const char* from = 0;
+                FILE* f;
+                snprintf(dir, sizeof(dir), "%s/var/opt/hmi/data/rw/NbtAndroidAutoRT", root);
+                snprintf(cmd, sizeof(cmd), "mkdir -p %s", dir);
+                if (system(cmd) == 0) {}
+                car_make_get_from(root, make, sizeof(make), &from);
+                check("car_make_get_from default BMW", !strcmp(make, "BMW") && !strcmp(from, "default") && !car_mini_screen_at(root));
+                snprintf(fpath, sizeof(fpath), "%s/car-make", dir);
+                if ((f = fopen(fpath, "w"))) { fputs("  MINI \n", f); fclose(f); }
+                car_make_get_from(root, make, sizeof(make), &from);
+                check("car_make_get_from car-make override", !strcmp(make, "MINI") && car_is_mini_at(root) && car_mini_screen_at(root));
+                snprintf(fpath, sizeof(fpath), "%s/mini-screen.off", dir);
+                if ((f = fopen(fpath, "w"))) fclose(f);
+                check("car_mini_screen_at off with mini-screen.off", !car_mini_screen_at(root));
+                snprintf(fpath, sizeof(fpath), "%s/mini-screen", dir);
+                if ((f = fopen(fpath, "w"))) fclose(f);
+                check("car_mini_screen_at on with explicit mini-screen", car_mini_screen_at(root));
+                unlink(fpath);
+                snprintf(fpath, sizeof(fpath), "%s/mini-screen.off", dir);
+                unlink(fpath);
+                snprintf(fpath, sizeof(fpath), "%s/split800", dir);
+                if ((f = fopen(fpath, "w"))) fclose(f);
+                check("car_mini_screen_at off with split800", !car_mini_screen_at(root));
+                snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
+                if (system(cmd) == 0) {}
+            }
+        }
+#endif
         wifi_conf_defaults(&c);
     }
     check("a full file", !wifi_conf_parse("# comment\n\nssid = My Car \npassphrase=abcdefgh1\ncountry=GB\n"
