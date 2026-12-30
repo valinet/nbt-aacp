@@ -1,0 +1,119 @@
+NBT-AAD patch: messages in several frames. Received: a MIDDLE or LAST frame without its FIRST is dropped, and a message in
+one frame ends an unfinished one on its channel, so its rest never gets into the next message. Sent: the service
+discovery response and the microphone go out in FIRST / MIDDLE / LAST frames when they are longer than the phone's
+buffer for one (16 KB); shorter ones, all of them so far, are the same bytes as before.
+From upstream's 4ad1204 (Pawel Stryjewski) and ce753ac.
+Upstream: https://github.com/Sq00ky/Supra-iDrive6-Android-Auto commit 41975f2 (PolyForm Noncommercial 1.0.0).
+Applied after nbt-aad-zz-session-bluetooth.patch, and made against its result.
+
+diff --git a/milestone-7/src/aa_session.cpp b/milestone-7/src/aa_session.cpp
+index 6c5961e..ee6ee8b 100644
+--- a/milestone-7/src/aa_session.cpp
++++ b/milestone-7/src/aa_session.cpp
+@@ -268,6 +268,32 @@ bool AASession::sendMicOpenResponse(uint8_t channel) {
+ }
+ 
+ // AV_MEDIA_WITH_TIMESTAMP_INDICATION 0x0000: 8-byte big-endian timestamp (us, monotonic) + PCM, on ch 14.
++// The phone's buffer holds 16384 encrypted bytes a frame; header and plaintext stay at 16128, as in its own frames.
++static const size_t kMaxFramePlain = 16120;
++
++// One encrypted message: one frame as before, or FIRST / MIDDLE / LAST when it is longer, each encrypted by itself. A FIRST
++// frame has the size of the whole message after its length.
++bool AASession::sendChannelMessage(uint8_t channel, const uint8_t* plain, size_t size) {
++    if (!size) return false;
++    std::vector<uint8_t> enc;
++    for (size_t at = 0; at < size;) {
++        const size_t n = size - at < kMaxFramePlain ? size - at : kMaxFramePlain;
++        const bool first = at == 0, last = at + n == size;
++        const uint8_t flags = (uint8_t)(0x08 | (first ? 1 : 0) | (last ? 2 : 0));
++        if (!cryptor_.encrypt(plain + at, n, enc)) return false;
++        if (first && !last) {
++            const uint8_t h[8] = { channel, flags, (uint8_t)(enc.size() >> 8), (uint8_t)enc.size(), (uint8_t)(size >> 24),
++                                   (uint8_t)(size >> 16), (uint8_t)(size >> 8), (uint8_t)size };
++            enc.insert(enc.begin(), h, h + sizeof(h));
++            if (!sendAll(&enc[0], enc.size())) return false;
++        } else if (!sendFrame(channel, flags, &enc[0], enc.size())) {
++            return false;
++        }
++        at += n;
++    }
++    return true;
++}
++
+ bool AASession::sendMicFrame(const std::vector<uint8_t>& pcm) {
+     struct timespec ts;
+     clock_gettime(CLOCK_MONOTONIC, &ts);
+@@ -278,9 +304,7 @@ bool AASession::sendMicFrame(const std::vector<uint8_t>& pcm) {
+     msg.push_back(0x00);
+     for (int i = 7; i >= 0; --i) msg.push_back((uint8_t)((us >> (i * 8)) & 0xFF));
+     msg.insert(msg.end(), pcm.begin(), pcm.end());
+-    std::vector<uint8_t> enc;
+-    if (!cryptor_.encrypt(&msg[0], msg.size(), enc)) return false;
+-    return sendFrame(14, 0x0B, &enc[0], enc.size());
++    return sendChannelMessage(14, &msg[0], msg.size());
+ }
+ 
+ // ---- Deferred audio acks and underflow reports (browser audio mode, audio/audio_acks.hpp) ----------------------------
+@@ -945,14 +969,11 @@ bool AASession::sendServiceDiscoveryResponse() {
+         printf("\n");
+     }
+ 
+-    std::vector<uint8_t> encrypted_payload;
+-    if (cryptor_.encrypt(&plain_sdr[0], plain_sdr.size(), encrypted_payload)) {
+-        sessionStep("Android Auto: opening the channels");
+-        printf("[AASession] >>> Sent Google DHU ServiceDiscoveryResponse (%u bytes: All Channels, Audio, Video, Sensors, Input)!\n",
+-               static_cast<unsigned int>(encrypted_payload.size()));
+-        return sendFrame(0x00, 0x0B, &encrypted_payload[0], encrypted_payload.size());
+-    }
+-    return false;
++    if (!sendChannelMessage(0x00, &plain_sdr[0], plain_sdr.size())) return false;
++    sessionStep("Android Auto: opening the channels");
++    printf("[AASession] >>> Sent Google DHU ServiceDiscoveryResponse (%u bytes: All Channels, Audio, Video, Sensors, Input)!\n",
++           static_cast<unsigned int>(plain_sdr.size()));
++    return true;
+ }
+ 
+ bool AASession::sendChannelOpenRequest(uint8_t channel_id) {
+@@ -1246,13 +1267,16 @@ void AASession::sessionLoop() {
+                 reassembly_wire_[channel] = length;
+                 continue; // Wait for remaining fragments
+             } else if (frame_type == 0x00) { // MIDDLE
++                if (reassembly_total_.find(channel) == reassembly_total_.end()) {
++                    printf("[AASession] MIDDLE fragment on channel %u with no FIRST: dropping\n", channel);
++                    continue;
++                }
+                 reassembly_[channel].insert(reassembly_[channel].end(),
+                                              decrypted_chunk.begin(), decrypted_chunk.end());
+                 reassembly_wire_[channel] += length;
+                 continue; // Wait for remaining fragments
+             } else if (frame_type == 0x02) { // LAST
+-                bool had_first = reassembly_total_.find(channel) != reassembly_total_.end() ||
+-                                 !reassembly_[channel].empty();
++                bool had_first = reassembly_total_.find(channel) != reassembly_total_.end();
+                 reassembly_[channel].insert(reassembly_[channel].end(),
+                                              decrypted_chunk.begin(), decrypted_chunk.end());
+                 reassembly_wire_[channel] += length;
+@@ -1273,7 +1297,10 @@ void AASession::sessionLoop() {
+                            channel, wire, expect);
+                     continue;
+                 }
+-            } else { // 0x03 = BULK (Single unfragmented message)
++            } else { // 0x03 = BULK (Single unfragmented message): it ends an unfinished one
++                reassembly_[channel].clear();
++                reassembly_total_.erase(channel);
++                reassembly_wire_.erase(channel);
+                 frame_data = decrypted_chunk;
+             }
+ 
+diff --git a/milestone-7/src/aa_session.hpp b/milestone-7/src/aa_session.hpp
+index 97b7798..3773007 100644
+--- a/milestone-7/src/aa_session.hpp
++++ b/milestone-7/src/aa_session.hpp
+@@ -168,6 +168,7 @@ private:
+     // Sensor channel (ch 1): answer SensorStartRequest and publish night mode / driving status.
+     bool sendSensorStartResponse(uint8_t channel, bool ok);
+     bool sendSensorEvent(uint32_t sensor_type);
++    bool sendChannelMessage(uint8_t channel, const uint8_t* plain, size_t size);   // encrypted, split when too long
+     bool sendBluetoothPairingResponse(uint8_t channel);   // ch 15
+     std::vector<TouchEventOut> touch_queue_;
+     pthread_mutex_t touch_mutex_;

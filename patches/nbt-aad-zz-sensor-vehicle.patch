@@ -1,0 +1,231 @@
+NBT-AAD patch: the car's speed, gear and parking brake for the phone (sensors CAR_SPEED 3, GEAR 8, PARKING_BRAKE 7). The
+sensor channel has always declared them and nothing fed them. AASession::postCarSpeed / postCarGear /
+postCarParkingBrake (aa_video_capture.cpp) go out once the phone has started that sensor. With NBT_CAR_GPS=1, where
+channel 1 declares only what is fed, those the car has given a value for are declared too.
+From upstream's 0297b27 (car speed) and 5bbdc30 (gear and parking brake), Tom Pryor's, with this car's sources.
+Upstream: https://github.com/Sq00ky/Supra-iDrive6-Android-Auto commit 41975f2 (PolyForm Noncommercial 1.0.0).
+Applied after nbt-aad-zz-sensor-gps.patch, and made against its result.
+
+diff --git a/milestone-7/src/aa_session.cpp b/milestone-7/src/aa_session.cpp
+index c4fc172..72b01d8 100644
+--- a/milestone-7/src/aa_session.cpp
++++ b/milestone-7/src/aa_session.cpp
+@@ -76,6 +76,7 @@ AASession::AASession()
+     memset(&gps_fix_, 0, sizeof(gps_fix_));
+     gps_started_ = false;
+     pending_gps_ = false;
++    memset(car_, 0, sizeof(car_));
+     focus_cb_ = NULL;
+     focus_user_data_ = NULL;
+     mic_cb_ = NULL;
+@@ -194,6 +195,40 @@ void AASession::postLocation(int32_t lat_e7, int32_t lon_e7, int32_t speed_e3, i
+     }
+ }
+ 
++// The sensor types of car_[]: CAR_SPEED, GEAR, PARKING_BRAKE.
++static const uint32_t kCarSensor[3] = { 3, 8, 7 };
++// A moving speed older than this is not sent (nothing says that the car still does it); a 0 has no age.
++static const double kCarSpeedMaxAgeS = 2.0;
++
++void AASession::postCarValue(int which, int32_t value) {
++    pthread_mutex_lock(&touch_mutex_);
++    CarValue& c = car_[which];
++    const bool changed = !c.have || c.value != value;
++    c.have = true;
++    c.value = value;
++    c.at = monoS();
++    if (c.started && (changed || which == kCarSpeed)) c.pending = true;
++    const bool wake = c.pending;
++    pthread_mutex_unlock(&touch_mutex_);
++    if (wake && wake_pipe_[1] >= 0) {
++        char b = 1;
++        ssize_t w = write(wake_pipe_[1], &b, 1);
++        (void)w;
++    }
++}
++
++void AASession::postCarSpeed(int32_t mm_s) { postCarValue(kCarSpeed, mm_s); }
++void AASession::postCarGear(int gear) { postCarValue(kCarGear, gear); }
++void AASession::postCarParkingBrake(bool on) { postCarValue(kCarBrake, on ? 1 : 0); }
++
++unsigned AASession::carSensorsKnown() {
++    pthread_mutex_lock(&touch_mutex_);
++    const unsigned known = (car_[kCarSpeed].have ? kSdrCarSpeed : 0) | (car_[kCarGear].have ? kSdrCarGear : 0) |
++                           (car_[kCarBrake].have ? kSdrCarBrake : 0);
++    pthread_mutex_unlock(&touch_mutex_);
++    return known;
++}
++
+ void AASession::setMicRequestCallback(MicRequestCallback cb, void* user_data) {
+     mic_cb_ = cb;
+     mic_user_data_ = user_data;
+@@ -434,6 +469,7 @@ bool AASession::start(int client_fd) {
+     pending_night_ = false;
+     gps_started_ = false;
+     pending_gps_ = false;
++    for (int i = 0; i < 3; ++i) car_[i].started = car_[i].pending = false;   // the values stay
+     mic_open_ = false;
+     mic_queue_.clear();
+     pthread_mutex_unlock(&touch_mutex_);
+@@ -749,6 +785,11 @@ void AASession::drainTouch() {
+     pending_night_ = false;
+     bool gps = pending_gps_ && gps_started_;
+     pending_gps_ = false;
++    bool car[3];
++    for (int i = 0; i < 3; ++i) {
++        car[i] = car_[i].pending && car_[i].started;
++        car_[i].pending = false;
++    }
+     std::vector<std::vector<uint8_t> > mic;
+     mic.swap(mic_queue_);
+     pthread_mutex_unlock(&touch_mutex_);
+@@ -767,6 +808,8 @@ void AASession::drainTouch() {
+     }
+     if (night && !sendSensorEvent(10)) printf("[AASession] NIGHT_MODE event: SEND FAILED\n");
+     if (gps && !sendSensorEvent(1)) printf("[AASession] LOCATION event: SEND FAILED\n");
++    for (int i = 0; i < 3; ++i)
++        if (car[i] && !sendSensorEvent(kCarSensor[i])) printf("[AASession] car sensor %u event: SEND FAILED\n", kCarSensor[i]);
+     if (focus) {
+         bool ok = sendVideoFocusIndication(6, focus == 1, true);
+         printf("[AASession] video focus -> phone: %s (unrequested) %s\n", focus == 1 ? "FOCUSED/projected" : "UNFOCUSED/native", ok ? "sent" : "SEND FAILED");
+@@ -872,7 +915,7 @@ bool AASession::sendServiceDiscoveryResponse() {
+                ident.btAdapterAddress.empty() ? "none" : ident.btAdapterAddress.c_str());
+         patchMainVideo(sdr);
+         patchTouchConfig(sdr);
+-        patchSensorChannel(sdr);
++        patchSensorChannel(sdr, carSensorsKnown());
+         dropSdrChannels(sdr);
+         retypeGuidanceSink(sdr);
+         addSystemAudioSink(sdr);
+@@ -882,7 +925,7 @@ bool AASession::sendServiceDiscoveryResponse() {
+         std::vector<uint8_t> sdr(kDhuSdpProtobuf, kDhuSdpProtobuf + kDhuSdpProtobufLen);
+         patchMainVideo(sdr);
+         patchTouchConfig(sdr);
+-        patchSensorChannel(sdr);
++        patchSensorChannel(sdr, carSensorsKnown());
+         dropSdrChannels(sdr);
+         retypeGuidanceSink(sdr);
+         addSystemAudioSink(sdr);
+@@ -1024,6 +1067,17 @@ bool AASession::sendSensorEvent(uint32_t sensor_type) {
+         if (fix.has_bearing) { loc.push_back(0x38); putVar(loc, (uint64_t)(int64_t)fix.bearing_e6); }
+         plain.push_back(0x0A); putVar(plain, loc.size());
+         plain.insert(plain.end(), loc.begin(), loc.end());
++    } else if (sensor_type == 3 || sensor_type == 7 || sensor_type == 8) { // CAR_SPEED, PARKING_BRAKE, GEAR
++        // SensorBatch car_speed=3 {speed_e3=1}, parking_brake=7 {on=1}, gear=8 {gear=1}: each written even when 0
++        const int which = sensor_type == 3 ? kCarSpeed : sensor_type == 8 ? kCarGear : kCarBrake;
++        pthread_mutex_lock(&touch_mutex_);
++        const CarValue c = car_[which];
++        pthread_mutex_unlock(&touch_mutex_);
++        if (!c.have || (which == kCarSpeed && c.value && monoS() - c.at > kCarSpeedMaxAgeS)) return true;
++        std::vector<uint8_t> v;
++        v.push_back(0x08); putVar(v, (uint64_t)(int64_t)c.value);
++        plain.push_back((uint8_t)(sensor_type << 3 | 2)); putVar(plain, v.size());
++        plain.insert(plain.end(), v.begin(), v.end());
+     } else if (sensor_type == 10) { // NIGHT_MODE
+         const char* e = getenv("NBT_NIGHT_MODE");
+         uint8_t night;
+@@ -1255,6 +1309,13 @@ void AASession::sessionLoop() {
+                     pending_gps_ = false;
+                     pthread_mutex_unlock(&touch_mutex_);
+                 }
++                for (int i = 0; i < 3; ++i) {
++                    if (st != kCarSensor[i]) continue;
++                    pthread_mutex_lock(&touch_mutex_);
++                    car_[i].started = true;
++                    car_[i].pending = false;   // the event below carries the newest
++                    pthread_mutex_unlock(&touch_mutex_);
++                }
+                 if (st != 0xFFFFFFFFu) sendSensorEvent(st);
+             } else if (channel == 14 && msg_id == 0x8005) { // AVInputOpenRequest {open=1, anc=2, ec=3, max_unacked=4}
+                 uint32_t open = pbFirstVarint(frame_data, 2, 1);
+diff --git a/milestone-7/src/aa_session.hpp b/milestone-7/src/aa_session.hpp
+index f0996da..dbcd805 100644
+--- a/milestone-7/src/aa_session.hpp
++++ b/milestone-7/src/aa_session.hpp
+@@ -69,6 +69,13 @@ public:
+     // The car's position (NBT_CAR_GPS=1): sent on ch 1 once the phone starts SENSOR_TYPE_LOCATION (1). Thread-safe.
+     void postLocation(int32_t lat_e7, int32_t lon_e7, int32_t speed_e3, int32_t bearing_e6, bool has_bearing,
+                       int32_t alt_e2, bool has_alt);
++    // The car's speed (mm/s, negative in reverse), gear (AaGear below) and parking brake: sent on ch 1 as CAR_SPEED (3),
++    // GEAR (8) and PARKING_BRAKE (7) once the phone starts that sensor. Nothing is sent before the first post. The gear and
++    // the brake go out when they change, the speed at every post (at least once a second while it is known). Thread-safe.
++    enum AaGear { kGearNeutral = 0, kGearDrive = 100, kGearPark = 101, kGearReverse = 102 };
++    void postCarSpeed(int32_t mm_s);
++    void postCarGear(int gear);
++    void postCarParkingBrake(bool on);
+     // Car microphone PCM (16 kHz mono S16LE) for the phone. Thread-safe (capture thread); queued and sent on
+     // ch 14 by the session thread while the phone has the mic open, dropped otherwise.
+     void postMicData(const uint8_t* pcm, size_t len);
+@@ -141,6 +148,11 @@ private:
+     GpsFix gps_fix_;                               // guarded by touch_mutex_
+     bool gps_started_;                             // guarded by touch_mutex_: phone started sensor 1 this session
+     bool pending_gps_;                             // guarded by touch_mutex_: send a LOCATION event on next drain
++    struct CarValue { bool have, started, pending; int32_t value; double at; };
++    CarValue car_[3];                              // guarded by touch_mutex_: speed, gear, parking brake (kCar...)
++    enum { kCarSpeed, kCarGear, kCarBrake };
++    void postCarValue(int which, int32_t value);
++    unsigned carSensorsKnown();                    // the kSdrCar... bits of what the car has said so far
+     VideoFocusCallback focus_cb_;
+     void* focus_user_data_;
+     MicRequestCallback mic_cb_;
+diff --git a/milestone-7/src/sdr_builder.cpp b/milestone-7/src/sdr_builder.cpp
+index 888905b..f6a564c 100644
+--- a/milestone-7/src/sdr_builder.cpp
++++ b/milestone-7/src/sdr_builder.cpp
+@@ -798,10 +798,17 @@ bool patchTouchConfig(std::vector<uint8_t>& sdr) {
+     return changed;
+ }
+ 
+-bool patchSensorChannel(std::vector<uint8_t>& sdr) {
++bool patchSensorChannel(std::vector<uint8_t>& sdr, unsigned car) {
+     if (envFlag("NBT_CAR_GPS") != 1 || sdr.empty()) return false;
+-    // SensorSourceService.sensors: LOCATION 1, NIGHT_MODE 10, DRIVING_STATUS 13
+-    const uint8_t sc[12] = { 0x0A, 0x02, 0x08, 0x01, 0x0A, 0x02, 0x08, 0x0A, 0x0A, 0x02, 0x08, 0x0D };
++    // SensorSourceService.sensors: LOCATION 1, CAR_SPEED 3, PARKING_BRAKE 7, GEAR 8, NIGHT_MODE 10, DRIVING_STATUS 13
++    const uint8_t types[6] = { 1, (uint8_t)(car & kSdrCarSpeed ? 3 : 0), (uint8_t)(car & kSdrCarBrake ? 7 : 0),
++                               (uint8_t)(car & kSdrCarGear ? 8 : 0), 10, 13 };
++    std::vector<uint8_t> sc;
++    for (int i = 0; i < 6; ++i) {
++        if (!types[i]) continue;
++        const uint8_t one[4] = { 0x0A, 0x02, 0x08, types[i] };
++        sc.insert(sc.end(), one, one + 4);
++    }
+     std::vector<uint8_t> out;
+     size_t n = sdr.size(), pos = 0;
+     bool changed = false;
+@@ -819,7 +826,7 @@ bool patchSensorChannel(std::vector<uint8_t>& sdr) {
+                 std::vector<uint8_t> desc;
+                 putVarint(desc, (1u << 3) | 0);
+                 putVarint(desc, 1);
+-                putLen(desc, 2, sc, sizeof(sc));
++                putLen(desc, 2, &sc[0], sc.size());
+                 putLen(out, 1, &desc[0], desc.size());
+                 changed = true;
+                 continue;
+@@ -828,7 +835,9 @@ bool patchSensorChannel(std::vector<uint8_t>& sdr) {
+         out.insert(out.end(), &sdr[0] + start, &sdr[0] + pos);
+     }
+     if (changed) {
+-        printf("[SDR] sensor channel 1: LOCATION (car GPS) + NIGHT_MODE + DRIVING_STATUS\n");
++        printf("[SDR] sensor channel 1: LOCATION (car GPS) + NIGHT_MODE + DRIVING_STATUS%s%s%s\n",
++               car & kSdrCarSpeed ? " + CAR_SPEED" : "", car & kSdrCarGear ? " + GEAR" : "",
++               car & kSdrCarBrake ? " + PARKING_BRAKE" : "");
+         sdr.swap(out);
+     }
+     return changed;
+diff --git a/milestone-7/src/sdr_builder.hpp b/milestone-7/src/sdr_builder.hpp
+index af38c6e..28c1521 100644
+--- a/milestone-7/src/sdr_builder.hpp
++++ b/milestone-7/src/sdr_builder.hpp
+@@ -38,7 +38,10 @@ bool patchTouchConfig(std::vector<uint8_t>& sdr);
+ 
+ // NBT_CAR_GPS=1 only: channel 1 declares LOCATION, NIGHT_MODE and DRIVING_STATUS and no other sensor, so the phone
+ // takes the car's position (AASession::postLocation) and waits for no sensor nothing feeds. Unset: unchanged.
+-bool patchSensorChannel(std::vector<uint8_t>& sdr);
++// car: the sensors the car has already given a value for (the phone would wait for one that nothing feeds); they are
++// declared too.
++enum { kSdrCarSpeed = 1, kSdrCarGear = 2, kSdrCarBrake = 4 };
++bool patchSensorChannel(std::vector<uint8_t>& sdr, unsigned car = 0);
+ 
+ // Removes whole ChannelDescriptors (top-level field 1) by channel id. The list comes from
+ // NBT_SDR_DROP ("9", "8,9", "none" = keep everything); when unset and NBT_AUDIO_BT is on, the default

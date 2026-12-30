@@ -18,7 +18,15 @@ Parts of this project are taken from or based on NBT-AAD by nanaisu,
 - `src/android_auto/accessory_window.c`, `src/android_auto/oneplus_aoa.c`, `src/android_auto/tls_usb_probe.cpp`
 - the Android Auto protocol core (`aa_session`, `sdr_builder`, `audio_acks`, `crash_handler`), which is built from the
   upstream repository at commit `41975f2` plus `scripts/aa_session_overlay.py` and [patches/](patches/) (both are
-  modifications of NBT-AAD under the same license) and is contained in the `oneplus_native` binary
+  modifications of NBT-AAD under the same license) and is contained in the `oneplus_native` binary. Four of the patches
+  bring in changes from later upstream commits, adapted to `41975f2`:
+  - `nbt-aad-zz-sensor-vehicle.patch`: `0297b27` (wheel speed) and `5bbdc30` (gear and parking brake) by Tom Pryor; the
+    MOST messages they read are also in `src/android_auto/knob/wheel_speed.hpp`
+  - `nbt-aad-zz-session-bluetooth.patch`: `3fd39db` (the car's Bluetooth address and the answer to the pairing request)
+    by nbt-aad; its `1f15d5f` (reading the address from the head unit) is done in `src/android_auto/nbt_native_service.c`
+  - `nbt-aad-zz-session-fragments.patch`: `4ad1204` (incoming fragments) by Paweł Stryjewski and `ce753ac` (outgoing
+    messages in parts) by sabifa
+  - `nbt-aad-zz-session-rx-deadline.patch`: `96f56d6` (the dead phone's limit) by Tom Pryor
 - the head-unit TLS identity `cert.pem` / `key.pem` / `ca.pem` shipped in the installer payload (the well-known
   Android Auto head-unit test identity, as embedded in upstream `aa_cryptor.cpp`; it is public and not a secret)
 

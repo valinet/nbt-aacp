@@ -196,6 +196,10 @@ export NBT_AA_VERSION="${V:-unknown}" NBT_AA_SLOT="${S##*/}"
 # and sends the car's position (patches/nbt-aad-zz-sensor-gps.patch); decided at boot, as the plugin subscribes to the
 # car's GPS only at its start
 if test -e $P/car-gps-on; then export NBT_CAR_GPS=1; echo "car GPS for CarPlay / Android Auto: on"; fi
+# Android Auto: the car's speed, gear and parking brake for the phone, and the car's Bluetooth address so calls play in the car. Both on;
+# touch $P/aa-car-sensors-off / $P/aa-calls-off switches one off (after a reboot)
+if test -e $P/aa-car-sensors-off; then export NBT_CAR_SENSORS=0; echo "speed, gear and parking brake for Android Auto: off"; fi
+if test -e $P/aa-calls-off; then export NBT_AA_CALLS=0; echo "the car's Bluetooth for Android Auto calls: off"; fi
 cd $R
 : > $NL   # new for this start; >> here and for nbt_cluster: native_service shortens a log that gets too long (log_limit)
 NBT_VID_DPI=$DPI NBT_VID_INSETS=0,180,0,0 LD_LIBRARY_PATH=/opt/mm/lib:/opt/mm/lib/cinemo:/lib:/usr/lib ./native_service </dev/null >>$NL 2>&1 &

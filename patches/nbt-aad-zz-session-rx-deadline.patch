@@ -1,0 +1,95 @@
+NBT-AAD patch: the phone's silence (NBT_RX_TIMEOUT_S) is timed from its last byte. It was counted in select timeouts, and
+every wake of the session thread started the tick again: with the car's position once a second a phone that had gone
+away over Wi-Fi was never noticed, and its last picture stayed.
+From upstream's 96f56d6 (Tom Pryor).
+Upstream: https://github.com/Sq00ky/Supra-iDrive6-Android-Auto commit 41975f2 (PolyForm Noncommercial 1.0.0).
+Applied last, and made against the result of the others.
+
+diff --git a/milestone-7/src/aa_session.cpp b/milestone-7/src/aa_session.cpp
+index ee6ee8b..ffc5497 100644
+--- a/milestone-7/src/aa_session.cpp
++++ b/milestone-7/src/aa_session.cpp
+@@ -77,6 +77,7 @@ AASession::AASession()
+     gps_started_ = false;
+     pending_gps_ = false;
+     memset(car_, 0, sizeof(car_));
++    last_rx_s_ = 0;
+     focus_cb_ = NULL;
+     focus_user_data_ = NULL;
+     mic_cb_ = NULL;
+@@ -622,7 +623,6 @@ uint32_t AASession::rxTimeoutMs() {
+ 
+ bool AASession::readExact(uint8_t* buffer, size_t length) {
+     size_t total = 0;
+-    uint32_t idle_ms = 0;
+     const uint32_t limit_ms = rxTimeoutMs();
+     const bool have_wake = wake_pipe_[0] >= 0;
+     const bool need_select = (limit_ms != 0) || have_wake;
+@@ -648,17 +648,20 @@ bool AASession::readExact(uint8_t* buffer, size_t length) {
+                 if (errno == EINTR) continue;
+                 return false;
+             }
++            const bool readable = r > 0 && FD_ISSET(fd, &rf);
++            // From the last byte, not counted in ticks: a wake (the car's position, speed, a key) starts the tick again, so
++            // with one a second the limit never came. Only with nothing to read: after a stall of this thread the
++            // phone's bytes may be waiting.
++            if (!readable && limit_ms) {
++                const double silent = monoS() - last_rx_s_;
++                if (silent * 1000 >= limit_ms) {
++                    printf("[AASession] No data from phone for %u s: treating session as dead.\n", (unsigned)silent);
++                    dumpRxNotes();
++                    return false;
++                }
++            }
+             if (r == 0) {
+                 drainAcks();
+-                if (limit_ms) {
+-                    idle_ms += tick_ms;
+-                    if (idle_ms >= limit_ms) {
+-                        printf("[AASession] No data from phone for %u s: treating session as dead.\n",
+-                               (unsigned)(idle_ms / 1000));
+-                        dumpRxNotes();
+-                        return false;
+-                    }
+-                }
+                 continue;
+             }
+             if (have_wake && FD_ISSET(wake_pipe_[0], &rf)) {
+@@ -667,15 +670,15 @@ bool AASession::readExact(uint8_t* buffer, size_t length) {
+                 drainTouch();
+                 drainAcks();
+                 drainUnderflows();
+-                if (!FD_ISSET(fd, &rf)) continue;
+             }
+-            idle_ms = 0;
++            if (!readable) continue;
+         }
+         ssize_t n = recv(fd, buffer + total, length - total, 0);
+         if (n < 0 && errno == EINTR) continue;
+         if (n <= 0) {
+             return false;
+         }
++        last_rx_s_ = monoS();
+         total += static_cast<size_t>(n);
+     }
+     return total == length;
+@@ -1143,6 +1146,7 @@ void AASession::sessionLoop() {
+     enum Phase { AwaitVersion, Handshaking, Ready };
+     Phase phase = AwaitVersion;
+     printf("[AASession] Protocol thread active on fd %d.\n", client_fd_);
++    last_rx_s_ = monoS();   // the phone's silence counts from here
+ 
+     // Step 1: Send Android Auto VersionRequest (Major 1, Minor NBT_AA_MINOR = 6 by default)
+     // Frame: Channel 0 (Control), Flags 0x03 (First | Last, Unencrypted)
+diff --git a/milestone-7/src/aa_session.hpp b/milestone-7/src/aa_session.hpp
+index 3773007..ede49af 100644
+--- a/milestone-7/src/aa_session.hpp
++++ b/milestone-7/src/aa_session.hpp
+@@ -167,6 +167,7 @@ private:
+     bool sendBindingResponse(uint8_t channel);
+     // Sensor channel (ch 1): answer SensorStartRequest and publish night mode / driving status.
+     bool sendSensorStartResponse(uint8_t channel, bool ok);
++    double last_rx_s_;                             // session thread: when the phone's last byte came
+     bool sendSensorEvent(uint32_t sensor_type);
+     bool sendChannelMessage(uint8_t channel, const uint8_t* plain, size_t size);   // encrypted, split when too long
+     bool sendBluetoothPairingResponse(uint8_t channel);   // ch 15

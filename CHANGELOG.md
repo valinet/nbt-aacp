@@ -118,6 +118,20 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 
 ### Phone and Wi-Fi
 
+- **Android Auto gets the car's speed, gear and parking brake.** The phone always asked for them and got nothing. The speed is
+  the wheels' from the MOST bus, else iDrive's own; the gear is iDrive's (a manual gearbox gives none). Whether an NBT says the
+  wheels' speed and the parking brake on the bus is still to be seen; the log tells. `aa-car-sensors-off` in the package
+  folder switches all three off (from NBT-AAD, Tom Pryor): car (F36, MINI F56). **Standing still in D is no longer parked for
+  the phone,** as it now knows the gear: at a red light it may lock what is only for a parked car, such as the keyboard. P
+  is parked.
+- **Calls with Android Auto: the phone is told the car's Bluetooth address,** so it connects its hands-free link and the call
+  plays in the car, not on the phone. The phone has to be paired with the car. `aa-calls-off` switches it off (from
+  NBT-AAD): car (F36, MINI F56). A head unit without BMW's `bdaddr.txt` (the MINI's) is asked for the address (found by
+  kaiserdj): host.
+- **Android Auto over Wi-Fi with "Use the car's GPS": a phone that is gone is noticed** after 15 s. The position sent every
+  second started the wait again each time, so its last picture stayed (from NBT-AAD, Tom Pryor): host.
+- Android Auto: leftovers of an unfinished message no longer get into the next one, and messages over 16 KB go out in parts
+  (from NBT-AAD, Pawel Stryjewski): host.
 - **A phone you unticked for wireless, or removed from the car, no longer keeps the next one off our Wi-Fi.** It stayed on, or
   came back with the saved password, and as the Wi-Fi has room for one phone the other one was refused for as long as it did.
   The place belongs to the phone whose CarPlay or Android Auto runs now; 15 s after that, or at once when it is unticked,

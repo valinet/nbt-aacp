@@ -1,0 +1,71 @@
+NBT-AAD patch: the answer to the phone's BluetoothPairingRequest on the Bluetooth channel (15), so it connects its
+hands-free link to the car and a call plays there. The channel is declared when NBT_BT_ADDR holds the car's Bluetooth
+address (nbt_native_service.c, from BMW's bdaddr.txt); the address is no longer written to the log, nor the
+phone's, which the pairing request holds.
+From upstream's 3fd39db; 1f15d5f (reading the address from the car) is done in nbt_native_service.c.
+Upstream: https://github.com/Sq00ky/Supra-iDrive6-Android-Auto commit 41975f2 (PolyForm Noncommercial 1.0.0).
+Applied after nbt-aad-zz-sensor-vehicle.patch, and made against its result.
+
+diff --git a/milestone-7/src/aa_session.cpp b/milestone-7/src/aa_session.cpp
+index 72b01d8..6c5961e 100644
+--- a/milestone-7/src/aa_session.cpp
++++ b/milestone-7/src/aa_session.cpp
+@@ -912,7 +912,7 @@ bool AASession::sendServiceDiscoveryResponse() {
+         std::vector<uint8_t> sdr = buildServiceDiscovery(kDhuSdpProtobuf, kDhuSdpProtobufLen, ident);
+         printf("[AASession] ServiceDiscovery identity: %s %s %s (BT channel: %s)\n",
+                ident.carMake.c_str(), ident.carModel.c_str(), ident.carYear.c_str(),
+-               ident.btAdapterAddress.empty() ? "none" : ident.btAdapterAddress.c_str());
++               ident.btAdapterAddress.empty() ? "none" : "yes");   // the address itself is not logged
+         patchMainVideo(sdr);
+         patchTouchConfig(sdr);
+         patchSensorChannel(sdr, carSensorsKnown());
+@@ -1049,6 +1049,15 @@ bool AASession::sendSensorStartResponse(uint8_t channel, bool ok) {
+     return false;
+ }
+ 
++// Bluetooth channel (15), there when NBT_BT_ADDR names the car's adapter: a call's sound is Bluetooth hands-free between the
++// phone and the car, never an Android Auto channel. The phone asks with BluetoothPairingRequest 0x8001 {phone_address=1,
++// pairing_method=2}; the answer 0x8002 {status=1 (0 = OK), already_paired=2} makes it connect without pairing again.
++bool AASession::sendBluetoothPairingResponse(uint8_t channel) {
++    const uint8_t plain[6] = { 0x80, 0x02, 0x08, 0x00, 0x10, 0x01 };
++    std::vector<uint8_t> enc;
++    return cryptor_.encrypt(plain, sizeof(plain), enc) && sendFrame(channel, 0x0B, &enc[0], enc.size());
++}
++
+ bool AASession::sendSensorEvent(uint32_t sensor_type) {
+     std::vector<uint8_t> plain;
+     plain.push_back(0x80); plain.push_back(0x03);
+@@ -1268,8 +1277,8 @@ void AASession::sessionLoop() {
+                 frame_data = decrypted_chunk;
+             }
+ 
+-            // Dump first bytes in hex
+-            if (logit) {
++            // Dump first bytes in hex (not the Bluetooth channel's: the pairing request holds the phone's address)
++            if (logit && channel != 15) {
+                 printf("            Data: ");
+                 for (size_t i = 0; i < frame_data.size() && i < 16; ++i) {
+                     printf("%02X ", frame_data[i]);
+@@ -1416,6 +1425,10 @@ void AASession::sessionLoop() {
+                         }
+                     }
+                 }
++            } else if (channel == 15 && msg_id == 0x8001) { // BluetoothPairingRequest; its phone_address is not logged
++                const bool ok = sendBluetoothPairingResponse(channel);
++                printf("[AASession] >>> BluetoothPairingRequest (method %d): already paired (%s)\n",
++                       (int)pbFirstVarint(frame_data, 2, 2), ok ? "sent" : "SEND FAILED");
+             } else if (msg_id == 0x8000) { // AV SETUP_REQUEST (Phone requests AV configuration on Video/Audio channel)
+                 // Only focus/open the main dashboard display. Advertising/focusing all
+                 // DHU display channels makes the phone encode several H.264 streams; we
+diff --git a/milestone-7/src/aa_session.hpp b/milestone-7/src/aa_session.hpp
+index dbcd805..97b7798 100644
+--- a/milestone-7/src/aa_session.hpp
++++ b/milestone-7/src/aa_session.hpp
+@@ -168,6 +168,7 @@ private:
+     // Sensor channel (ch 1): answer SensorStartRequest and publish night mode / driving status.
+     bool sendSensorStartResponse(uint8_t channel, bool ok);
+     bool sendSensorEvent(uint32_t sensor_type);
++    bool sendBluetoothPairingResponse(uint8_t channel);   // ch 15
+     std::vector<TouchEventOut> touch_queue_;
+     pthread_mutex_t touch_mutex_;
+     bool input_ready_;                       // guarded by touch_mutex_
