@@ -94,6 +94,11 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 - **6WB: the speed sign and road number in the size the cluster asks for.** They came out in stripes in alexwafer's (#249), which is
   what a 6WB does with a picture that isn't exactly the size of its field. We took the F10's for every car, now we ask: simulator.
   Whether that is what's wrong in alexwafer's isn't known yet, the log now says the size.
+- **Android Auto: arrival time and distance to the destination in the cluster's on-board computer,** and the cluster's arrival
+  mark beside the fuel gauge, as with BMW's own navigation. It's off until you tick Navigation > "Arrival time and distance in
+  the cluster". The time is the cluster's own clock plus the phone's time to go, so it can differ from the phone's by a minute
+  (zikson, discussion 142): car (F10 with a retrofitted 6WB, wireless Android Auto). Not tried: imperial units, a cluster set to
+  the 12-hour clock, a 6WA.
 - **One name for each cluster, everywhere: basic, 6WA-extended, 6WA-full and 6WB.** The README shows a photo of each, so you can
   see which one you have.
 
