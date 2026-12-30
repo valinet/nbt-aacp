@@ -13,24 +13,25 @@
  * CarPlay, after iOS's volume bar: the pill is the bar, white up to the level with the speaker in the dark on it, the rest
  * two thirds opaque; the speaker's waves by the level (vaa_waves), the level in percent at the other end (vaa_percent).
  *
- * Around Android Auto's pill a soft shadow (vaa_shadow), the ambient part of Material's elevation level 2: 2 px down,
- * blur 6, spread 2, opacity 0.15, alphas 1 and 2, only where the pill itself is transparent. Without the level's key part
- * (1 px down, blur 2, opacity 0.30): that one is a dark line right under the pill, harder than the shadow of Android
- * Auto's own buttons. No entry is free for it: it takes the look's near-black one, the panel's (light: the icon's). The
- * drawn rectangle is the pill's with the shadow's reach around it (VAA_PAD_*, VAA_OUT_W x VAA_OUT_H); CarPlay's has no
- * shadow and is the pill's.
+ * Around Android Auto's pill a shadow (vaa_shadow), a little more below than beside and above, only where the pill itself is
+ * transparent. Android casts its shadows from one light at the top of the screen, in the middle of its width: the buttons at
+ * the left edge have theirs down and to the left, the pill near the top centre a short, nearly even one. The screen shows
+ * four opacities (none, a third, two thirds, opaque), so it is a third of a grey entry (at night of the panel's near-black),
+ * thinned out in a checker pattern with the distance. The earlier form's alphas 1 and 2 of 15 were not drawn by the car at
+ * all (seen in a car, F10); this one is drawn on a PC with the screen's four opacities, not driven yet. The drawn rectangle
+ * is the pill's with the shadow's reach around it (VAA_PAD_*, VAA_OUT_W x VAA_OUT_H); CarPlay's has no shadow and is the
+ * pill's.
  *
  * Flat colours in palette entries 10..15 (nbt_decoder.c VOL_DARK..VOL_PALE), one set per phone and Android Auto's per day
  * or night (vaa_rgb), in the palette only while the popup is in the picture. The pill's outer edge is soft in the screen's
  * opacities (a third, two thirds, opaque); edges inside it take the nearest of the two colours that meet and, over the
- * panel, the grey between them (vaa_edge), no dither.
+ * panel, the grey between them (vaa_edge); only the shadow is a pattern.
  *
- * The includer defines before it: VAA_PANEL, VAA_GREY, VAA_ACTIVE, VAA_TRACK, VAA_WHITE (palette indexes) and the
- * decoder's font (nbt_panel_font.h, panel_glyph, panel_width).
+ * The includer defines before it: VAA_PANEL, VAA_GREY, VAA_LIGHT_GREY, VAA_ACTIVE, VAA_TRACK, VAA_WHITE (palette
+ * indexes) and the decoder's font (nbt_panel_font.h, panel_glyph, panel_width).
  */
 #pragma once
 
-#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -48,8 +49,8 @@ enum { VAA_ICON_X = 18, VAA_ICON = 24, VAA_TRACK_X = 56, VAA_TRACK_RIGHT = 24, V
 /* the handle 4 x 28 (corners 2 px), the gaps beside it, the parts' inner corners, the stop dot's radius, the empty
  * part's end that the handle never reaches (the dot at its middle) */
 enum { VAA_HANDLE_W = 4, VAA_HANDLE_H = 28, VAA_GAP = 4, VAA_INNER_R = 2, VAA_DOT_R = 2, VAA_END = VAA_TRACK_H };
-/* the shadow's reach around the pill (more below than above: it falls downward), and the drawn rectangle at its largest */
-enum { VAA_PAD_LEFT = 4, VAA_PAD_TOP = 2, VAA_PAD_RIGHT = 4, VAA_PAD_BOTTOM = 6 };
+/* the shadow's reach around the pill (more below than above and beside), and the drawn rectangle at its largest */
+enum { VAA_PAD_LEFT = 2, VAA_PAD_TOP = 1, VAA_PAD_RIGHT = 2, VAA_PAD_BOTTOM = 4 };
 enum { VAA_OUT_W = VAA_PAD_LEFT + VAA_W + VAA_PAD_RIGHT, VAA_OUT_H = VAA_PAD_TOP + VAA_H + VAA_PAD_BOTTOM };
 /* the opacities the screen has (alpha << 4): a third, two thirds, opaque */
 enum { VAA_THIRD = 6 << 4, VAA_TWO_THIRDS = 10 << 4, VAA_SOLID = 15 << 4 };
@@ -152,9 +153,9 @@ static inline int vaa_fill(const struct vaa_geom* g, int level, int max)
 }
 
 /* the colours as they should reach the screen, [CarPlay][light], in the order of the palette's entries (nbt_decoder.c
- * VOL_DARK..VOL_PALE): the panel, its grey, (not used here), the track, the filled part, the icon and the handle. CarPlay's
- * are the same by day (the decoder never sets light there): the white and the dark part show on any map.
- * nbt_decoder.c feeds them B, G, R (sub_palette_make, sub_ycrcb: the screen swaps red and blue) */
+ * VOL_DARK..VOL_PALE): the panel, its grey, the light grey (in the day's shadow only), the track, the filled part, the icon
+ * and the handle. CarPlay's are the same by day (the decoder never sets light there): the white and the dark part show on
+ * any map. nbt_decoder.c feeds them B, G, R (sub_palette_make, sub_ycrcb: the screen swaps red and blue) */
 static const unsigned char vaa_rgb[2][2][6][3] = {
     {{{16, 18, 22}, {96, 102, 112}, {180, 190, 192}, {62, 71, 89}, {168, 199, 250}, {255, 255, 255}},
      {{255, 255, 255}, {96, 102, 112}, {180, 190, 192}, {211, 227, 253}, {11, 87, 208}, {31, 31, 31}}},
@@ -294,30 +295,40 @@ static inline int vaa_pill(const struct vaa_geom* g, int col, int row)
     return vaa_cover(col, row, 0, 0, g->w, g->h, g->h / 2.0);
 }
 
-/* the normal distribution's upper tail (of 65536) at z / 256, straight lines between its values every 1/4 */
-static inline int vaa_tail(int z)
+/* the pill's pixel col, row is drawn (vaa_base: a coverage of 3 or more); first: each row's first drawn column, the last one
+ * mirrors it */
+static inline int vaa_drawn(const struct vaa_geom* g, const int* first, int col, int row)
 {
-    static const int q[] = {32768, 26299, 20220, 14852, 10398, 6924, 4378, 2625, 1491, 801, 407, 195, 88, 0};
-    const int a = z < 0 ? -z : z, k = a >> 6;
-    const int t = k >= (int)(sizeof(q) / sizeof(q[0])) - 1 ? 0 : q[k] - (q[k] - q[k + 1]) * (a & 63) / 64;
-    return z < 0 ? 65536 - t : t;
+    return row >= 0 && row < g->h && col >= first[row] && col < g->w - first[row];
 }
 
-/* the distance (1/256 px, negative inside) of the middle of the pixel col, row from the pill's outline moved down px */
-static inline int vaa_dist(const struct vaa_geom* g, int col, int row, int down)
+/* the shadow's byte at the pixel col, row where the pill is transparent (also outside it), 0 = none. Up to 4 rows below the
+ * pill: by how many. Else by the distance to the pill, nothing past 2 px, and above it thinner. The patterns count from the
+ * pill's corner, so they move with it */
+static inline uint8_t vaa_shadow(const struct vaa_geom* g, const int* first, int col, int row)
 {
-    const int x = 2 * col + 1, y = 2 * row + 1, r = g->h;   /* in half px */
-    const int dx = x < r ? r - x : x > 2 * g->w - r ? x - (2 * g->w - r) : 0, dy = y - (g->h + 2 * down);
-    return (int)(sqrt((double)(dx * dx + dy * dy)) * 128 + 0.5) - 128 * r;
-}
-
-/* the shadow's alpha (0..15) at the pixel col, row of the pill (also outside it): the ambient part of Material's
- * elevation level 2, a blur of sigma = half its radius. Whole numbers after the one square root, so every compiler draws
- * the same */
-static inline int vaa_shadow(const struct vaa_geom* g, int col, int row)
-{
-    const int ambient = vaa_tail((vaa_dist(g, col, row, 2) - 2 * 256) / 3) * 15 / 100;
-    return (ambient * 15 + 32768) >> 16;
+    const int even = ((col + row) & 1) == 0;
+    const int quarter = ((col + 2 * (row & 1)) & 3) == 0;   /* one in four along a row */
+    const int quarter_down = ((row + 2 * (col & 1)) & 3) == 0;   /* and down a column, for the ends */
+    int below = 0, above = 0, d2 = 9;   /* rows below the pill; above it; the distance squared */
+    for (int k = 4; k > 0; --k) {
+        if (vaa_drawn(g, first, col, row - k))
+            below = k;
+        above |= vaa_drawn(g, first, col, row + k);
+    }
+    if (below && !g->light)
+        return (uint8_t)((below == 1 && even) || (below == 2 && quarter) ? VAA_THIRD | VAA_PANEL : 0);
+    if (below == 1)
+        return (uint8_t)(VAA_THIRD | (even ? VAA_GREY : VAA_LIGHT_GREY));
+    if (below)
+        return (uint8_t)(below == 2 || even ? VAA_THIRD | VAA_LIGHT_GREY : 0);
+    for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx)
+            if (dx * dx + dy * dy < d2 && vaa_drawn(g, first, col + dx, row + dy))
+                d2 = dx * dx + dy * dy;
+    if (!g->light)
+        return (uint8_t)(d2 <= 1 && !above && quarter_down ? VAA_THIRD | VAA_PANEL : 0);
+    return (uint8_t)((d2 <= 1 && (!above || even)) || (d2 <= 5 && !above && even) ? VAA_THIRD | VAA_LIGHT_GREY : 0);
 }
 
 /* the popup without its track, vaa_out_w x vaa_out_h bytes (alpha << 4 | index; 0 transparent), every pixel drawn: the
@@ -326,6 +337,10 @@ static inline int vaa_shadow(const struct vaa_geom* g, int col, int row)
 static inline void vaa_base(const struct vaa_geom* g, int muted, int type, uint8_t* out)
 {
     const int right = vaa_out_w(g) - vaa_left(g), bottom = vaa_out_h(g) - vaa_top(g);
+    int first[VAA_H] = {0};
+    for (int row = 0; row < g->h; ++row)
+        while (first[row] < g->w && vaa_pill(g, first[row], row) < 3)
+            ++first[row];
     for (int row = -vaa_top(g); row < bottom; ++row)
         for (int col = -vaa_left(g); col < right; ++col) {
             const int c = vaa_pill(g, col, row);
@@ -337,10 +352,8 @@ static inline void vaa_base(const struct vaa_geom* g, int muted, int type, uint8
                 if (ic)
                     p = vaa_edge(g, VAA_WHITE, VAA_PANEL, ic);
             }
-            if (!p && !g->carplay && col >= g->cut_left - vaa_left(g) && col < right - g->cut_right) {
-                const int a = vaa_shadow(g, col, row);
-                p = (uint8_t)(a ? a << 4 | (g->light ? VAA_WHITE : VAA_PANEL) : 0);
-            }
+            if (!p && !g->carplay && col >= g->cut_left - vaa_left(g) && col < right - g->cut_right)
+                p = vaa_shadow(g, first, col, row);
             out[vaa_at(g, col, row)] = p;
         }
 }

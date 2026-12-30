@@ -1262,6 +1262,7 @@ static int g_carplay = 1;   /* the last phone known (layout_poll): until one is,
 /* the volume popup's pixels and colours (nbt_volume_aa.h), Android Auto's look or Apple's by the phone (g_carplay) */
 #define VAA_PANEL VOL_DARK
 #define VAA_GREY VOL_LIGHT
+#define VAA_LIGHT_GREY VOL_EDGE
 #define VAA_ACTIVE VOL_CREAM
 #define VAA_TRACK VOL_TRACK
 #define VAA_WHITE VOL_PALE

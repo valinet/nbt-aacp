@@ -440,7 +440,7 @@ static int aa_frame_diff(const struct vaa_geom* g, int hx, int muted, int type)
     return bad;
 }
 
-/* the pill's own pixels in the entry index (its shadow, at most alpha 2, shares one: not counted) */
+/* the pill's own pixels in the entry index (alpha above 2; at night the shadow's few pixels in the panel's entry too) */
 static int count_index(const uint8_t* px, int n, int index)
 {
     int c = 0;
@@ -789,9 +789,10 @@ static void test_aa_light_shape(void)
     vaa_bar_at(&g, vaa_travel(&g) / 2, b);
     const int n = vaa_out_w(&g) * vaa_out_h(&g);
     int same_alpha = 1;
-    for (int i = 0; i < n; ++i)
-        same_alpha &= (a[i] >> 4) == (b[i] >> 4);
-    check("light: the same shape (opacities) as the dark look", same_alpha);
+    for (int row = 0; row < g.h; ++row)
+        for (int col = 0; col < g.w; ++col)
+            same_alpha &= vaa_pill(&g, col, row) < 3 || (a[vaa_at(&g, col, row)] >> 4) == (b[vaa_at(&g, col, row)] >> 4);
+    check("light: the pill's shape (opacities) as in the dark look (the shadow around it differs by look on purpose)", same_alpha);
     check("light: panel, track, fill and icon all there", count_index(a, n, VAA_PANEL) > 10000 &&
                                                              count_index(a, n, VAA_TRACK) > 500 &&
                                                              count_index(a, n, VAA_ACTIVE) > 500 &&
@@ -1029,103 +1030,134 @@ static void aa_base_plain(const struct vaa_geom* g, int muted, int type, uint8_t
         }
 }
 
-/* the drawn rectangle's alpha at the pill's pixel col, row; 0 past the rectangle, -1 where the pill itself is drawn */
-static int aa_shadow_at(const struct vaa_geom* g, const uint8_t* px, int col, int row)
+/* the drawn rectangle's byte at the pill's pixel col, row; 0 past the rectangle */
+static int aa_px(const struct vaa_geom* g, const uint8_t* px, int col, int row)
 {
     if (col < -VAA_PAD_LEFT || col >= g->w + VAA_PAD_RIGHT || row < -VAA_PAD_TOP || row >= g->h + VAA_PAD_BOTTOM)
         return 0;
-    return vaa_pill(g, col, row) < 3 ? px[vaa_at(g, col, row)] >> 4 : -1;
+    return px[vaa_at(g, col, row)];
 }
 
-/* the shadow has no hard line: outward from the pill, straight or diagonal, never more than one alpha from a pixel to
- * the next (the last one to nothing too), and none above 2 */
-static int aa_shadow_soft(const struct vaa_geom* g, const uint8_t* px)
+/* the shadow's byte as it should be at the pill's pixel col, row, looked up in the pill's coverage around it; 0 where the
+ * pill itself is drawn */
+static int aa_shadow_want(const struct vaa_geom* g, int col, int row)
 {
-    for (int row = -VAA_PAD_TOP; row < g->h + VAA_PAD_BOTTOM; ++row)
-        for (int col = -VAA_PAD_LEFT; col < g->w + VAA_PAD_RIGHT; ++col) {
-            const int a = aa_shadow_at(g, px, col, row);
-            if (a > 2)
-                return 0;
-            for (int k = 0; a >= 0 && k < 9; ++k) {
-                const int b = aa_shadow_at(g, px, col + k % 3 - 1, row + k / 3 - 1);
-                if (b >= 0 && abs(a - b) > 1)
-                    return 0;
-            }
-        }
-    return 1;
+    const int even = (col + row) % 2 == 0, quarter = (col + 4 + (row % 2 ? 2 : 0)) % 4 == 0,
+              quarter_down = (row + 4 + (col % 2 ? 2 : 0)) % 4 == 0;
+    int below = 0, above = 0, d2 = 99;
+    if (vaa_pill(g, col, row) >= 3)
+        return 0;
+    for (int k = 1; k <= 4; ++k) {
+        if (!below && vaa_pill(g, col, row - k) >= 3)
+            below = k;
+        above |= vaa_pill(g, col, row + k) >= 3;
+    }
+    for (int i = 0; i < 25; ++i) {
+        const int dx = i % 5 - 2, dy = i / 5 - 2, d = dx * dx + dy * dy;
+        if (d < d2 && vaa_pill(g, col + dx, row + dy) >= 3)
+            d2 = d;
+    }
+    if (!g->light)
+        return (below == 1 && even) || (below == 2 && quarter) || (!below && !above && d2 <= 1 && quarter_down)
+                   ? 6 << 4 | VOL_DARK : 0;
+    if (below)
+        return below == 1 && even ? 6 << 4 | VOL_LIGHT : below <= 2 || even ? 6 << 4 | VOL_EDGE : 0;
+    if (above)
+        return d2 <= 1 && even ? 6 << 4 | VOL_EDGE : 0;
+    return d2 <= 1 || (d2 <= 5 && even) ? 6 << 4 | VOL_EDGE : 0;
 }
 
-/* the shadow by itself: around the pill only, in the look's near-black entry, falling downward, whole, soft */
+/* how many pixels of shadow there should be beside the pill, in the columns past its right or left end */
+static int aa_side_want(const struct vaa_geom* g, int right)
+{
+    int c = 0;
+    for (int row = -8; row < g->h + 8; ++row)
+        for (int d = 0; d < 8; ++d)
+            c += aa_shadow_want(g, right ? g->w + d : -1 - d, row) != 0;
+    return c;
+}
+
+/* how many of the n pixels from col, row on (across, or down) have the byte p */
+static int aa_count(const struct vaa_geom* g, const uint8_t* px, int col, int row, int down, int n, int p)
+{
+    int c = 0;
+    for (int i = 0; i < n; ++i)
+        c += aa_px(g, px, col + (down ? 0 : i), row + (down ? i : 0)) == p;
+    return c;
+}
+
+/* the shadow by itself: around the pill only, more below, in an opacity the screen has */
 static void test_aa_shadow(void)
 {
-    static const int widths[3] = {VAA_W, 330, VAA_MIN_W};
+    static const int widths[4] = {VAA_W, 330, VAA_MIN_W, 341};   /* 341: the patterns' phase the same at both ends */
     static uint8_t px[AA_BYTES + 16], plain[VAA_W * VAA_H];
-    int laid = 1, own = 1, outside = 1, index = 1, alpha = 1, mirror = 1, down = 1, inside = 1, reach = 1, soft = 1;
-    for (int k = 0; k < 3 * 2 * 4; ++k) {
-        const int fw = widths[k % 3], light = k / 3 % 2, muted = k / 6 % 2, type = 1 + k / 12;
+    int laid = 1, own = 1, inside = 1, alpha = 1, rule = 1, whole = 1, mirror = 1, below = 1, beside = 1, above = 1;
+    for (int k = 0; k < 4 * 2 * 2 * 2; ++k) {
+        const int fw = widths[k % 4], light = k / 4 % 2, muted = k / 8 % 2, type = 1 + k / 16;
         struct vaa_geom g;
         laid &= vaa_layout(1280, 480, 200, 200 + fw, 0, &g) && g.w == fw && !g.cut_left && !g.cut_right;
         g.light = light;
         memset(px, 0xee, sizeof(px));
         vaa_base(&g, muted, type, px);
         aa_base_plain(&g, muted, type, plain);
-        const int w = vaa_out_w(&g), h = vaa_out_h(&g);
-        for (int i = w * h; i < (int)sizeof(px); ++i)
+        for (int i = vaa_out_w(&g) * vaa_out_h(&g); i < (int)sizeof(px); ++i)
             inside &= px[i] == 0xee;
-        int edge[4] = {0, 0, 0, 0};   /* the shadow's pixels in the first and last column and row */
-        for (int row = 0; row < h; ++row)
-            for (int col = 0; col < w; ++col) {
-                const int pc = col - VAA_PAD_LEFT, pr = row - VAA_PAD_TOP;
-                const uint8_t p = px[row * w + col],
-                              q = pc >= 0 && pc < g.w && pr >= 0 && pr < g.h ? plain[pr * g.w + pc] : 0;
-                if (q) {
-                    own &= p == q;
+        for (int row = -8; row < g.h + 8; ++row)
+            for (int col = -8; col < g.w + 8; ++col) {
+                const int p = aa_px(&g, px, col, row), want = aa_shadow_want(&g, col, row);
+                if (vaa_pill(&g, col, row) >= 3) {
+                    own &= p == plain[row * g.w + col];
                     continue;
                 }
-                if (!p)
-                    continue;
-                index &= (p & 15) == (light ? VAA_WHITE : VAA_PANEL);
-                alpha &= (p >> 4) >= 1 && (p >> 4) <= 2;
-                mirror &= p == px[row * w + w - 1 - col];
-                edge[0] += col == 0;
-                edge[1] += row == 0;
-                edge[2] += col == w - 1;
-                edge[3] += row == h - 1;
+                rule &= p == want;
+                alpha &= !p || p >> 4 == 6;
+                whole &= !want || (col >= -VAA_PAD_LEFT && col < g.w + VAA_PAD_RIGHT && row >= -VAA_PAD_TOP &&
+                                   row < g.h + VAA_PAD_BOTTOM);
+                mirror &= fw != 341 || p == aa_px(&g, px, g.w - 1 - col, row);
             }
-        soft &= aa_shadow_soft(&g, px);
-        reach &= edge[0] > 0 && edge[1] > 0 && edge[2] > 0 && edge[3] > 0;
-        /* nothing cut off: one pixel past the rectangle on every side the shadow has no alpha left */
-        for (int col = -VAA_PAD_LEFT - 1; col <= g.w + VAA_PAD_RIGHT; ++col)
-            outside &= !vaa_shadow(&g, col, -VAA_PAD_TOP - 1) && !vaa_shadow(&g, col, g.h + VAA_PAD_BOTTOM);
-        for (int row = -VAA_PAD_TOP - 1; row <= g.h + VAA_PAD_BOTTOM; ++row)
-            outside &= !vaa_shadow(&g, -VAA_PAD_LEFT - 1, row) && !vaa_shadow(&g, g.w + VAA_PAD_RIGHT, row);
-        const int mid = g.w / 2;
-        for (int d = 0; d < VAA_PAD_BOTTOM; ++d) {
-            const int below = px[vaa_at(&g, mid, g.h + d)] >> 4,
-                      above = d < VAA_PAD_TOP ? px[vaa_at(&g, mid, -1 - d)] >> 4 : 0;
-            down &= below > 0 && below > above && (!d || below <= px[vaa_at(&g, mid, g.h + d - 1)] >> 4);
+        /* by hand, 16 pixels under and over the flat middle and 8 down the ends' middle: how many have which byte */
+        const int mid = g.w / 2, side = g.h / 2 - 4, grey = 6 << 4 | VOL_LIGHT, soft = 6 << 4 | VOL_EDGE, dark = 6 << 4 | VOL_DARK;
+        if (light) {
+            below &= aa_count(&g, px, mid, g.h, 0, 16, grey) == 8 && aa_count(&g, px, mid, g.h, 0, 16, soft) == 8 &&
+                     aa_count(&g, px, mid, g.h + 1, 0, 16, soft) == 16 && aa_count(&g, px, mid, g.h + 2, 0, 16, soft) == 8 &&
+                     aa_count(&g, px, mid, g.h + 3, 0, 16, soft) == 8;
+            above &= aa_count(&g, px, mid, -1, 0, 16, soft) == 8 && aa_count(&g, px, mid, -1, 0, 16, 0) == 8;
+        } else {
+            below &= aa_count(&g, px, mid, g.h, 0, 16, dark) == 8 && aa_count(&g, px, mid, g.h + 1, 0, 16, dark) == 4 &&
+                     aa_count(&g, px, mid, g.h + 2, 0, 16, 0) == 16 && aa_count(&g, px, mid, g.h + 3, 0, 16, 0) == 16;
+            above &= aa_count(&g, px, -8, -1, 0, g.w + 16, 0) == g.w + 16;
         }
-        down &= px[vaa_at(&g, mid, -1)] >> 4 > 0;
+        below &= aa_count(&g, px, mid, g.h + 4, 0, 16, 0) == 16;
+        above &= aa_count(&g, px, mid, -2, 0, 16, 0) == 16;
+        for (int end = 0; end < 2; ++end) {
+            const int at = end ? g.w : -1, out = end ? 1 : -1;
+            if (light)
+                beside &= aa_count(&g, px, at, side, 1, 8, soft) == 8 && aa_count(&g, px, at + out, side, 1, 8, soft) == 4;
+            else
+                beside &= aa_count(&g, px, at, side, 1, 8, dark) == 2 && aa_count(&g, px, at + out, side, 1, 8, 0) == 8;
+            beside &= aa_count(&g, px, at + 2 * out, side, 1, 8, 0) == 8;
+        }
     }
-    check("shadow: the three widths laid out, nothing cut", laid);
+    check("shadow: the widths laid out, nothing cut", laid);
     check("shadow: the pill's own pixels as without it", own);
     check("shadow: nothing written past the rectangle", inside);
-    check("shadow: in the panel's entry, in the light colours the icon's", index);
-    check("shadow: alphas 1..2", alpha);
-    check("shadow: no hard line, one alpha at most from a pixel to the next", soft);
-    check("shadow: left and right mirror images", mirror);
-    check("shadow: falls downward, weaker with the distance", down);
-    check("shadow: none cut off at the rectangle's border", outside);
-    check("shadow: reaches the rectangle's border on every side (no larger than needed)", reach);
+    check("shadow: a third opaque everywhere, no alpha the screen does not have", alpha);
+    check("shadow: every pixel around the pill by its distance, also at the round ends", rule);
+    check("shadow: none cut off at the rectangle's border", whole);
+    check("shadow: the left end's mirrors the right end's", mirror);
+    check("shadow: four rows below the pill, thinner with the distance (night: two), the fifth empty", below);
+    check("shadow: beside the pill one full column, one thinned (night: one in four of one column), then none", beside);
+    check("shadow: above the pill one thinned row (night: none), then none", above);
     check("shadow: the rectangle stays in the picture at rest", (int)VAA_PAD_TOP <= (int)VAA_TOP);
 }
 
-/* the pill's place does not move for the shadow: at every step of its life where CarPlay's is, which has none */
+/* the pill's place does not move for the shadow: at every step of its life where CarPlay's is, which has none; and the
+ * shadow leaves nothing behind: at every step the frame has pixels only in the drawn rectangle, after the last one none */
 static void test_aa_shadow_slide(void)
 {
     enum { STEPS = (VOL_IN_MS + VOL_SHOW_MS + VOL_OUT_MS) / 10 + 4 };
     static int y[2][STEPS], a[2][STEPS];
-    int same = 1, slid = 0, x_ok = 1;
+    int same = 1, slid = 0, x_ok = 1, left = 0;
     for (int look = 0; look < 2; ++look) {
         aa_scene(1280, 0);
         g_carplay = look;
@@ -1136,6 +1168,11 @@ static void test_aa_shadow_slide(void)
             a[look][k] = g_sub.vol_in ? g_vol.last_alpha : 0;
             if (!look && g_sub.vol_in)
                 x_ok &= g_vol.drawn_x == 512 - VAA_PAD_LEFT;
+            for (int i = 0; !look && i < g_sub.fw * g_sub.fh; ++i) {
+                const int fx = i % g_sub.fw - g_vol.drawn_x, fy = i / g_sub.fw - g_vol.drawn_y;
+                left += g_sub.frame[i] && (!g_sub.vol_in || fx < 0 || fx >= g_vol.drawn_w || fy < 0 || fy >= g_vol.drawn_h ||
+                                           !g_vol_px[fy * g_vol.drawn_w + fx]);
+            }
         }
     }
     for (int k = 0; k < STEPS; ++k) {
@@ -1143,6 +1180,7 @@ static void test_aa_shadow_slide(void)
         slid += y[0][k] != VAA_TOP && y[0][k] != -1000;
     }
     check("shadow: the pill's place and fade at every step as CarPlay's", same && slid > 20 && x_ok);
+    check("shadow: no pixel left behind while the bar slides nor after it", !left && !g_sub.vol_in);
     g_carplay = 1;
 }
 
@@ -1184,17 +1222,25 @@ static void test_aa_shadow_beside_the_bar(void)
 {
     static const int room[5] = {VAA_W, VAA_W + 2, VAA_W + 2 * VAA_SHIFT + 20, VAA_MIN_W, VAA_W};
     int in = 1, cut = 1;
-    for (int right = 0; right < 2; ++right)
-        for (int k = 0; k < 5; ++k) {
-            const int fw = AA_NAVBAR_W + room[k], lo = right ? 0 : AA_NAVBAR_W, hi = right ? room[k] : fw;
-            aa_scene(fw, right);
-            put_file(VOL_FILE, "1 25 40 0 1\n");
-            run_to(1000, 1000 + VOL_IN_MS);
-            in &= aa_only_in(lo, hi);
-            /* toward the bar: whole only where the look has room to shift; the pill at its place */
-            const int c = g_vol_px[(VAA_PAD_TOP + VAA_H / 2) * g_vol.drawn_w + (right ? g_vol.drawn_w - 1 : 0)];
-            cut &= k == 2 ? c != 0 : c == 0;
-        }
+    for (int light = 0; light < 2; ++light)
+        for (int right = 0; right < 2; ++right)
+            for (int k = 0; k < 5; ++k) {
+                const int fw = AA_NAVBAR_W + room[k], lo = right ? 0 : AA_NAVBAR_W, hi = right ? room[k] : fw;
+                aa_scene(fw, right);
+                put_file(NBT_DAY_NIGHT_SCHEME, light ? "day\n" : 0);
+                put_file(VOL_FILE, "1 25 40 0 1\n");
+                run_to(1000, 1000 + VOL_IN_MS);
+                in &= aa_only_in(lo, hi) && g_vol_day == light;
+                /* toward the bar: whole only where the look has room to shift; the pill at its place */
+                struct vaa_geom g;
+                vaa_place(&g);
+                int c = 0;
+                for (int row = -VAA_PAD_TOP; row < g.h + VAA_PAD_BOTTOM; ++row)
+                    for (int d = 0; d < (right ? VAA_PAD_RIGHT : VAA_PAD_LEFT); ++d)
+                        c += aa_px(&g, g_vol_px, right ? g.w + d : -1 - d, row) != 0;
+                cut &= k == 2 ? c == aa_side_want(&g, right) : c == 0;
+            }
+    put_file(NBT_DAY_NIGHT_SCHEME, 0);
     check("shadow: never in the navigation bar's columns nor out of the picture", in);
     check("shadow: cut only where there is no room beside the bar, drawn anew when that changes", cut);
 
