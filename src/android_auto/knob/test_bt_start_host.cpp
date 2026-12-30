@@ -16,7 +16,61 @@ static long long setAt(long long heard, long long waits) {
     return -1;
 }
 
+// A wireless Android Auto session from 0 ms on, a pass every 50 ms, the car's answer 100 ms after it is asked. A phone is
+// the telephone from `connectedAt` on (-1 never), it is busy in [busyFrom, busyTo), the car answers from `answersAt` on.
+struct Run { int asks, sends, silent; long long firstAsk, sendAt[8], endAt; btstart::CallStep end; bool sentBusy; };
+static Run callRun(long long connectedAt, long long busyFrom, long long busyTo, long long answersAt, long long length = 400000) {
+    btstart::CallLink c;
+    btstart::callStart(c, 0);
+    Run r = {0, 0, 0, -1, {0}, -1, btstart::kCallWait, false};
+    long long asked = -1;
+    for (long long t = 0; t < length; t += 50) {
+        const bool busy = t >= busyFrom && t < busyTo;
+        const bool known = asked >= 0 && t >= asked + 100 && t >= answersAt;
+        const btstart::CallStep s = btstart::callStep(c, t, busy, known, known && connectedAt >= 0 && t >= connectedAt);
+        if (s == btstart::kCallAsk) { asked = t; if (!r.asks++) r.firstAsk = t; }
+        if (s == btstart::kCallSend) { if (r.sends < 8) r.sendAt[r.sends] = t; ++r.sends; r.sentBusy |= busy; }
+        if (s == btstart::kCallSilent) ++r.silent;
+        if (c.over && r.endAt < 0) { r.endAt = t; r.end = s; }
+    }
+    return r;
+}
+
+static void callTests() {
+    Run r = callRun(0, 0, 0, 0);
+    check("call link: a phone is the telephone: asked at 10 s, nothing sent, over",
+          r.firstAsk == 10000 && r.asks == 1 && !r.sends && r.end == btstart::kCallConnected);
+    r = callRun(-1, 0, 0, 0);
+    check("call link: none ever: 5 requests, then over", r.sends == 5 && r.end == btstart::kCallFailed);
+    bool apart = true;
+    for (int i = 1; i < 5; ++i) apart = apart && r.sendAt[i] - r.sendAt[i - 1] >= 15000 && r.sendAt[i] - r.sendAt[i - 1] <= 15200;
+    check("... the first after about 10 s, then about 15 s apart", r.sendAt[0] >= 10000 && r.sendAt[0] <= 10200 && apart);
+    check("... each after an answer of its own, one more look after the last", r.asks == 6 && r.endAt - r.sendAt[4] >= 15000);
+    r = callRun(12000, 0, 0, 0);
+    check("call link: connected after the first request: no second", r.sends == 1 && r.end == btstart::kCallConnected);
+    r = callRun(75000, 0, 0, 0);
+    check("call link: connected after the fifth: seen", r.sends == 5 && r.end == btstart::kCallConnected);
+    r = callRun(-1, 5000, 60000, 0);
+    check("call link: a call: nothing asked or sent until it is over", r.firstAsk == 60000 && r.sends == 5 && !r.sentBusy);
+    r = callRun(-1, 10050, 30000, 0);
+    check("call link: busy between question and answer: asked again after it", r.asks == 7 && r.sendAt[0] > 30000 && !r.sentBusy);
+    r = callRun(40000, 10050, 60000, 0);
+    check("call link: another phone connected meanwhile: it stays", !r.sends && r.end == btstart::kCallConnected);
+    r = callRun(-1, 0, 0, 1000000);
+    check("call link: no answer: nothing sent, over after 12 looks", !r.sends && r.silent == 12 && r.end == btstart::kCallSilent);
+    r = callRun(-1, 0, 0, 50000);
+    check("call link: a late answer: the 5 requests from then on", r.sends == 5 && r.sendAt[0] >= 50000 && r.silent > 0);
+    btstart::CallLink c;
+    btstart::callStart(c, 0);
+    btstart::callStep(c, 10000, false, false, false);
+    check("call link: one instance says connected, the other nothing yet: over",
+          btstart::callStep(c, 10050, false, false, true) == btstart::kCallConnected && c.over);
+    btstart::callStart(c, 500000);
+    check("call link: the next session starts anew", !c.over && !c.tries && c.next == 510000);
+}
+
 int main() {
+    callTests();
     const long long car = setAt(39100, 46000);   // the car's start of 2026-12-15 (78.7 s then)
     check("local wireless: as soon as nbt_carplay waits", car >= 46000 && car <= 46500);
     check("the unit not heard yet: when it is", setAt(52000, 46000) >= 52000 && setAt(52000, 46000) <= 52500);

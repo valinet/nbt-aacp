@@ -40,4 +40,47 @@ inline bool stepIsReady(const char* line) {
            (line[5] == '\0' || line[5] == '\n' || line[5] == '\r');
 }
 
+// Wireless Android Auto's calls (2026-12-26, a Galaxy S24): after a restart of the NBT the phone sometimes connects to the
+// car's Bluetooth for its audio only, not as a telephone, and a call then plays on the phone. So during the session
+// the car is asked whether a phone is its telephone, and if none is, to connect the session's own phone.
+const long long kCallFirstMs = 10000;   // from the phone's session to the first look: the car's own connecting first
+const long long kCallEveryMs = 15000;   // from a request to the look at what came of it, and from look to look
+const long long kCallAnswerMs = 2000;   // for the car's answer
+const int kCallMaxTries = 5;            // requests per session
+const int kCallMaxSilent = 12;          // looks without an answer (the units answer late after a start): 3 min
+enum CallStep {
+    kCallWait,        // nothing to do now
+    kCallAsk,         // ask the car whether a phone is its telephone
+    kCallSend,        // none is: one connect request
+    kCallConnected,   // a phone is (whichever it is, it stays): over
+    kCallFailed,      // none after the last request: over
+    kCallSilent       // no answer, so nothing is sent: again later, or over (CallLink.over)
+};
+struct CallLink {
+    long long next, askedMs;   // the next step; when the car was asked (0: it is not)
+    int tries, silent;
+    bool over;
+};
+inline void callStart(CallLink& c, long long now) {
+    c.next = now + kCallFirstMs;
+    c.askedMs = 0;
+    c.tries = c.silent = 0;
+    c.over = false;
+}
+// each pass of a wireless session's loop. busy: a call or another Bluetooth request; known / connected: the car's answer
+// since kCallAsk. A request goes out only on an answer from just now that no phone is the telephone.
+inline CallStep callStep(CallLink& c, long long now, bool busy, bool known, bool connected) {
+    if (c.over || now < c.next) return kCallWait;
+    if (busy) { c.askedMs = 0; return kCallWait; }   // what was answered before it does not count after it
+    if (!c.askedMs) { c.askedMs = now; return kCallAsk; }
+    if (connected) { c.over = true; return kCallConnected; }
+    if (!known && now - c.askedMs < kCallAnswerMs) return kCallWait;
+    c.askedMs = 0;
+    c.next = now + kCallEveryMs;
+    if (!known) { c.over = ++c.silent >= kCallMaxSilent; return kCallSilent; }
+    if (c.tries >= kCallMaxTries) { c.over = true; return kCallFailed; }
+    ++c.tries;
+    return kCallSend;
+}
+
 }   // namespace btstart

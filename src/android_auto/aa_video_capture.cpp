@@ -15,6 +15,7 @@
 //   AASession navigation callback --> nav_status() --> /fs/ram3/nbt-aa-native/nav.state
 #include "aa_video_capture.h"
 #include "aa_heading.h"
+#include "aa_car.h"
 #include "aa_nav_hold.h"
 #include "aa_session.hpp"
 #include "aa_media_out.hpp"
@@ -951,6 +952,50 @@ void car_position(nbt::AASession& session)
     session.postLocation(v[0], v[1], v[2], bearing, has, v[5], v[6] != 0);
 }
 
+// The car's speed, gear (aa_car.h) and parking brake (nbt_knob's nbt-aa-brake), looked at twice a second; NBT_CAR_SENSORS=0 (package file aa-car-sensors-off) sends
+// none. The log says once that each is there, never a value. nbt_knob writes the wheels' speed only while kSpeedWant is
+// there.
+const char* const kSpeedWant = "/fs/ram3/nbt-aa-speed-want";
+aa_car g_car;
+bool g_car_said[3];
+
+void small_file(const char* path, char* b, size_t size)
+{
+    const int fd = open(path, O_RDONLY);
+    const ssize_t n = fd >= 0 ? read(fd, b, size - 1) : 0;
+    if (fd >= 0)
+        close(fd);
+    b[n > 0 ? n : 0] = 0;
+}
+
+void car_sensors(nbt::AASession& session)
+{
+    char gear_text[64], wheel[64], trip[1700], brake[8];
+    small_file("/fs/ram3/nbt-aa-gear", gear_text, sizeof(gear_text));
+    small_file("/fs/ram3/nbt-aa-speed", wheel, sizeof(wheel));
+    small_file("/fs/ram3/nbt-aa-trip", trip, sizeof(trip));
+    small_file("/fs/ram3/nbt-aa-brake", brake, sizeof(brake));
+    const int gear = aa_car_gear(gear_text);
+    const bool braked = brake[0] == '0' || brake[0] == '1';
+    long mm_s = 0;
+    const bool moving = aa_car_speed(&g_car, wheel, trip, gear, now_ms(), &mm_s) != 0;
+    if (moving)
+        session.postCarSpeed((int32_t)mm_s);
+    if (gear != AA_CAR_GEAR_NONE)
+        session.postCarGear(gear);
+    if (braked)
+        session.postCarParkingBrake(brake[0] == '1');
+    if (moving && !g_car_said[0])
+        printf("AA_CAR speed known (%s)\n", wheel[0] ? "the wheels on the MOST bus" : "iDrive's");
+    if (gear != AA_CAR_GEAR_NONE && !g_car_said[1])
+        printf("AA_CAR gear known\n");
+    if (braked && !g_car_said[2])
+        printf("AA_CAR parking brake known\n");
+    g_car_said[0] |= moving;
+    g_car_said[1] |= gear != AA_CAR_GEAR_NONE;
+    g_car_said[2] |= braked;
+}
+
 bool allowed_key(unsigned k)
 {
     return k == 3 || k == 4 || k == 5 || (k >= 19 && k <= 23) || k == 84 || k == 85 || k == 87 || k == 88 ||
@@ -1106,6 +1151,17 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     const bool keep_still = c.live && own && !strcmp(own, "1");
     const char* gps = getenv("NBT_CAR_GPS");
     const bool car_gps = c.live && gps && !strcmp(gps, "1");
+    const char* sensors = getenv("NBT_CAR_SENSORS");
+    const bool car_values = c.live && !(sensors && !strcmp(sensors, "0"));
+    long long next_car = 0;
+    if (car_values) {   // before the start: with the car's GPS only sensors with a value are declared
+        aa_car_init(&g_car);
+        g_car_said[0] = g_car_said[1] = g_car_said[2] = false;
+        const int want = open(kSpeedWant, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (want >= 0)
+            close(want);
+        car_sensors(session);
+    }
     printf("AA_VIDEO_CAPTURE_BEGIN max_seconds=%u max_bytes=8388608 max_frames=%u no_display=1 no_audio_playback=1\n",
            seconds, c.frame_limit);
     if (!session.start(pair[0])) {
@@ -1200,6 +1256,10 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
             if (car_gps)
                 car_position(session);
         }
+        if (!bye_until && car_values && now_ms() >= next_car) {
+            next_car = now_ms() + 500;
+            car_sensors(session);
+        }
         if (!bye_until && bg_focus && now_ms() >= next_focus_check && now_ms() - start >= 2000) {
             next_focus_check = now_ms() + 250;
             const int visible = access("/fs/ram3/nbt-aa-hidden", F_OK) != 0 ||
@@ -1246,6 +1306,8 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     nbt::mic::stop();        // before the session: the capture sends to it
     unlink("/fs/ram3/nbt-aa-voice");   // a voice session the phone did not end
     session.stop();
+    if (car_values)
+        unlink(kSpeedWant);
     if (c.live)
         unlink("/fs/ram3/nbt-aa-native/nav.state");
     // USB reader's individual transfer is bounded; no cancellation of a live URB.

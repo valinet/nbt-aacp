@@ -31,6 +31,9 @@
 /* there while a ticked phone that asked for Android Auto over Bluetooth (nbt_btlink, made anew each time it asks) is on
  * its way to our Wi-Fi: native_service runs Android Auto instead of CarPlay; oneplus_native removes it when it came */
 #define NBT_AA_PHONE "/fs/ram3/nbt-aa-wireless-phone"
+/* there while a wireless Android Auto session runs, from the phone's connection to the end: its Bluetooth address, 12
+ * lowercase hex digits (native_service; nbt_knob's call link). Never for the cable or CarPlay. */
+#define NBT_AA_WIRELESS_SESSION "/fs/ram3/nbt-aa-wireless-session"
 /* there while nbt_btlink is allowed to accept AAW requests and poll/open iAP1 (native_service); absent = passive SDP mode
  * where AAW is registered for Samsung/One UI pairing and reconnect discovery without opening iAP1. Passive only from its
  * start on: native_service ends it when wireless stops, and starts it again */
