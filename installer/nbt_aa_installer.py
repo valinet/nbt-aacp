@@ -1236,6 +1236,15 @@ def find_port(host):
     return 22
 
 
+def ssh_target(args):
+    """Resolve the SSH port and user, defaulting to admin on auto-detected port 8000 and root otherwise."""
+    port = args.port or find_port(args.host)
+    user = args.user
+    if user is None:
+        user = 'admin' if not args.port and port == 8000 else 'root'
+    return port, user
+
+
 def default_state_dir():
     """Where the original-state records for an SSH open are kept, so a later close can restore the exact unit."""
     return os.path.join(os.path.expanduser('~'), '.nbt-aacp', 'ssh-state')
@@ -1296,7 +1305,8 @@ def perform(args, log):
         return
     if paramiko is None:
         raise InstallError(tr('no_paramiko'))
-    nbt = Nbt(args.host, args.port or find_port(args.host), args.user, args.password or None, args.key, log, args.dry_run)
+    port, user = ssh_target(args)
+    nbt = Nbt(args.host, port, user, args.password or None, args.key, log, args.dry_run)
     try:
         if args.dry_run:
             log('DRY RUN: only commands that read are sent; everything else is printed')
@@ -1496,7 +1506,7 @@ def run_gui(args):
     def job_args(action, **extra):
         values = {key: var.get().strip() if key != 'password' else var.get() for key, var in fields.items()}
         values.update(cli=action, srm=srm.get(), slot=slots[values['slot']], format=False, state_file=state_file,
-                      port=int(values['port']) if values['port'].isdecimal() else None)
+                      port=int(values['port']) if values['port'].isdecimal() else None, user=values['user'] or None)
         return argparse.Namespace(**{**vars(args), **values, **extra})
 
     def click(action):
@@ -1619,7 +1629,7 @@ def main():
                                            'ssh-close'], help='run without a window')
     parser.add_argument('--host', default=DEFAULT_HOST)
     parser.add_argument('--port', type=int, help='SSH port (default: the first of 22, 31 and 8000 that answers)')
-    parser.add_argument('--user', default='root')
+    parser.add_argument('--user', help='SSH user (default: admin on auto-detected port 8000, otherwise root)')
     parser.add_argument('--output', help='logs: target zip file')
     parser.add_argument('--force', action='store_true', help='install: write every file, also the unchanged ones')
     parser.add_argument('--dry-run', action='store_true',
@@ -1653,6 +1663,7 @@ def main():
     try:
         no_password = args.cli in ('ssh-state', 'ssh-open', 'ssh-close') or (args.cli == 'reboot' and args.dry_run)
         if args.method == 'ssh' and paramiko and not args.key and not no_password:
+            args.port, args.user = ssh_target(args)
             args.password = getpass.getpass('%s %s@%s: ' % (tr('password'), args.user, args.host))
         perform(args, print)
     except InstallError as exc:
