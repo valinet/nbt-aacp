@@ -192,6 +192,11 @@ const char* const kBmwTitles[]={"Send BACK","Send MENU","Trigger shortcut 8","Do
 const char* const kBmwAbout[]={"Go back to the previous screen in iDrive","Opens iDrive's main menu",
                                "Press button 8 on the user programmable row",
                                "The session will remain on screen"};
+// the units of nbt_decoder's info box (decoder.units)
+const char* const kBoxUnitsValues[]={"auto","us","uk","metric"};
+const char* const kBoxUnitsShown[]={"Automatic","US","UK","Metric"};
+const char* const kBoxUnitsAbout[]={"As set in iDrive, metric if the car does not say","\xc2\xb0" "F, miles, mph, mpg and gallons",
+                                    "\xc2\xb0" "C, miles, mph, mpg and litres","\xc2\xb0" "C, km, km/h, L/100km and litres"};
 const Choice kChoices[]={{"open-on-connect","Bring session to front",3,1,4000,46,false,kOpenValues,kOpenShown,kOpenShown,kOpenAbout},
                          {"drive-side","Driver side",3,0,4020,48,false,kSideValues,kSideShown,kSideTitles,kSideAbout},
                          {"color-scheme","Suggested Appearance",3,0,4040,49,false,kSchemeValues,kSchemeShown,kSchemeShown,kSchemeAbout},
@@ -199,7 +204,8 @@ const Choice kChoices[]={{"open-on-connect","Bring session to front",3,1,4000,46
                          {"mini-screen","Layout",3,0,4100,69,false,kLayoutValues,kLayoutShown,kLayoutShown,kLayoutAbout},
                          {"maintain-bt-on","Keep phone connected",2,0,4120,72,false,kBtValues,kBtShown,kBtShown,kBtAbout},
                          {"panel-at-start","Overlay",4,3,4140,74,false,kOverlayValues,kOverlayShown,kOverlayTitles,kOverlayAbout},
-                         {"bmw-app","BMW app should",4,0,4160,76,false,kBmwValues,kBmwShown,kBmwTitles,kBmwAbout}};
+                         {"bmw-app","BMW app should",4,0,4160,76,false,kBmwValues,kBmwShown,kBmwTitles,kBmwAbout},
+                         {"decoder.units","Units",4,0,4540,94,false,kBoxUnitsValues,kBoxUnitsShown,kBoxUnitsShown,kBoxUnitsAbout}};
 const int kChoiceCount=sizeof(kChoices)/sizeof(kChoices[0]);
 // "Overlay" opens page 74, whose first row (a name and its value, as the rows above) opens the options' page 78;
 // ids as a row's from its base

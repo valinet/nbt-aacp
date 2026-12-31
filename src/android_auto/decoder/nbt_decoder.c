@@ -881,6 +881,88 @@ static int cds_value(const char* text, const char* name, const char* key, double
     return 0;
 }
 
+/* ---- units of the info box ("Units" in Display > Overlay) ----
+ * decoder.units in the package: "metric", "us" or "uk"; none: as set in iDrive, from CDS vehicle.units, which the HMI
+ * plugin keeps in UNITS_FILE ({"units":{"consumption":3,"distance":2,"fuel":1,"temperature":2,...}}, numbers as in
+ * BimmerGestalt's AAIdrive, CDSValues.kt); what the car does not say is metric, as the box was before.
+ * That US F82 says fuel 1 (litres) beside mpg, miles and F (2026-12-31), so with US mpg the tank is in US gallons.
+ * The car's averages come in the unit set in iDrive, with that unit's number beside them (a US F82, 2026-12-29:
+ * averageConsumption2 20.3 "unit":3, averageSpeed2 32.1 "unit":2: mpg and mph). The cluster's averages are taken to be in
+ * the same unit. The other values are taken as metric whatever is set: range (448 with 45 l in that car), the tank, the
+ * temperatures, the current speed; the cluster's trip distance too, not compared with iDrive's page in a car with miles. */
+#define UNITS_FILE "/fs/ram3/nbt-aa-units"
+enum { U_L100 = 1, U_MPG_UK, U_MPG_US, U_KM_L };       /* consumption */
+enum { U_LITRE = 1, U_GAL_UK, U_GAL_US };              /* fuel */
+typedef struct { int cons, dist, fuel, temp; } Units;  /* dist 1 km, 2 miles; temp 1 C, 2 F */
+#define UNITS_METRIC {U_L100, 1, U_LITRE, 1}
+static Units g_units = UNITS_METRIC, g_car_units = UNITS_METRIC;   /* shown; set in iDrive */
+#define KM_PER_MILE 1.609344
+
+static int unit_in(const char* text, const char* key, int last)
+{
+    char k[24];
+    int v = 0;
+    snprintf(k, sizeof(k), "\"%s\":", key);
+    const char* p = strstr(text, k);
+    return p && sscanf(p + strlen(k), "%d", &v) == 1 && v >= 1 && v <= last ? v : 0;
+}
+
+/* car = UNITS_FILE's text, set = decoder.units' */
+static void units_set(const char* car, const char* set)
+{
+    static const Units metric = UNITS_METRIC, us = {U_MPG_US, 2, U_GAL_US, 2}, uk = {U_MPG_UK, 2, U_LITRE, 1};
+    const Units said = {unit_in(car, "consumption", U_KM_L), unit_in(car, "distance", 2),
+                        unit_in(car, "fuel", U_GAL_US), unit_in(car, "temperature", 2)};
+    const Units c = {said.cons ? said.cons : U_L100, said.dist ? said.dist : 1,
+                     said.cons == U_MPG_US ? U_GAL_US : said.fuel ? said.fuel : U_LITRE,
+                     said.temp ? said.temp : 1};
+    const Units* const by_hand = !strncmp(set, "metric", 6) ? &metric : !strncmp(set, "us", 2) ? &us
+                                 : !strncmp(set, "uk", 2) ? &uk : 0;
+    g_car_units = c;
+    g_units = by_hand ? *by_hand : c;
+}
+
+static double temp_shown(double c) { return g_units.temp == 2 ? c * 1.8 + 32 : c; }
+static double dist_shown(double km) { return g_units.dist == 2 ? km / KM_PER_MILE : km; }
+static const char* dist_name(void) { return g_units.dist == 2 ? "mi" : "km"; }
+static const char* speed_name(void) { return g_units.dist == 2 ? "mph" : "km/h"; }
+static double fuel_shown(double l)
+{
+    return g_units.fuel == U_GAL_US ? l / 3.785412 : g_units.fuel == U_GAL_UK ? l / 4.54609 : l;
+}
+static const char* cons_name(void)
+{
+    return g_units.cons == U_L100 ? "L/100km" : g_units.cons == U_KM_L ? "km/L" : "mpg";
+}
+/* l/100 km <-> a unit's number: the same step both ways */
+static double cons_turn(double v, int unit)
+{
+    const double k = unit == U_MPG_UK ? 282.481 : unit == U_MPG_US ? 235.215 : 100.0;
+    return unit == U_L100 ? v : v > 0.0001 ? k / v : 0;
+}
+/* a consumption in unit "from" as text in the shown one */
+static void cons_text(char* out, size_t size, const char* icon, double v, int from)
+{
+    if (from != g_units.cons)
+        v = cons_turn(cons_turn(v, from), g_units.cons);
+    if (g_units.cons != U_L100 && (v <= 0 || v > 99.9))   /* rolling, next to no fuel */
+        snprintf(out, size, "%s99+ %s", icon, cons_name());
+    else
+        snprintf(out, size, v >= 99.95 ? "%s%.0f %s" : "%s%.1f %s", icon, v, cons_name());
+}
+/* the averages' own unit: the number beside CDS's value, else the one set in iDrive */
+static int average_unit(const char* cds, const char* name, int last, int set)
+{
+    double u;
+    return cds_value(cds, name, "unit", &u) && u >= 1 && u <= last ? (int)u : set;
+}
+static void speed_text(char* out, size_t size, double v, int from)
+{
+    if (from != g_units.dist)
+        v = from == 2 ? v * KM_PER_MILE : v / KM_PER_MILE;
+    snprintf(out, size, I_GAUGE "%.1f %s", v, speed_name());
+}
+
 /* a filled circle (4 x 4 samples per pixel) in the drawing, level = brightness in percent of the text's */
 static void panel_dot(double cx, double cy, double r, int level)
 {
@@ -959,10 +1041,10 @@ static void panel_compose(void)
                 }
                 last = now;
                 if (secs >= 1)
-                    snprintf(avg, sizeof(avg), I_GAUGE "%.1f km/h", km / secs * 3600.0);
+                    speed_text(avg, sizeof(avg), km / secs * 3600.0, 1);
                 else
-                    strcpy(avg, I_GAUGE "-- km/h");
-                {   /* the cluster's overlay menu shows it (nbt_knob, 2026-12-03) */
+                    snprintf(avg, sizeof(avg), I_GAUGE "-- %s", speed_name());
+                {   /* the cluster's overlay menu shows it (nbt_knob, 2026-12-03), always in km/h */
                     char now_txt[24];
                     FILE* nf;
                     if (secs >= 1)
@@ -1011,9 +1093,9 @@ static void panel_compose(void)
     else
         strcpy(b, I_STOPWATCH "-- min");
     if (kombi_value(kombi, "km", &v))
-        snprintf(c, sizeof(c), I_ROAD "%d km", v);
+        snprintf(c, sizeof(c), I_ROAD "%.0f %s", dist_shown(v), dist_name());
     else
-        strcpy(c, I_ROAD "-- km");
+        snprintf(c, sizeof(c), I_ROAD "-- %s", dist_name());
     if (paged) {
         strcpy(pg[0], a);
         strcpy(pg[1], b);
@@ -1024,18 +1106,20 @@ static void panel_compose(void)
         panel_text_at(c, L, top[0], 2);
     }
     /* 2: average consumption and speed (cluster, x0.1; CDS averageConsumption2 / averageSpeed2 otherwise) */
+    const int cons_unit = average_unit(cds, "driving.averageConsumption", U_KM_L, g_car_units.cons);
+    const int speed_unit = average_unit(cds, "driving.averageSpeed", 2, g_car_units.dist);
     if (kombi_value(kombi, "cons", &v) && v < 4095)
-        snprintf(a, sizeof(a), I_PUMP "%d.%d L/100km", v / 10, v % 10);
+        cons_text(a, sizeof(a), I_PUMP, v / 10.0, cons_unit);
     else if (cds_value(cds, "driving.averageConsumption", "averageConsumption2", &x))
-        snprintf(a, sizeof(a), I_PUMP "%.1f L/100km", x);
+        cons_text(a, sizeof(a), I_PUMP, x, cons_unit);
     else
-        strcpy(a, I_PUMP "-- L/100km");
+        snprintf(a, sizeof(a), I_PUMP "-- %s", cons_name());
     if (kombi_value(kombi, "speed", &v) && v < 4095)
-        snprintf(b, sizeof(b), I_GAUGE "%d.%d km/h", v / 10, v % 10);
+        speed_text(b, sizeof(b), v / 10.0, speed_unit);
     else if (cds_value(cds, "driving.averageSpeed", "averageSpeed2", &x))
-        snprintf(b, sizeof(b), I_GAUGE "%.1f km/h", x);
+        speed_text(b, sizeof(b), x, speed_unit);
     else
-        strcpy(b, I_GAUGE "-- km/h");
+        snprintf(b, sizeof(b), I_GAUGE "-- %s", speed_name());
     if (paged) {
         strcpy(pg[3], a);
         strcpy(pg[4], b);
@@ -1048,14 +1132,15 @@ static void panel_compose(void)
      * (decoder.fuelscale: microlitres per count x 1000, default 1000), so L/h = counts per second x 0.0036. The rate is
      * taken over the last 5 s (one sample a second, each step unwrapped on its own); from 5 km/h on
      * (driving.speedActual) it is shown as L/100km. */
+    const char* const fuel = g_units.fuel == U_LITRE ? "L" : "gal";
     if (cds_value(cds, "sensors.fuel", "range", &x))
-        snprintf(a, sizeof(a), I_RANGE "%.0f km", x);
+        snprintf(a, sizeof(a), I_RANGE "%.0f %s", dist_shown(x), dist_name());
     else
-        strcpy(a, I_RANGE "-- km");
+        snprintf(a, sizeof(a), I_RANGE "-- %s", dist_name());
     if (cds_value(cds, "sensors.fuel", "tanklevel", &x))
-        snprintf(b, sizeof(b), I_CAN "%.0f L", x);
+        snprintf(b, sizeof(b), I_CAN "%.0f %s", fuel_shown(x), fuel);
     else
-        strcpy(b, I_CAN "-- L");
+        snprintf(b, sizeof(b), I_CAN "-- %s", fuel);
     {
         enum { SAMPLES = 6 };
         static long long when[SAMPLES];
@@ -1064,7 +1149,7 @@ static void panel_compose(void)
         static long scale = -1;
         if (scale < 0)
             scale = read_number(RT_DIR "/decoder.fuelscale", 1000);
-        strcpy(c, I_DROP "-- L/h");
+        snprintf(c, sizeof(c), I_DROP "-- %s/h", fuel);
         if (cds_value(cds, "engine.consumption", "consumption", &x)) {
             if (n == SAMPLES) {
                 memmove(when, when + 1, sizeof(when[0]) * (SAMPLES - 1));
@@ -1082,10 +1167,9 @@ static void panel_compose(void)
                 const double lph = counts / secs * 0.0036 * scale / 1000.0;
                 double speed = 0;
                 if (cds_value(cds, "driving.speedActual", "speedActual", &speed) && speed >= 5)
-                    snprintf(c, sizeof(c), lph / speed >= 0.9995 ? I_DROP "%.0f L/100km" : I_DROP "%.1f L/100km",
-                             lph / speed * 100.0);   /* 100 and more (pulling away) without the decimal: fits */
+                    cons_text(c, sizeof(c), I_DROP, lph / speed * 100.0, U_L100);   /* 100 and more without the decimal: fits */
                 else
-                    snprintf(c, sizeof(c), I_DROP "%.1f L/h", lph);
+                    snprintf(c, sizeof(c), I_DROP "%.1f %s/h", fuel_shown(lph), fuel);
             }
         }
     }
@@ -1109,17 +1193,18 @@ static void panel_compose(void)
     char d[40];
     double out_value = 0;
     const int have_out_value = cds_value(cds, "sensors.temperatureExterior", "temperatureExterior", &out_value);
+    const char degree = g_units.temp == 2 ? 'F' : 'C';
     x = out_value;
     if (have_out_value)
-        snprintf(a, sizeof(a), I_THERMO "%.1f\xb0" "C", x);
+        snprintf(a, sizeof(a), I_THERMO "%.*f\xb0%c", g_units.temp == 2 ? 0 : 1, temp_shown(x), degree);
     else
-        strcpy(a, I_THERMO "--\xb0" "C");
+        snprintf(a, sizeof(a), I_THERMO "--\xb0%c", degree);
     if (cds_value(cds, "engine.temperature", "engine", &x))
-        snprintf(b, sizeof(b), I_COOLANT "%.0f\xb0", x);
+        snprintf(b, sizeof(b), I_COOLANT "%.0f\xb0", temp_shown(x));
     else
         strcpy(b, I_COOLANT "--\xb0");
     if (cds_value(cds, "engine.temperature", "oil", &x))
-        snprintf(c, sizeof(c), I_OIL "%.0f\xb0", x);
+        snprintf(c, sizeof(c), I_OIL "%.0f\xb0", temp_shown(x));
     else
         strcpy(c, I_OIL "--\xb0");
     if (cds_value(cds, "sensors.battery", "battery", &x) && x >= 0 && x < 255)
@@ -1140,7 +1225,7 @@ static void panel_compose(void)
     for (int i = 0; i < 4; ++i)
         total += panel_width(items[i]);
     if (L - R - total < 3 * 6 && have_out_value) {   /* hot engine and cold outside at 380 px: "-12°C" */
-        snprintf(a, sizeof(a), I_THERMO "%.0f\xb0" "C", out_value);
+        snprintf(a, sizeof(a), I_THERMO "%.0f\xb0%c", temp_shown(out_value), degree);
         total = 0;
         for (int i = 0; i < 4; ++i)
             total += panel_width(items[i]);
@@ -2901,6 +2986,31 @@ static void sn_post(const AVFrame* f, const uint8_t* au, size_t n)
     }
 }
 
+static void units_poll(void)
+{
+    static Units said;
+    char car[256], set[16];
+    panel_read(UNITS_FILE, car, sizeof(car));
+    panel_read(RT_DIR "/decoder.units", set, sizeof(set));
+    units_set(car, set);
+    if (memcmp(&said, &g_units, sizeof(said))) {
+        said = g_units;
+        g_panel.text_at = 0;   /* drawn again at once */
+        say("units: consumption %d, distance %d, fuel %d, temperature %d (%s)", said.cons, said.dist, said.fuel, said.temp,
+            set[0] ? "chosen" : car[0] ? "as in iDrive" : "the car says none");
+    }
+    /* once: the cluster's trip values as they came, against iDrive's trip page (is the distance in miles too?) */
+    static int trip_said;
+    char kombi[256];
+    if (!trip_said && panel_read(TRIP_KOMBI_FILE, kombi, sizeof(kombi)) && !strstr(kombi, "km=-1")) {
+        trip_said = 1;
+        for (char* p = kombi; *p; ++p)
+            if (*p == '\n')
+                *p = ' ';
+        say("trip computer, as the cluster sent it: %s", kombi);
+    }
+}
+
 /* once a second: the settings iDrive's menu changes while we run (aa_entry_plugin): the box's size,
  * the frame rate overlay, the overlays' places; a few access() / small reads, nothing else */
 static void settings_poll(long long now)
@@ -2940,6 +3050,7 @@ static void settings_poll(long long now)
         g_fps.on = fps_on;
         say("frame rate overlay %s", fps_on ? "on" : "off");
     }
+    units_poll();
     if (g_fps.on || g_sub.fps_in)
         fps_policy(now);
     else

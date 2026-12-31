@@ -896,6 +896,24 @@ bool cdsNum(const char* t,const char* key,double* v){
     *v=strtod(p+n,&e);
     return e!=p+n;
 }
+// the units set in iDrive, {"units":{"consumption":3,"distance":2,"fuel":3,"temperature":2, ...}} (the numbers as in
+// BimmerGestalt's CDSValues.kt): whole in /fs/ram3/nbt-aa-units for nbt_decoder's info box
+bool onUnits(void*,const bmw::BasicString<unsigned short>& v){
+    char text[512];cdsText(v,text,sizeof(text));
+    static char last[512];
+    if(!strcmp(text,last))return true;
+    snprintf(last,sizeof(last),"%s",text);
+    const int fd=open("/fs/ram3/nbt-aa-units.new",O_WRONLY|O_CREAT|O_TRUNC,0644);   // whole for its reader
+    if(fd>=0){
+        const ssize_t n=strlen(text);
+        const bool ok=write(fd,text,n)==n;
+        close(fd);
+        if(ok)rename("/fs/ram3/nbt-aa-units.new","/fs/ram3/nbt-aa-units");
+    }
+    char line[300];snprintf(line,sizeof(line),"vehicle.units = %.240s",text);
+    plog(line,0);
+    return true;
+}
 // one write in place, whole for its readers, as the speed changes all the time while driving: a new file and a rename each
 // time also gave /fs/ram3 a new time stamp, and nbt_knob reads the directory again at each (flagsNew). Never shorter than
 // before (empty lines), so nothing old stays behind the text
@@ -984,6 +1002,8 @@ public:
         bmw::CdsDelegate dk={app,&onKeyPosition},dh={app,&onHmiDisplay};
         bmw::BasicString<char> vn("vehicle.VIN");
         bmw::CdsDelegate dv={app,&onVin};
+        bmw::BasicString<char> un("vehicle.units");
+        bmw::CdsDelegate du={app,&onUnits};
         bmw::BasicString<char> dm("driving.mode");
         bmw::CdsDelegate ddm={app,&onDriveMode};
         g_gpsOn=flagSet(kFlagCarGps);   // before the handlers: the first values may come at once
@@ -995,6 +1015,7 @@ public:
         app->cdsAddPropertyChangedEventHandler(hd,0,dh);
         app->cdsAddPropertyChangedEventHandler(vn,0,dv);
         app->cdsAddPropertyChangedEventHandler(dm,0,ddm);
+        app->cdsAddPropertyChangedEventHandler(un,0,du);
         for(int i=0;i<kTrips;++i){
             bmw::BasicString<char> t(kTripNames[i]);
             bmw::CdsDelegate dt={app,kTripFns[i]};
@@ -1007,7 +1028,7 @@ public:
         }
         registered=true;
         if(g_gpsOn)app->post(&g_gpsReport,30000);
-        plog("CDS handlers for driving.gear, sensors.PDCStatus, controls.headlights, communication.currentCallInfo, driving.keyPosition, hmi.display, vehicle.VIN and the trip computer registered",0);
+        plog("CDS handlers for driving.gear, sensors.PDCStatus, controls.headlights, communication.currentCallInfo, driving.keyPosition, hmi.display, vehicle.VIN, vehicle.units and the trip computer registered",0);
         if(g_gpsOn)plog("CDS handlers for the car's GPS registered (car-gps-on)",0);
     }
     void unsubscribe() {
@@ -1022,6 +1043,7 @@ public:
         app->cdsRemovePropertyChangedEventHandler(kp);
         app->cdsRemovePropertyChangedEventHandler(hd);
         bmw::BasicString<char> vn("vehicle.VIN");app->cdsRemovePropertyChangedEventHandler(vn);
+        bmw::BasicString<char> un("vehicle.units");app->cdsRemovePropertyChangedEventHandler(un);
         for(int i=0;i<kTrips;++i){
             bmw::BasicString<char> t(kTripNames[i]);
             app->cdsRemovePropertyChangedEventHandler(t);
@@ -1056,7 +1078,7 @@ struct PictureCell : bmw::Variant::Box {
     Box* clone() const { return new PictureCell(id); }
 };
 // the page each row with a value is on, as its menuMask bit: Connections, Display, Sound, Interaction
-const unsigned kRowPage[kChoiceCount]={kPageBit,kPageBit<<1,kPageBit<<1,kPageBit<<2,kPageBit<<1,kPageBit,kPageBit<<1,kPageBit<<3};
+const unsigned kRowPage[kChoiceCount]={kPageBit,kPageBit<<1,kPageBit<<1,kPageBit<<2,kPageBit<<1,kPageBit,kPageBit<<1,kPageBit<<3,kOverlayPageBit};
 class Entry : public bmw::Runnable {
 public:
     BoxSlot boxSlots[kBoxCount];

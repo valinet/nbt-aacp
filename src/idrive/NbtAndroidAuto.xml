@@ -91,6 +91,9 @@
       <raAction id="4152"/>
       <combinedAction id="4154"><actions><raAction id="4155"/><hmiAction id="4156" target="78"/></actions></combinedAction>
       <raAction id="4407"/>
+      <raAction id="4542"/>
+      <raAction id="4549"/>
+      <combinedAction id="4544"><actions><raAction id="4545"/><hmiAction id="4546" target="94"/></actions></combinedAction>
       <raAction id="723"/>
       <raAction id="703"/>
       <raAction id="931"/>
@@ -245,6 +248,9 @@
       <textIdModel id="6038" textId="268" preinst="false"/>
       <textIdModel id="6039" textId="269" preinst="false"/>
       <raBoolModel id="4408"/>
+      <raListModel id="4541" modelType="Language"/>
+      <raListModel id="4548" modelType="Choice"/>
+      <textIdModel id="6080" textId="312" preinst="false"/>
       <raBoolModel id="798"/>
       <textIdModel id="6047" textId="277" preinst="false"/>
       <raBoolModel id="791"/>
@@ -292,6 +298,7 @@
       <actionEvent id="4043" action="4044"/>
       <actionEvent id="4143" action="4144"/>
       <actionEvent id="4153" action="4154"/>
+      <actionEvent id="4543" action="4544"/>
       <actionEvent id="4063" action="4064"/>
       <actionEvent id="4163" action="4164"/>
       <!-- "Manage Bluetooth devices": ten of them, used in turn (a focus event is refused from its 11th use on) -->
@@ -427,12 +434,19 @@
           <list id="4150" model="4151" action="4152"/>
           <!-- decoder.altoverlay: the box on the left, clear of the phone's navigation bar -->
           <checkbox id="4406" action="4407" model="4408" text="Show overlay on the left side"/>
+          <!-- decoder.units: a row with its value, opens page 94 -->
+          <list id="4540" model="4541" action="4542"/>
           <checkbox id="833" action="723" model="798" text="Show frame rate"/>
         </components>
       </hmiState>
       <hmiState id="78" parentId="74" textModel="6047" text="Overlay">
         <components>
           <list id="4147" model="4148" action="4149"/>
+        </components>
+      </hmiState>
+      <hmiState id="94" parentId="74" textModel="6080" text="Units">
+        <components>
+          <list id="4547" model="4548" action="4549"/>
         </components>
       </hmiState>
       <!-- Sound -->
