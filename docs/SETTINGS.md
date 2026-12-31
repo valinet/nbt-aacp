@@ -23,7 +23,7 @@ Options marked **\*** take effect after a restart (**System** > **Reboot**). You
 | Layout | Full screen, Split screen (leaves room for iDrive's split screen) or MINI (leaves the round display's edges free). From the next connection. | Full screen |
 | Driver side | Which side the CarPlay dock and the Android Auto bar sit on. Automatic follows the car. | Automatic |
 | Suggested Appearance | Light or dark maps. Automatic follows the headlights. | Automatic |
-| Overlay | A box with trip data, vehicle data or both over the picture; **Show overlay on the left side**; **Show frame rate**. | None |
+| Overlay | A box with trip data, vehicle data or both over the picture; **Show overlay on the left side**; **Units** of the box and of the oil temperature (Automatic: as set in iDrive; US, UK, Metric); **Show oil temperature until warm** (a small box in the top right corner that goes once the oil is at 80 °C / 176 °F, and comes back in red if the engine gets too hot); **Show frame rate**. | None |
 
 ## Sound
 

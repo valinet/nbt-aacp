@@ -755,6 +755,20 @@ static void testMenu() {
     // "Clicking the BMW app should": bmw-app, none for BACK
     check("BMW app", menu::act(4169, 1, false, 'a') == menu::kDone && theFile(pkg + "/bmw-app") == "menu\n" && menu::act(4169, 2, false, 'a') == menu::kDone && theFile(pkg + "/bmw-app") == "fav8\n" &&
                      menu::act(4169, 3, false, 'a') == menu::kDone && theFile(pkg + "/bmw-app") == "none\n" && menu::act(4169, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/bmw-app"));
+    // Overlay's "Units": decoder.units, none for Automatic. The oil temperature: a checkbox, its file empty; one with a
+    // temperature (written by hand, or by the menu before) is ticked too and stays as it is until it is unticked
+    check("overlay units", j.find("\"4540\":{\"opens\":94,\"rows\":[[\"Units\",\"Automatic\"]]}") != string::npos &&
+                           menu::act(4549, 1, false, 'a') == menu::kDone && theFile(pkg + "/decoder.units") == "us\n" && chosen(menu::json('a'), 4547, 1) &&
+                           menu::act(4549, 2, false, 'a') == menu::kDone && theFile(pkg + "/decoder.units") == "uk\n" &&
+                           menu::act(4549, 3, false, 'a') == menu::kDone && theFile(pkg + "/decoder.units") == "metric\n" && chosen(menu::json('a'), 4547, 3) &&
+                           menu::act(4549, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/decoder.units") && menu::act(4549, 4, false, 'a') == menu::kUnknown);
+    check("oil temperature", j.find("\"4551\":0") != string::npos && menu::act(4551, 1, false, 'a') == menu::kDone && Has::f(pkg + "/decoder.oilwarm") &&
+                             theFile(pkg + "/decoder.oilwarm").empty() && menu::json('a').find("\"4551\":1") != string::npos &&
+                             menu::act(4551, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/decoder.oilwarm"));
+    update::put(pkg + "/decoder.oilwarm", "176F\n", 0644);
+    check("oil temperature: of the menu before", menu::json('a').find("\"4551\":1") != string::npos);
+    menu::act(4551, 0, false, 'a');
+    menu::act(4549, 0, false, 'a');
     // "Forward buttons": a list, a row's push switches its tick
     check("forward buttons", j.find("\"4170\":{\"action\":4172,\"rows\":[[0,\"MEDIA button\",\"Opens current music app\"],") != string::npos &&
                              menu::act(4172, 3, false, 'a') == menu::kDone && Has::f(pkg + "/menu-home") && menu::act(4172, 0, false, 'a') == menu::kDone && Has::f(pkg + "/media-to-phone") &&

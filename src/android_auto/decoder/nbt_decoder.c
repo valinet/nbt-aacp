@@ -881,6 +881,90 @@ static int cds_value(const char* text, const char* name, const char* key, double
     return 0;
 }
 
+/* ---- units of the info box and the oil box ("Units" in Display > Overlay) ----
+ * decoder.units in the package: "metric", "us" or "uk"; none: as set in iDrive, from CDS vehicle.units, which the HMI
+ * plugin keeps in UNITS_FILE ({"units":{"consumption":3,"distance":2,"fuel":1,"temperature":2,...}}, numbers as in
+ * BimmerGestalt's AAIdrive, CDSValues.kt); what the car does not say is metric, as the box was before.
+ * That US F82 says fuel 1 (litres) beside mpg, miles and F (2026-12-31), so with US mpg the tank is in US gallons.
+ * The car's averages come in the unit set in iDrive, with that unit's number beside them (a US F82, 2026-12-29:
+ * averageConsumption2 20.3 "unit":3, averageSpeed2 32.1 "unit":2: mpg and mph). The cluster's averages are taken to be in
+ * the same unit. The other values are taken as metric whatever is set: range (448 with 45 l in that car), the tank, the
+ * temperatures, the current speed; the cluster's trip distance too, not compared with iDrive's page in a car with miles. */
+#define UNITS_FILE "/fs/ram3/nbt-aa-units"
+enum { U_L100 = 1, U_MPG_UK, U_MPG_US, U_KM_L };       /* consumption */
+enum { U_LITRE = 1, U_GAL_UK, U_GAL_US };              /* fuel */
+typedef struct { int cons, dist, fuel, temp; } Units;  /* dist 1 km, 2 miles; temp 1 C, 2 F */
+#define UNITS_METRIC {U_L100, 1, U_LITRE, 1}
+static Units g_units = UNITS_METRIC, g_car_units = UNITS_METRIC;   /* shown; set in iDrive */
+static int g_units_temp;   /* the temperature's unit is chosen or the car says it */
+#define KM_PER_MILE 1.609344
+
+static int unit_in(const char* text, const char* key, int last)
+{
+    char k[24];
+    int v = 0;
+    snprintf(k, sizeof(k), "\"%s\":", key);
+    const char* p = strstr(text, k);
+    return p && sscanf(p + strlen(k), "%d", &v) == 1 && v >= 1 && v <= last ? v : 0;
+}
+
+/* car = UNITS_FILE's text, set = decoder.units' */
+static void units_set(const char* car, const char* set)
+{
+    static const Units metric = UNITS_METRIC, us = {U_MPG_US, 2, U_GAL_US, 2}, uk = {U_MPG_UK, 2, U_LITRE, 1};
+    const Units said = {unit_in(car, "consumption", U_KM_L), unit_in(car, "distance", 2),
+                        unit_in(car, "fuel", U_GAL_US), unit_in(car, "temperature", 2)};
+    const Units c = {said.cons ? said.cons : U_L100, said.dist ? said.dist : 1,
+                     said.cons == U_MPG_US ? U_GAL_US : said.fuel ? said.fuel : U_LITRE,
+                     said.temp ? said.temp : 1};
+    const Units* const by_hand = !strncmp(set, "metric", 6) ? &metric : !strncmp(set, "us", 2) ? &us
+                                 : !strncmp(set, "uk", 2) ? &uk : 0;
+    g_car_units = c;
+    g_units = by_hand ? *by_hand : c;
+    g_units_temp = by_hand || said.temp;
+}
+
+static double temp_shown(double c) { return g_units.temp == 2 ? c * 1.8 + 32 : c; }
+static double dist_shown(double km) { return g_units.dist == 2 ? km / KM_PER_MILE : km; }
+static const char* dist_name(void) { return g_units.dist == 2 ? "mi" : "km"; }
+static const char* speed_name(void) { return g_units.dist == 2 ? "mph" : "km/h"; }
+static double fuel_shown(double l)
+{
+    return g_units.fuel == U_GAL_US ? l / 3.785412 : g_units.fuel == U_GAL_UK ? l / 4.54609 : l;
+}
+static const char* cons_name(void)
+{
+    return g_units.cons == U_L100 ? "L/100km" : g_units.cons == U_KM_L ? "km/L" : "mpg";
+}
+/* l/100 km <-> a unit's number: the same step both ways */
+static double cons_turn(double v, int unit)
+{
+    const double k = unit == U_MPG_UK ? 282.481 : unit == U_MPG_US ? 235.215 : 100.0;
+    return unit == U_L100 ? v : v > 0.0001 ? k / v : 0;
+}
+/* a consumption in unit "from" as text in the shown one */
+static void cons_text(char* out, size_t size, const char* icon, double v, int from)
+{
+    if (from != g_units.cons)
+        v = cons_turn(cons_turn(v, from), g_units.cons);
+    if (g_units.cons != U_L100 && (v <= 0 || v > 99.9))   /* rolling, next to no fuel */
+        snprintf(out, size, "%s99+ %s", icon, cons_name());
+    else
+        snprintf(out, size, v >= 99.95 ? "%s%.0f %s" : "%s%.1f %s", icon, v, cons_name());
+}
+/* the averages' own unit: the number beside CDS's value, else the one set in iDrive */
+static int average_unit(const char* cds, const char* name, int last, int set)
+{
+    double u;
+    return cds_value(cds, name, "unit", &u) && u >= 1 && u <= last ? (int)u : set;
+}
+static void speed_text(char* out, size_t size, double v, int from)
+{
+    if (from != g_units.dist)
+        v = from == 2 ? v * KM_PER_MILE : v / KM_PER_MILE;
+    snprintf(out, size, I_GAUGE "%.1f %s", v, speed_name());
+}
+
 /* a filled circle (4 x 4 samples per pixel) in the drawing, level = brightness in percent of the text's */
 static void panel_dot(double cx, double cy, double r, int level)
 {
@@ -959,10 +1043,10 @@ static void panel_compose(void)
                 }
                 last = now;
                 if (secs >= 1)
-                    snprintf(avg, sizeof(avg), I_GAUGE "%.1f km/h", km / secs * 3600.0);
+                    speed_text(avg, sizeof(avg), km / secs * 3600.0, 1);
                 else
-                    strcpy(avg, I_GAUGE "-- km/h");
-                {   /* the cluster's overlay menu shows it (nbt_knob, 2026-12-03) */
+                    snprintf(avg, sizeof(avg), I_GAUGE "-- %s", speed_name());
+                {   /* the cluster's overlay menu shows it (nbt_knob, 2026-12-03), always in km/h */
                     char now_txt[24];
                     FILE* nf;
                     if (secs >= 1)
@@ -1011,9 +1095,9 @@ static void panel_compose(void)
     else
         strcpy(b, I_STOPWATCH "-- min");
     if (kombi_value(kombi, "km", &v))
-        snprintf(c, sizeof(c), I_ROAD "%d km", v);
+        snprintf(c, sizeof(c), I_ROAD "%.0f %s", dist_shown(v), dist_name());
     else
-        strcpy(c, I_ROAD "-- km");
+        snprintf(c, sizeof(c), I_ROAD "-- %s", dist_name());
     if (paged) {
         strcpy(pg[0], a);
         strcpy(pg[1], b);
@@ -1024,18 +1108,20 @@ static void panel_compose(void)
         panel_text_at(c, L, top[0], 2);
     }
     /* 2: average consumption and speed (cluster, x0.1; CDS averageConsumption2 / averageSpeed2 otherwise) */
+    const int cons_unit = average_unit(cds, "driving.averageConsumption", U_KM_L, g_car_units.cons);
+    const int speed_unit = average_unit(cds, "driving.averageSpeed", 2, g_car_units.dist);
     if (kombi_value(kombi, "cons", &v) && v < 4095)
-        snprintf(a, sizeof(a), I_PUMP "%d.%d L/100km", v / 10, v % 10);
+        cons_text(a, sizeof(a), I_PUMP, v / 10.0, cons_unit);
     else if (cds_value(cds, "driving.averageConsumption", "averageConsumption2", &x))
-        snprintf(a, sizeof(a), I_PUMP "%.1f L/100km", x);
+        cons_text(a, sizeof(a), I_PUMP, x, cons_unit);
     else
-        strcpy(a, I_PUMP "-- L/100km");
+        snprintf(a, sizeof(a), I_PUMP "-- %s", cons_name());
     if (kombi_value(kombi, "speed", &v) && v < 4095)
-        snprintf(b, sizeof(b), I_GAUGE "%d.%d km/h", v / 10, v % 10);
+        speed_text(b, sizeof(b), v / 10.0, speed_unit);
     else if (cds_value(cds, "driving.averageSpeed", "averageSpeed2", &x))
-        snprintf(b, sizeof(b), I_GAUGE "%.1f km/h", x);
+        speed_text(b, sizeof(b), x, speed_unit);
     else
-        strcpy(b, I_GAUGE "-- km/h");
+        snprintf(b, sizeof(b), I_GAUGE "-- %s", speed_name());
     if (paged) {
         strcpy(pg[3], a);
         strcpy(pg[4], b);
@@ -1048,14 +1134,15 @@ static void panel_compose(void)
      * (decoder.fuelscale: microlitres per count x 1000, default 1000), so L/h = counts per second x 0.0036. The rate is
      * taken over the last 5 s (one sample a second, each step unwrapped on its own); from 5 km/h on
      * (driving.speedActual) it is shown as L/100km. */
+    const char* const fuel = g_units.fuel == U_LITRE ? "L" : "gal";
     if (cds_value(cds, "sensors.fuel", "range", &x))
-        snprintf(a, sizeof(a), I_RANGE "%.0f km", x);
+        snprintf(a, sizeof(a), I_RANGE "%.0f %s", dist_shown(x), dist_name());
     else
-        strcpy(a, I_RANGE "-- km");
+        snprintf(a, sizeof(a), I_RANGE "-- %s", dist_name());
     if (cds_value(cds, "sensors.fuel", "tanklevel", &x))
-        snprintf(b, sizeof(b), I_CAN "%.0f L", x);
+        snprintf(b, sizeof(b), I_CAN "%.0f %s", fuel_shown(x), fuel);
     else
-        strcpy(b, I_CAN "-- L");
+        snprintf(b, sizeof(b), I_CAN "-- %s", fuel);
     {
         enum { SAMPLES = 6 };
         static long long when[SAMPLES];
@@ -1064,7 +1151,7 @@ static void panel_compose(void)
         static long scale = -1;
         if (scale < 0)
             scale = read_number(RT_DIR "/decoder.fuelscale", 1000);
-        strcpy(c, I_DROP "-- L/h");
+        snprintf(c, sizeof(c), I_DROP "-- %s/h", fuel);
         if (cds_value(cds, "engine.consumption", "consumption", &x)) {
             if (n == SAMPLES) {
                 memmove(when, when + 1, sizeof(when[0]) * (SAMPLES - 1));
@@ -1082,10 +1169,9 @@ static void panel_compose(void)
                 const double lph = counts / secs * 0.0036 * scale / 1000.0;
                 double speed = 0;
                 if (cds_value(cds, "driving.speedActual", "speedActual", &speed) && speed >= 5)
-                    snprintf(c, sizeof(c), lph / speed >= 0.9995 ? I_DROP "%.0f L/100km" : I_DROP "%.1f L/100km",
-                             lph / speed * 100.0);   /* 100 and more (pulling away) without the decimal: fits */
+                    cons_text(c, sizeof(c), I_DROP, lph / speed * 100.0, U_L100);   /* 100 and more without the decimal: fits */
                 else
-                    snprintf(c, sizeof(c), I_DROP "%.1f L/h", lph);
+                    snprintf(c, sizeof(c), I_DROP "%.1f %s/h", fuel_shown(lph), fuel);
             }
         }
     }
@@ -1109,17 +1195,18 @@ static void panel_compose(void)
     char d[40];
     double out_value = 0;
     const int have_out_value = cds_value(cds, "sensors.temperatureExterior", "temperatureExterior", &out_value);
+    const char degree = g_units.temp == 2 ? 'F' : 'C';
     x = out_value;
     if (have_out_value)
-        snprintf(a, sizeof(a), I_THERMO "%.1f\xb0" "C", x);
+        snprintf(a, sizeof(a), I_THERMO "%.*f\xb0%c", g_units.temp == 2 ? 0 : 1, temp_shown(x), degree);
     else
-        strcpy(a, I_THERMO "--\xb0" "C");
+        snprintf(a, sizeof(a), I_THERMO "--\xb0%c", degree);
     if (cds_value(cds, "engine.temperature", "engine", &x))
-        snprintf(b, sizeof(b), I_COOLANT "%.0f\xb0", x);
+        snprintf(b, sizeof(b), I_COOLANT "%.0f\xb0", temp_shown(x));
     else
         strcpy(b, I_COOLANT "--\xb0");
     if (cds_value(cds, "engine.temperature", "oil", &x))
-        snprintf(c, sizeof(c), I_OIL "%.0f\xb0", x);
+        snprintf(c, sizeof(c), I_OIL "%.0f\xb0", temp_shown(x));
     else
         strcpy(c, I_OIL "--\xb0");
     if (cds_value(cds, "sensors.battery", "battery", &x) && x >= 0 && x < 255)
@@ -1140,7 +1227,7 @@ static void panel_compose(void)
     for (int i = 0; i < 4; ++i)
         total += panel_width(items[i]);
     if (L - R - total < 3 * 6 && have_out_value) {   /* hot engine and cold outside at 380 px: "-12°C" */
-        snprintf(a, sizeof(a), I_THERMO "%.0f\xb0" "C", out_value);
+        snprintf(a, sizeof(a), I_THERMO "%.0f\xb0%c", temp_shown(out_value), degree);
         total = 0;
         for (int i = 0; i < 4; ++i)
             total += panel_width(items[i]);
@@ -1208,7 +1295,7 @@ static unsigned g_bg_r = 0, g_bg_g = 0, g_bg_b = 0, g_bg_a = 0xB4;
 
 /* The subpicture's palette (16 entries, one for everything in it): 0 = the stability notice's text colour (red while a
  * version is checked, green once it passed: SubPicturePalette again when it changes; transparent pixels are byte 0,
- * alpha 0, so their colour does not matter), 1..9 = the trip box, from its background to its text colour (sub_box),
+ * alpha 0, so their colour does not matter) or the red of a temperature that is too high (oil_red), 1..9 = the trip box, from its background to its text colour (sub_box),
  * 10..15 = the notice's and the frame rate box's (g_vol_rgb), the volume popup's own while it is in the picture
  * (vol_palette_sync). */
 enum { SUB_BOX_FIRST = 1, SUB_BOX_STEPS = 9 };
@@ -1239,6 +1326,7 @@ static struct {
     int box_in;   /* the box is in the frame */
     int vol_in;   /* the volume popup is in the frame */
     int fps_in;   /* the frame rate overlay is in the frame */
+    int oil_in;   /* the oil temperature is in the frame */
     int notice_in;/* the stability notice is in the frame */
     int live;     /* the frame is in the mixer (uploaded, not aborted) */
     int upload;   /* the frame changed */
@@ -1281,6 +1369,21 @@ static struct {
     unsigned long last;   /* g_fps_shown at the last second */
     long long at;
 } g_fps = {0, -1, 0, 0, 0, 0};
+
+/* the oil temperature's state (oil_policy) */
+enum { OIL_W = 124, OIL_H = 48, OIL_EDGE = 21, OIL_Y = 12, OIL_RADIUS = 12 };
+static struct {
+    int on;               /* decoder.oilwarm */
+    int target;           /* warm from here on, degrees C */
+    int fahrenheit;       /* shown in F */
+    int warm;             /* -1 no value yet, 0 cold, 1 warm */
+    long long since;      /* at or over the target since (monotonic ms), 0 = below it */
+    int value, fill;      /* the number and the bar's pixels in the frame */
+    int hot;              /* too hot (oil_hot) */
+    long long hot_since;  /* at or over a limit since, 0 = below both */
+    int red;              /* palette entry 0 is the box's red (oil_red) */
+} g_oil = {0, 80, 0, -1, 0, 0, 0, 0, 0, 0};
+static const unsigned char g_oil_rgb[3] = {208, 0, 0};
 
 /* ---- where the overlays go (2026-12-03, not car-tested) ----
  * CarPlay's dock and Android Auto's rail, the phone's navigation bar, run down the driver's side of the picture
@@ -1485,11 +1588,12 @@ static void sub_palette_make(uint8_t palette[48])
     const int red = g_vol_palette ? 2 : 0;
     for (int k = 0; k < 6; ++k)
         sub_ycrcb(vrgb[k][red], vrgb[k][1], vrgb[k][2 - red], palette + 3 * (VOL_DARK + k));
-    if (g_notice_colour) {   /* OnSubPicturePalette writes [R, G, B, 0xff] from (Y, Cr, Cb) without clamping, while
+    if (g_notice_colour || g_oil.red) {   /* OnSubPicturePalette writes [R, G, B, 0xff] from (Y, Cr, Cb) without clamping, while
                               * NVVAOutputSurfacePutBitsIndexed reads little-endian 0xAARRGGBB ([B, G, R, A]). Swap
                               * R and B on input so the output stays in 0-255 (swapping Cr/Cb after sub_ycrcb wrapped
                               * B past 255 and turned red into dark green, car 2026-12-11). */
-        const unsigned char* const text = g_notice_rgb[g_notice_colour];
+        /* a temperature that is too high stays red while the notice would be green (10 s) */
+        const unsigned char* const text = g_oil.red && g_notice_colour != 1 ? g_oil_rgb : g_notice_rgb[g_notice_colour];
         sub_ycrcb(text[2], text[1], text[0], palette + 3 * NOTICE_TEXT);
     }
 }
@@ -1503,7 +1607,7 @@ static void panel_open(void)
     g_panel.ok = 0;
     g_panel.shown = 0;
     g_sub_live = g_sub_failed = 0;
-    g_sub.box_in = g_sub.vol_in = g_sub.fps_in = g_sub.notice_in = g_sub.live = g_sub.upload = 0;
+    g_sub.box_in = g_sub.vol_in = g_sub.fps_in = g_sub.oil_in = g_sub.notice_in = g_sub.live = g_sub.upload = 0;
     g_fps.on = 0;
     g_fps.at = 0;
     g_fps.value = -1;
@@ -1588,7 +1692,7 @@ static void sub_commit(void)
     if (!g_sub.upload)
         return;
     g_sub.upload = 0;
-    if (!g_sub.box_in && !g_sub.vol_in && !g_sub.fps_in && !g_sub.notice_in) {
+    if (!g_sub.box_in && !g_sub.vol_in && !g_sub.fps_in && !g_sub.oil_in && !g_sub.notice_in) {
         if (g_sub.live) {
             g_sub.live = g_sub_live = 0;
             const int nvl = nv_lock();
@@ -1700,6 +1804,8 @@ static void vol_draw(void)
 static uint8_t g_fps_px[FPS_W * FPS_H];
 static int fps_x(void);
 static int fps_y(void);
+static uint8_t g_oil_px[OIL_W * OIL_H];
+static int oil_x(void);
 static void notice_on_top(void);
 
 /* Repaint only the part of a lower layer touched by the previous volume rectangle. */
@@ -1772,6 +1878,8 @@ static void vol_wipe(void)
         vol_restore(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.last);
     if (g_sub.fps_in)
         vol_restore(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    if (g_sub.oil_in)
+        vol_restore(oil_x(), OIL_Y, OIL_W, OIL_H, g_oil_px);
     g_sub.vol_in = 0;
 }
 
@@ -1979,6 +2087,23 @@ static int round_cover(int col, int row, int w, int h, double r0, double inset)
     return in;
 }
 
+/* a text's coverage into cov (rows of w), its left at x and its top at top */
+static void text_cover(uint8_t* cov, int w, int h, const char* text, int x, int top)
+{
+    for (const char* t = text; *t; ++t) {
+        const int g = panel_glyph((unsigned char)*t);
+        const unsigned char* bits = panel_bits + panel_glyphs[g].offset;
+        const int gw = panel_glyphs[g].width, gx = x + panel_glyphs[g].left;
+        for (int row = 0; row < PANEL_FONT_HEIGHT; ++row)
+            for (int col = 0; col < gw; ++col) {
+                const int px = gx + col, py = top + row;
+                if (px >= 0 && px < w && py >= 0 && py < h && bits[row * gw + col] > cov[py * w + px])
+                    cov[py * w + px] = bits[row * gw + col];
+            }
+        x += panel_glyphs[g].advance;
+    }
+}
+
 static void fps_draw(int value, int w, int h)
 {
     char text[32];
@@ -1988,26 +2113,12 @@ static void fps_draw(int value, int w, int h)
         snprintf(text, sizeof(text), "%d fps", value);
     static uint8_t cov[FPS_W * FPS_H];
     memset(cov, 0, sizeof(cov));
-    int x = 0;
-    for (const char* t = text; *t; ++t)
-        x += panel_glyphs[panel_glyph((unsigned char)*t)].advance;
-    x = (FPS_W - x) / 2;
+    const int x = (FPS_W - panel_width(text)) / 2;
     const int top = (FPS_H - PANEL_FONT_HEIGHT) / 2;
-    for (const char* t = text; *t; ++t) {
-        const int g = panel_glyph((unsigned char)*t);
-        const unsigned char* bits = panel_bits + panel_glyphs[g].offset;
-        const int gw = panel_glyphs[g].width, gx = x + panel_glyphs[g].left;
-        for (int row = 0; row < PANEL_FONT_HEIGHT; ++row)
-            for (int col = 0; col < gw; ++col) {
-                const int px = gx + col, py = top + row;
-                if (px >= 0 && px < FPS_W && py >= 0 && py < FPS_H && bits[row * gw + col] > cov[py * FPS_W + px])
-                    cov[py * FPS_W + px] = bits[row * gw + col];
-            }
-        x += panel_glyphs[g].advance;
-    }
-    /* its corners opaque black (palette 0); while the stability notice has given entry 0 its text colour, near-black
-     * VOL_TRACK instead */
-    const int corner = g_notice_colour ? VOL_TRACK : 0;
+    text_cover(cov, FPS_W, FPS_H, text, x, top);
+    /* its corners opaque black (palette 0); while the stability notice has given entry 0 its text colour, or oil_red
+     * its red, near-black VOL_TRACK instead */
+    const int corner = g_notice_colour || g_oil.red ? VOL_TRACK : 0;
     for (int row = 0; row < FPS_H; ++row)
         for (int col = 0; col < FPS_W; ++col) {
             const int cover = round_cover(col, row, FPS_W, FPS_H, FPS_RADIUS, 0);
@@ -2066,6 +2177,171 @@ static void fps_policy(long long now)
     g_fps.h = h;
 }
 
+/* ---- the oil temperature until the engine is warm ("Oil temp until warm" in Display > Overlay) ----
+ * decoder.oilwarm in the package: the temperature the oil is warm from, "80" or "80C" in degrees C, "176F" in degrees F,
+ * empty (as the menu writes it) = 80 C, kept within 40..130 C. Shown in the unit of the info box ("Units"); if neither
+ * that nor the car says one, in the one written here. A small box in the top right corner (above the trip box's
+ * usual place, inside the phone's navigation bar when that is on the right): the oil can, the temperature and a bar that
+ * fills up to the target. It goes once the oil has been at the target for OIL_HOLD_MS, and at once if it was warm from
+ * the start; it comes back only when the oil has cooled OIL_BACK degrees below it. The value is CDS
+ * engine.temperature's "oil" (TRIP_CDS_FILE, the trip box's); a car that does not send it shows nothing.
+ * The box comes back in red, at any target, while the engine is too hot: the coolant ("engine") from HOT_COOLANT or the
+ * oil from HOT_OIL for OIL_HOLD_MS, until both are HOT_BACK below. From these on BMW's engines lower their power to
+ * protect themselves (BMW's training manuals): the coolant from 117 C in the N20, N54 and N55, the oil from 143 C in the
+ * N20 (ST1111) and 150 C in the N54 and N55 (ST055, ST916); the lower one counts here. It shows the value that is too
+ * high, with the coolant's or the oil's symbol. It does not replace the car's own warning: it is seen only over the phone's picture. */
+enum { HOT_COOLANT = 117, HOT_OIL = 143, HOT_BACK = 5, FILL_COOLANT = -2, FILL_OIL = -3 };   /* g_oil.fill when red */
+enum { OIL_HOLD_MS = 5000, OIL_BACK = 15, OIL_BAR_X = 12, OIL_BAR_Y = 37, OIL_BAR_H = 4,
+       OIL_GREY = (SUB_BOX_STEPS - 1) / 4 };   /* the outline and the bar's empty part, as the trip box's outline */
+
+static int oil_x(void)
+{
+    return g_sub.fw - OIL_EDGE - OIL_W - (g_lay.right ? g_lay.bar : 0) - g_mini;
+}
+
+static int nearest(double x) { return (int)(x < 0 ? x - 0.5 : x + 0.5); }
+
+/* decoder.oilwarm's text: the target in degrees C and the unit */
+static void oil_setting(const char* text, int* target, int* fahrenheit)
+{
+    int v = 80;
+    char unit = 'C';
+    const int n = sscanf(text, "%d %c", &v, &unit);
+    *fahrenheit = n == 2 && (unit == 'F' || unit == 'f');
+    if (n < 1)
+        v = 80;
+    else if (*fahrenheit)
+        v = nearest((v - 32) / 1.8);
+    *target = v < 40 ? 40 : v > 130 ? 130 : v;
+}
+
+/* a new value (degrees C): whether the box is wanted */
+static int oil_cold(double c, long long now)
+{
+    if (g_oil.warm < 0)
+        g_oil.warm = c >= g_oil.target;
+    if (g_oil.warm) {
+        if (c < g_oil.target - OIL_BACK) {
+            g_oil.warm = 0;
+            g_oil.since = 0;
+        }
+    } else if (c < g_oil.target)
+        g_oil.since = 0;
+    else if (!g_oil.since)
+        g_oil.since = now;
+    else if (now - g_oil.since >= OIL_HOLD_MS)
+        g_oil.warm = 1;
+    return !g_oil.warm;
+}
+
+/* the values now (degrees C, below any limit when the car does not send one): 0 not too hot, else which one to show */
+static int oil_hot(double coolant, double oil, long long now)
+{
+    const int back = g_oil.hot ? HOT_BACK : 0;
+    const int c = g_oil.hot ? coolant > HOT_COOLANT - back : coolant >= HOT_COOLANT;
+    const int o = g_oil.hot ? oil > HOT_OIL - back : oil >= HOT_OIL;
+    if (!c && !o) {
+        g_oil.hot = 0;
+        g_oil.hot_since = 0;
+    } else if (!g_oil.hot_since)
+        g_oil.hot_since = now;
+    else if (now - g_oil.hot_since >= OIL_HOLD_MS)
+        g_oil.hot = 1;
+    return !g_oil.hot ? 0 : c ? FILL_COOLANT : FILL_OIL;
+}
+
+/* palette entry 0 red for the box, or as before; the frame rate box, black from entry 0, is drawn again without it */
+static void oil_red(int on)
+{
+    if (g_oil.red == on)
+        return;
+    g_oil.red = on;
+    if (g_sub.fps_in) {
+        fps_draw(g_fps.value, g_fps.w, g_fps.h);
+        sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    }
+    vol_palette_send();
+}
+
+/* the box in red (palette entry 0), its text and outline in the trip box's text colour */
+static void oil_draw_red(int value, int kind)
+{
+    char text[24];
+    snprintf(text, sizeof(text), "%s%d\xb0%s", kind == FILL_OIL ? I_OIL : I_COOLANT, value, g_oil.fahrenheit ? "F" : "C");
+    static uint8_t cov[OIL_W * OIL_H];
+    memset(cov, 0, sizeof(cov));
+    text_cover(cov, OIL_W, OIL_H, text, (OIL_W - panel_width(text)) / 2, (OIL_H - PANEL_FONT_HEIGHT) / 2);
+    for (int row = 0; row < OIL_H; ++row)
+        for (int col = 0; col < OIL_W; ++col) {
+            const int cover = round_cover(col, row, OIL_W, OIL_H, OIL_RADIUS, 0);
+            const int inner = round_cover(col, row, OIL_W, OIL_H, OIL_RADIUS, 1);
+            const int tc = cover > inner ? 255 : cov[row * OIL_W + col];
+            const int index = tc < 80 ? 0 : SUB_BOX_FIRST + (tc < 176 ? SUB_BOX_STEPS - 3 : SUB_BOX_STEPS - 1);
+            const int alpha = 15 * cover / 16;
+            g_oil_px[row * OIL_W + col] = alpha ? (uint8_t)(alpha << 4 | index) : 0;
+        }
+}
+
+/* opaque, in the trip box's colours (palette 1..9, decoder.panelbg): the entries after them change while the volume popup
+ * is in the picture */
+static void oil_draw(int value, int fill)
+{
+    char text[24];
+    snprintf(text, sizeof(text), I_OIL "%d\xb0%s", value, g_oil.fahrenheit ? "F" : "C");
+    static uint8_t cov[OIL_W * OIL_H];
+    memset(cov, 0, sizeof(cov));
+    text_cover(cov, OIL_W, OIL_H, text, (OIL_W - panel_width(text)) / 2, 6);
+    for (int row = 0; row < OIL_H; ++row)
+        for (int col = 0; col < OIL_W; ++col) {
+            const int cover = round_cover(col, row, OIL_W, OIL_H, OIL_RADIUS, 0);
+            const int inner = round_cover(col, row, OIL_W, OIL_H, OIL_RADIUS, 1);
+            int step = cover > inner ? OIL_GREY : cov[row * OIL_W + col] * (SUB_BOX_STEPS - 1) / 255;
+            if (row >= OIL_BAR_Y && row < OIL_BAR_Y + OIL_BAR_H && col >= OIL_BAR_X && col < OIL_W - OIL_BAR_X)
+                step = col < OIL_BAR_X + fill ? SUB_BOX_STEPS - 1 : OIL_GREY;
+            const int alpha = 15 * cover / 16;
+            g_oil_px[row * OIL_W + col] = alpha ? (uint8_t)(alpha << 4 | (SUB_BOX_FIRST + step)) : 0;
+        }
+}
+
+/* once a second: cds = TRIP_CDS_FILE's text */
+static void oil_policy(const char* cds, long long now)
+{
+    double c = 0, coolant = 0;
+    const int have = cds_value(cds, "engine.temperature", "oil", &c) && c > -50 && c < 200;
+    const int have_coolant = cds_value(cds, "engine.temperature", "engine", &coolant) && coolant > -50 && coolant < 200;
+    const int cold = g_oil.on && have && oil_cold(c, now);
+    const int hot = g_oil.on ? oil_hot(have_coolant ? coolant : -50, have ? c : -50, now) : 0;
+    if ((!cold && !hot) || g_win.shown != 1) {
+        if (g_sub.oil_in) {
+            sub_put(oil_x(), OIL_Y, OIL_W, OIL_H, 0);
+            g_sub.oil_in = 0;
+            say("oil temperature: hidden (%s)", !g_oil.on ? "off" : !have ? "no value" : !cold && !hot ? "warm" : "window");
+        }
+        oil_red(0);
+        return;
+    }
+    if (hot == FILL_COOLANT)
+        c = coolant;
+    const int room = OIL_W - 2 * OIL_BAR_X;
+    const int value = nearest(g_oil.fahrenheit ? c * 1.8 + 32 : c);
+    const int fill = hot ? hot : c <= 0 ? 0 : c >= g_oil.target ? room : (int)(room * c / g_oil.target);
+    if (g_sub.oil_in && value == g_oil.value && fill == g_oil.fill)
+        return;
+    if (hot)
+        oil_draw_red(value, hot);
+    else
+        oil_draw(value, fill);
+    sub_put(oil_x(), OIL_Y, OIL_W, OIL_H, g_oil_px);
+    oil_red(hot != 0);
+    if (hot && (!g_sub.oil_in || g_oil.fill != hot))
+        say("oil temperature: red, the %s at %.0f C", hot == FILL_OIL ? "oil" : "coolant", c);
+    else if (!g_sub.oil_in)
+        say("oil temperature: shown, %.0f C, warm from %d C", c, g_oil.target);
+    g_sub.oil_in = 1;
+    g_oil.value = value;
+    g_oil.fill = fill;
+}
+
 /* the first word of a small file: "left" / "right" -> 0 / 1; -1 neither or no file */
 static int side_of(const char* path)
 {
@@ -2122,6 +2398,8 @@ static void layout_poll(void)
         vol_clear();
     if (fps_in)
         sub_put(fps_x(), fps_y(), FPS_W, FPS_H, 0);
+    if (g_sub.oil_in)
+        sub_put(oil_x(), OIL_Y, OIL_W, OIL_H, 0);
     box_take();
     g_lay.right = right;
     g_lay.bar = bar;
@@ -2137,6 +2415,8 @@ static void layout_poll(void)
     }
     if (fps_in)
         sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    if (g_sub.oil_in)
+        sub_put(oil_x(), OIL_Y, OIL_W, OIL_H, g_oil_px);
     say("overlays: %s's navigation bar on the %s, %d px; trip box on the %s%s (box at %d,%d, volume at %d,%d, frame "
         "rate at %d,%d)", g_carplay ? "CarPlay" : "Android Auto", right ? "right" : "left", g_lay.bar,
         left ? "left" : "right", left != right ? ", next to the bar" : "", g_sub.x, g_sub.y, g.x, g.y, fps_x(),
@@ -2901,6 +3181,31 @@ static void sn_post(const AVFrame* f, const uint8_t* au, size_t n)
     }
 }
 
+static void units_poll(void)
+{
+    static Units said;
+    char car[256], set[16];
+    panel_read(UNITS_FILE, car, sizeof(car));
+    panel_read(RT_DIR "/decoder.units", set, sizeof(set));
+    units_set(car, set);
+    if (memcmp(&said, &g_units, sizeof(said))) {
+        said = g_units;
+        g_panel.text_at = 0;   /* drawn again at once */
+        say("units: consumption %d, distance %d, fuel %d, temperature %d (%s)", said.cons, said.dist, said.fuel, said.temp,
+            set[0] ? "chosen" : car[0] ? "as in iDrive" : "the car says none");
+    }
+    /* once: the cluster's trip values as they came, against iDrive's trip page (is the distance in miles too?) */
+    static int trip_said;
+    char kombi[256];
+    if (!trip_said && panel_read(TRIP_KOMBI_FILE, kombi, sizeof(kombi)) && !strstr(kombi, "km=-1")) {
+        trip_said = 1;
+        for (char* p = kombi; *p; ++p)
+            if (*p == '\n')
+                *p = ' ';
+        say("trip computer, as the cluster sent it: %s", kombi);
+    }
+}
+
 /* once a second: the settings iDrive's menu changes while we run (aa_entry_plugin): the box's size,
  * the frame rate overlay, the overlays' places; a few access() / small reads, nothing else */
 static void settings_poll(long long now)
@@ -2944,6 +3249,30 @@ static void settings_poll(long long now)
         fps_policy(now);
     else
         g_fps.at = 0;
+    units_poll();
+    char oil[16] = "";
+    const int oil_on = access(RT_DIR "/decoder.oilwarm", F_OK) == 0;
+    int target, fahrenheit;
+    panel_read(RT_DIR "/decoder.oilwarm", oil, sizeof(oil));
+    oil_setting(oil, &target, &fahrenheit);
+    if (g_units_temp)
+        fahrenheit = g_units.temp == 2;
+    if (oil_on != g_oil.on || (oil_on && (target != g_oil.target || fahrenheit != g_oil.fahrenheit))) {
+        g_oil.on = oil_on;
+        g_oil.target = target;
+        g_oil.fahrenheit = fahrenheit;
+        g_oil.warm = -1;
+        g_oil.since = 0;
+        g_oil.hot = 0;
+        g_oil.hot_since = 0;
+        g_oil.fill = -1;   /* drawn again */
+        say("oil temperature until warm: %s, from %d C, in %s", oil_on ? "on" : "off", target, fahrenheit ? "F" : "C");
+    }
+    if (g_oil.on || g_sub.oil_in) {
+        char cds[1200];
+        panel_read(TRIP_CDS_FILE, cds, sizeof(cds));
+        oil_policy(cds, now);
+    }
 }
 
 /* every window policy round (main thread). The box: drawn every second (the short-term average speed integrates
@@ -2956,7 +3285,7 @@ static void panel_policy(void)
         return;
     if (g_sub_failed) {   /* the picture first: nothing more in it for the rest of this program */
         say("panel: VideoRenderFrame failed with the subpicture in the picture, box, volume and notice off");
-        g_sub.box_in = g_sub.vol_in = g_sub.fps_in = g_sub.notice_in = 0;
+        g_sub.box_in = g_sub.vol_in = g_sub.fps_in = g_sub.oil_in = g_sub.notice_in = 0;
         g_sub.upload = 1;
         sub_commit();
         g_panel.ok = 0;
