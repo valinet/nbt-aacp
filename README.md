@@ -326,13 +326,15 @@ Hold <kbd>BACK</kbd> → press <kbd>OPTION</kbd> → **Settings**. The ones most
 **Retrofitted 6WB without arrows?** Get the retrofit coded properly first: [two values, one in the head unit and one in the
 cluster](docs/TROUBLESHOOTING.md#retrofitted-6wb-no-arrows). Until then the big arrows can't show, whatever the plug-in sends.
 
+**Installed from a USB stick without unlocking SSH?** In the car, go to Settings → System → Developer Options and tick
+**Enable SSH and SFTP on port 8000**. Connect the ENET cable. In the installer, choose **Network cable (SSH)** and tick
+**Advanced**. Change **User** from `root` to `admin` and enter `admin` in **Password**. If you changed the web interface
+credentials, use those instead.
+
 1. Click **Save diagnostic logs** in the installer, best before you switch the car off. After the head unit restarted by itself
    this matters most: the zip then also has what it kept of the restart.
 2. Attach the zip to a [bug report](../../discussions/new?category=bug-reports). The form asks for the car, the NBT version and
    the phone.
-
-Installed with a USB stick, without SSH? Tick System → Developer Options → **Enable SSH and SFTP on port 8000** in the car, then
-choose **Network cable (SSH)** in the installer, user `admin` (under **Advanced**) and password `admin` (not tried in a car yet).
 
 <a name="documentation"></a>
 ## <img src="docs/images/icons/docs.svg" width="28" align="top" alt=""> Documentation
