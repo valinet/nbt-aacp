@@ -42,6 +42,8 @@ enum Kind { kUsual,
             kRefuses,    // the colour layout's kind: no list, refuses area 0x15 and a plain 6WA's fields (102, 287)
             kIs6wb,      // answers as a 6WB, and the iDrive navigation builds a 6WA's areas (156, 42)
             kMoves,      // a 6WA with a HUD: switched on, the guidance moved to the cluster (M view), the HUD switched off (268)
+            kMview,      // ... that starts in M view (HUD on, guidance in the cluster), goes to the HUD and back
+            kPresses,    // ... and a driver who goes M1, M2, M1 ... every 0.2 to 1 s, 41 times, and ends in M2 (cluster)
             kNavSays,    // a 6WA without a HUD whose navigation (not the cluster) names the HUD's size
             kFound,      // a plain 6WA found by its answers, its list as a car's with a HUD (C01-C0A)
             kOnHud,      // a 6WA with its guidance on the HUD from the start: only the state word tells, when asked (mecombat, 268)
@@ -106,6 +108,20 @@ const Setup kSetups[] = {
     { "type4-quiet-forced", { "--6wa", 0 }, { 0 }, false, false, 0, kType4Quiet },
     { "6wa-moody", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kMoody },
     { "6wa-moves", { "--6wa", 0 }, { 0 }, false, false, 0, kMoves },
+    { "6wa-beside", { "--6wa", 0 }, { 0 }, false, false, 0, kMview },
+    { "6wa-beside-near", { "--6wa", 0 }, { "cluster-near-only=300", 0 }, false, false, 0, kMview },   // no M car: nothing changes
+    { "6wa-beside-hand", { "--6wa", 0 }, { "cluster-near-only=300", "m-car=", 0 }, false, false, 0, kMview },   // ... one by hand
+    // "mview" in the name: a car of BMW M's by its VIN (runSetup)
+    { "6wa-mview", { "--6wa", 0 }, { 0 }, false, false, 0, kMview },
+    { "6wa-mview-off", { "--6wa", 0 }, { "cluster-near-only=300", "m-car-off=", 0 }, false, false, 0, kMview },
+    { "6wa-mview-hudonly", { "--6wa", 0 }, { "cluster-near-only=0", 0 }, false, false, 0, kMview },
+    { "6wa-mview-near", { "--6wa", 0 }, { "cluster-near-only=300", 0 }, false, false, 0, kMview },
+    { "6wa-mview-presses-hudonly", { "--6wa", 0 }, { "cluster-near-only=0", 0 }, false, false, 0, kPresses },
+    { "6wa-mview-nostate", { "--6wa", 0 }, { "cluster-near-only=300", 0 }, false, false, 0 },   // no state word: nothing changes
+    { "6wa-mview-delay", { "--6wa", 0 }, { "cluster-m-delay=5", 0 }, false, false, 0, kMview },
+    { "6wa-mview-road", { "--6wa", 0 }, { "cluster-near-only=300", "cluster-near-fast=always", 0 }, false, false, 0, kMview },   // 120 km/h
+    { "6wa-mview-town", { "--6wa", 0 }, { "cluster-near-only=300", "cluster-near-fast=1600", 0 }, false, false, 0, kMview },   // 80 km/h
+    { "6wa-mview-cutoff", { "--6wa", 0 }, { "cluster-near-only=300", "cluster-near-fast=1600", "cluster-near-speed=80" }, false, false, 0, kMview },   // 80 km/h
     { "6wa-navsays", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNavSays },
 };
 const size_t kSetupCount = sizeof(kSetups) / sizeof(kSetups[0]);
@@ -441,6 +457,23 @@ static void injected(long iter) {
     if (k == host::kOldSize && iter == 2) g_most.size(0x0101, 0x2, 226, 160);
     if ((k == host::kSizeOnly || k == host::kSizeStays || k == host::kSizeAsked) && iter == 100) g_most.size(0x0101, 0x2, 226, 160);
     if (k == host::kSizeOnly && iter == 200) g_most.size(0x0101, 0x2, 184, 94);
+    if (k == host::kPresses) {   // 20 presses 1 s apart, then 21 every 0.2 s: M2 at last
+        const long n = iter >= 60 && iter <= 250 && iter % 10 == 0 ? (iter - 60) / 10 : iter >= 260 && iter <= 300 && iter % 2 == 0 ? 20 + (iter - 260) / 2 : -1;
+        if (iter == 2) { g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C78, 0); g_most.size(0x0101, 0x2, 184, 94); }
+        if (n >= 0) {
+            g_most.says(0x0101, 0x82, 0xC01, 0xC, n % 2 ? 0x5C78 : 0x5C7C, 0);
+            if (n % 2) g_most.size(0x0101, 0x2, 184, 94); else g_most.size(0x0101, 0x2, 226, 160);
+        }
+    }
+    if (k == host::kMview) {
+        const std::string name = host::g_setup->name;   // the car's speed, as the plugin writes it
+        if (iter == 1 && (name == "6wa-mview-road" || name == "6wa-mview-town" || name == "6wa-mview-cutoff"))
+            host::put("/fs/ram3/nbt-aa-trip", name == "6wa-mview-road" ? "driving.speedActual {\"speedActual\":120}\n" : "driving.speedActual {\"speedActual\":80}\n");
+        if (iter == 2) g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C7C, 0);
+        if (iter == 100) { g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C78, 0); g_most.size(0x0101, 0x2, 184, 94); }
+        if (iter == 300) { fputs("# into the cluster\n", host::g_out); g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C7C, 0); g_most.size(0x0101, 0x2, 226, 160); }
+        if (iter == 301) fputs("# a pass later\n", host::g_out);
+    }
     if (k != host::kMoves) return;
     if (iter == 2) g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x1C78, 0);
     if (iter == 100) { g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C78, 0); g_most.size(0x0101, 0x2, 184, 94); }
@@ -469,6 +502,7 @@ static int runSetup(const host::Setup& s, const std::string& shapes, const std::
         const std::string f = s.files[i];
         host::put(host::kPkg + f.substr(0, f.find('=')), f.substr(f.find('=') + 1));
     }
+    if (strstr(s.name, "mview")) host::put(M_CAR_FILE, "");   // as the plugin says it
     host::g_out = fopen(out.c_str(), "w");
     if (!host::g_out) { perror(out.c_str()); return 2; }
     host::buildScript(brief);
@@ -523,8 +557,9 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
     fclose(f);
     check(who + ": ran to the script's end", sawEnd);
     check(who + ": polygons well formed", badPolys == 0);
-    check(who + ": distance and street texts", texts > 100);
-    check(who + ": shown 4 times or more (the start, after no guidance, a stale file and the iDrive navigation), hidden 3 times",
+    const bool hudOnly = strstr(s.name, "hudonly") != 0;   // nothing in the cluster: shown on the HUD alone
+    if (!hudOnly) check(who + ": distance and street texts", texts > 100);
+    if (!hudOnly) check(who + ": shown 4 times or more (the start, after no guidance, a stale file and the iDrive navigation), hidden 3 times",
           shows >= 4 && hides >= 3);
     if (shapes) check(who + ": manoeuvres drawn", polys > 100);
     else check(who + ": without the shape files no manoeuvre is drawn", strayPolys == 0);
@@ -539,7 +574,7 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
 // again" on (a layout found late must draw what one found at the start draws)
 // badges: the sign's and the alert's points of the colour layout (without the shape files nothing else is drawn there),
 // left and right: how far they reach
-struct Area15 { int asked, asked17, plainDist, colourDist, plainAfterColour, wrongAt, badges, left, right; std::string tail; };
+struct Area15 { int asked, asked17, plainDist, colourDist, plainAfterColour, wrongAt, badges, left, right; std::string tail, all; };
 static Area15 area15(const std::string& path) {
     Area15 r; r.asked = r.asked17 = r.plainDist = r.colourDist = r.plainAfterColour = r.wrongAt = r.badges = r.right = 0; r.left = 999;
     FILE* f = fopen(path.c_str(), "r");
@@ -567,6 +602,7 @@ static Area15 area15(const std::string& path) {
         if (tail && strstr(line, " 0101 82/")) ++r.wrongAt;          // of interest for a cluster at 0102
         if (char* at = strstr(line, " 0102 82/")) at[4] = '1';       // the same stream, whatever its address
         if (tail && !q15 && !q17 && !qList) r.tail += line;
+        r.all += line;
     }
     free(line);
     fclose(f);
@@ -576,21 +612,25 @@ static Area15 area15(const std::string& path) {
 // which pairs of a 6WA the arrows went into, in their order: w the wide 0x09 / 0x0A, s the small 0x05 / 0x06, c the colour
 // layout's 0x04 / 0x05; B a 6WB's area shown; how often "guidance active" (52/00 fkt 276) went out; and BMW's bar 0x16
 // sent while the arrows went into the wide pair, and into the small one
-// shown: how often the guidance area was shown (everything drawn again)
-struct Pairs { std::string order; int active, asked01, barWide, barSmall, over, overBmw, shown; };
+// shown: how often the guidance area was shown (everything drawn again); areaOff, areaLast: hidden, and its last state;
+// offFirst: moved into the cluster, the first thing drawn in the very next pass hides the area (C0x: questions)
+struct Pairs { std::string order; int active, asked01, barWide, barSmall, over, overBmw, shown, areaOff, areaLast, offFirst; };
 static Pairs pairs(const std::string& path) {
-    Pairs r; r.active = r.asked01 = r.barWide = r.barSmall = r.over = r.overBmw = r.shown = 0;
-    bool bmw = false;
+    Pairs r; r.active = r.asked01 = r.barWide = r.barSmall = r.over = r.overBmw = r.shown = r.areaOff = r.offFirst = 0; r.areaLast = -1;
+    bool bmw = false, entered = false;
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return r;
     char* line = 0; size_t cap = 0;
     while (getline(&line, &cap, f) > 0) {
         char c = 0;
         if (!strncmp(line, "# the iDrive navigation draws", 29)) bmw = true;
+        if (line[0] == '#') entered = !strncmp(line, "# into the cluster", 18);
+        else if (entered && strstr(line, "82/00: 00") && strncmp(line, "C0", 2)) { entered = false; r.offFirst = !strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 01 00"); }
         if (!strncmp(line, "276 ", 4) && strstr(line, "52/00: 01")) ++r.active;
         if (!strncmp(line, "276 ", 4) && strstr(line, "52/00: 00")) ++(bmw ? r.overBmw : r.over);
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 01 01")) { ++r.shown; if (!bmw) r.areaLast = 1; }
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 01 00")) { ++r.areaOff; if (!bmw) r.areaLast = 0; }
         if (!strncmp(line, "C01 op1", 7)) ++r.asked01;
-        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 01 01")) ++r.shown;
         if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 16 ") && !r.order.empty())
             ++(r.order[r.order.size() - 1] == 's' ? r.barSmall : r.barWide);
         if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 17 01")) c = 'B';
@@ -811,6 +851,7 @@ int main(int argc, char** argv) {
         { "6wb-found", "B", false }, { "6wb-forced6wa", "s", true }, { "6wb-forced-later", "ws", true }, { "6wa-moves", "wsw", true }, { "6wa-navsays", "w", true },
         { "6wa-onhud", "s", true }, { "6wa-incluster", "s", true }, { "6wa-hudoff", "w", true }, { "6wa-oldsize", "s", true },
         { "6wa-sizeonly", "s", true }, { "6wa-sizestays", "s", true }, { "6wa-sizeasked", "s", true },
+        { "6wa-beside", "s", true }, { "6wa-mview", "s", true }, { "6wa-mview-near", "s", true }, { "6wa-mview-nostate", "w", true },
         { "6wa-found", "w", true }, { "6wa-nohud", "w", true }, { "6wa-wide", "c", false }, { "6wa-wide-forced", "c", false },
         { "6wa-wide-off", "w", true }, { "6wa-wide-forced-off", "w", true }, { "6wa-f15-off", "w", true },
         { "6wa-refuses-off", "w", true }, { "6wa-moody", "w", true },
@@ -840,6 +881,24 @@ int main(int argc, char** argv) {
     check("the HUD off: the same stream as a plain 6WA", !found["6wa-hudoff"].tail.empty() && found["6wa-hudoff"].tail == found["6wa"].tail);
     check("a 6WB forced to 6WA with its HUD on: the same stream", !found["6wb-forced6wa"].tail.empty() &&
           found["6wb-forced6wa-hud"].tail == found["6wb-forced6wa"].tail);
+    const Pairs& all = went["6wa-mview"]; const Pairs& nearly = went["6wa-mview-near"];
+    const Pairs& hudOnly = went["6wa-mview-hudonly"]; const Pairs& pressed = went["6wa-mview-presses-hudonly"];
+    check("near only: the area hidden and shown again more often", nearly.areaOff >= all.areaOff + 5 && nearly.shown >= all.shown + 5);
+    check("near only: the route's end signalled as often as without the file", all.over > 0 && nearly.over == all.over && nearly.overBmw == all.overBmw);
+    check("near only 0: the area on for the HUD alone (one picture after the move), the signal on in the cluster too", hudOnly.shown == 1 && hudOnly.active > 2);
+    check("into the cluster: the area off at once, before anything else, with the delay and far from a turn; not without the files",
+          went["6wa-mview-delay"].offFirst && hudOnly.offFirst && !all.offFirst);
+    check("near only, M1 / M2 pressed 41 times: one picture for each stay on the HUD, none for the fast ones, the cluster free at last",
+          pressed.shown == 11 && !pressed.areaLast && pressed.order.find('w') == std::string::npos);
+    check("near only, no state word: the same stream as without the file", found["6wa-mview-nostate"].tail == found["6wa"].tail);
+    check("near only, not a car of BMW M's, by its VIN or by hand: the same stream as without the file", !found["6wa-beside"].all.empty() &&
+          found["6wa-beside-near"].all == found["6wa-beside"].all && found["6wa-mview-off"].all == found["6wa-beside"].all);
+    check("near only, an M car by hand: the same stream", found["6wa-beside-hand"].all == found["6wa-mview-near"].all);
+    check("near by speed: always on a fast road, the same stream as without the files", found["6wa-mview-road"].all == found["6wa-mview"].all);
+    check("near by speed: in town the same stream as with the near distance alone", found["6wa-mview-town"].all == found["6wa-mview-near"].all);
+    check("near by speed: the cutoff at 80 km/h, driving 80: hidden less often than near alone", went["6wa-mview-cutoff"].areaOff + 5 <= nearly.areaOff && went["6wa-mview-cutoff"].areaOff > all.areaOff);
+    check("the readout first after the move from the HUD: once more off than without; an M car without files: the same stream as any other", went["6wa-mview-delay"].areaOff > all.areaOff &&
+          found["6wa-mview"].all == found["6wa-beside"].all);
     check("a 6WB forced to 6WA: no bar 0x16", !went["6wb-forced6wa"].barWide && !went["6wb-forced6wa"].barSmall);
     check("area 0x17 refused at first: asked until the answer, not after it", found["6wb-forced-later"].asked17 == 5);
     check("... then the same stream as answered at once", !found["6wb-forced-later"].tail.empty() &&

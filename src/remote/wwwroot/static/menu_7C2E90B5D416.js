@@ -70,6 +70,7 @@ async function Menu_Send(action, value, live) {
     return d;
 }
 function Menu_Row(row) {
+    if (menu_values.hidden.includes(Number(row.getAttribute("id")))) return null;   // not in this car
     const kind = row.tagName, action = row.getAttribute("action"), value = Menu_Value(row), text = Menu_Text(row), id = "menu" + row.getAttribute("id");
     const hidden = [...row.querySelectorAll("property")].some((p) => p.getAttribute("id") == "3" && p.getAttribute("value") == "false");
     if (kind == "list") return Menu_List(row);

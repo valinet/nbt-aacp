@@ -53,10 +53,25 @@ Options marked **\*** take effect after a restart (**System** > **Reboot**). You
 |---|---|---|
 | Show directions in cluster / HUD | Turn arrow, distance and street in the instrument cluster and the head-up display ([docs/CLUSTER-GUIDANCE.md](CLUSTER-GUIDANCE.md)). | On |
 | Show speed limit | Waze only: the speed limit sign on Waze's map next to the arrow, while the map is on screen. It's the map's limit, not the car's own sign. | Off |
+| M View | M cars only, with a 6WA-extended cluster and a head-up display: when the directions may cover the cluster's Engine / EDC / Steering readout while M view is on the HUD (below). | |
 | Mute audio when announcing navigation | The same option as in Sound. | Off |
 | Music in navigation | How loud the music stays during a navigation prompt or system sound, 0 to 100 % in 5 % steps. Greyed out while the music is muted instead. | 25 % |
 | Offer CarPlay / Android Auto data from vehicle's GPS \* | The phone's maps take the car's position instead of the phone's GPS. CarPlay also gets the car's speed and, where the car gives wheel and yaw data, a position in tunnels ([details](CARPLAY.md#the-cars-gps)). | Off |
 | Dead reckoning | What was learned of your car's wheels and turns for tunnels. **Reset dead reckoning learning** starts again. Greyed out without the option above. | |
+
+### M View
+
+While an M car shows its M view on the HUD (by default with M2, not with M1; the car's M settings can change both), the directions
+move into the cluster, where they cover the readout. The HUD's own
+directions are not changed. Takes effect within 2 seconds. The idea, the files and how it works: [docs/M-VIEW.md](M-VIEW.md).
+
+| Option | What it does | Default |
+|---|---|---|
+| Show directions | How near a turn: Always, from 2 mi to 0.2 mi (3 km to 300 m), or Never (on the HUD only). | Always |
+| At higher speed | Another distance from the speed below on, by the car's own speed. Once shown for a turn, the directions stay until it is behind, also when you brake for it. | Same |
+| Higher speed from | 30 to 75 mph (50 to 130 km/h). It ends 5 mph (8 km/h) lower, so the cluster doesn't go back and forth. | 60 mph |
+| Delay after switch | When you switch M view on, to overtake for example, the readout stays this long before directions may cover it. 3 to 10 seconds, not closer than 300 m to a turn. | Off |
+| Units | Miles or kilometres on this page. Automatic: as set in iDrive, kilometres if the car doesn't say. | Automatic |
 
 ## System
 

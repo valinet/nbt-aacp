@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include "m_car.h"
 
 namespace settings {
 
@@ -143,6 +144,10 @@ const unsigned kForwardList=4170, kForwardListModel=4171, kForwardListAction=417
 struct Greyed { unsigned checkbox; Flag flag; bool set; };
 const Greyed kGreyed[]={{845,kFlagBtOn,true},{4403,kFlagNavOff,true},{3100,kFlagCarGps,false},{4410,kFlagPromptsMute,true}};
 const int kGreyedCount=sizeof(kGreyed)/sizeof(kGreyed[0]);
+// rows that are there only in a car of BMW M's (m_car.h): "M View" (page 93)
+const unsigned kMCarRows[]={4230};
+const int kMCarRowCount=sizeof(kMCarRows)/sizeof(kMCarRows[0]);
+static inline bool mCar() { return m_car(g_top)!=0; }
 // The rows with a value (owner 2026-12-21): a row shows its name and, in a box at the right, what is chosen ("Layout
 // [Full screen]"); its push opens a page with a list of the options, each a row of two lines (its name, and under it
 // what it does) with a check mark at the chosen one, as iDrive's Settings >
@@ -192,6 +197,32 @@ const char* const kBmwTitles[]={"Send BACK","Send MENU","Trigger shortcut 8","Do
 const char* const kBmwAbout[]={"Go back to the previous screen in iDrive","Opens iDrive's main menu",
                                "Press button 8 on the user programmable row",
                                "The session will remain on screen"};
+// "M View" (page 93): nbt_cluster reads each every 2 s, no restart. How near a turn the directions may cover the cluster's
+// Engine / EDC / Steering readout, in metres: at a higher speed (cluster-near-fast), and without "Same" at any speed
+// (cluster-near-only). Where the higher one starts is cluster-near-speed, in km/h, by the car's own speed (near_turn.hpp).
+// The files are metric; the choices are round numbers in the driver's unit (choiceNow), as many in one as in the other
+const char* const kNearValues[]={"same","always","3000","2500","2000","1500","1000","500","300","0"};
+const char* const kNearShown[]={"Same","Always","3 km","2.5 km","2 km","1.5 km","1 km","500 m","300 m","Never"};
+const char* const kNearMiValues[]={"same","always","3219","2414","1931","1609","1127","805","322","0"};
+const char* const kNearMiShown[]={"Same","Always","2 mi","1.5 mi","1.2 mi","1 mi","0.7 mi","0.5 mi","0.2 mi","Never"};
+const char* const kNearLine="The readout stays until this near a turn";
+const char* const kNearAbout[]={"The distance chosen in Show directions counts","Directions cover the readout on the whole route",kNearLine,kNearLine,kNearLine,kNearLine,kNearLine,
+                                kNearLine,kNearLine,"The readout stays, directions on the HUD only"};
+const char* const kCutValues[]={"50","60","80","90","100","110","120","130"};
+const char* const kCutShown[]={"50 km/h","60 km/h","80 km/h","90 km/h","100 km/h","110 km/h","120 km/h","130 km/h"};
+const char* const kCutMiValues[]={"48","64","80","89","97","105","113","121"};
+const char* const kCutMiShown[]={"30 mph","40 mph","50 mph","55 mph","60 mph","65 mph","70 mph","75 mph"};
+const char* const kCutLine="The distance for higher speed counts from here on";
+const char* const kCutAbout[]={kCutLine,kCutLine,kCutLine,kCutLine,kCutLine,kCutLine,kCutLine,kCutLine};
+// the unit of those two (cluster-near-units; the menu's only)
+const char* const kUnitsValues[]={"auto","mi","km"};
+const char* const kUnitsShown[]={"Automatic","Miles","Kilometres"};
+const char* const kUnitsAbout[]={"As set in iDrive, kilometres if the car does not say","Distances in miles, speeds in mph","Distances in kilometres, speeds in km/h"};
+// the readout first after the guidance moved from the HUD to the cluster (cluster-m-delay, seconds)
+const char* const kDelayValues[]={"0","3","5","8","10"};
+const char* const kDelayShown[]={"Off","3 seconds","5 seconds","8 seconds","10 seconds"};
+const char* const kDelayLine="For overtaking: directions wait this long";
+const char* const kDelayAbout[]={"Directions cover the readout at once",kDelayLine,kDelayLine,kDelayLine,kDelayLine};
 const Choice kChoices[]={{"open-on-connect","Bring session to front",3,1,4000,46,false,kOpenValues,kOpenShown,kOpenShown,kOpenAbout},
                          {"drive-side","Driver side",3,0,4020,48,false,kSideValues,kSideShown,kSideTitles,kSideAbout},
                          {"color-scheme","Suggested Appearance",3,0,4040,49,false,kSchemeValues,kSchemeShown,kSchemeShown,kSchemeAbout},
@@ -199,7 +230,12 @@ const Choice kChoices[]={{"open-on-connect","Bring session to front",3,1,4000,46
                          {"mini-screen","Layout",3,0,4100,69,false,kLayoutValues,kLayoutShown,kLayoutShown,kLayoutAbout},
                          {"maintain-bt-on","Keep phone connected",2,0,4120,72,false,kBtValues,kBtShown,kBtShown,kBtAbout},
                          {"panel-at-start","Overlay",4,3,4140,74,false,kOverlayValues,kOverlayShown,kOverlayTitles,kOverlayAbout},
-                         {"bmw-app","BMW app should",4,0,4160,76,false,kBmwValues,kBmwShown,kBmwTitles,kBmwAbout}};
+                         {"bmw-app","BMW app should",4,0,4160,76,false,kBmwValues,kBmwShown,kBmwTitles,kBmwAbout},
+                         {"cluster-near-only","Show directions",9,0,4180,79,false,kNearValues+1,kNearShown+1,kNearShown+1,kNearAbout+1},
+                         {"cluster-near-fast","At higher speed",10,0,4200,90,false,kNearValues,kNearShown,kNearShown,kNearAbout},
+                         {"cluster-near-speed","Higher speed from",8,4,4210,91,false,kCutValues,kCutShown,kCutShown,kCutAbout},
+                         {"cluster-m-delay","Delay after switch",5,0,4220,92,false,kDelayValues,kDelayShown,kDelayShown,kDelayAbout},
+                         {"cluster-near-units","Units",3,0,4240,95,false,kUnitsValues,kUnitsShown,kUnitsShown,kUnitsAbout}};
 const int kChoiceCount=sizeof(kChoices)/sizeof(kChoices[0]);
 // "Overlay" opens page 74, whose first row (a name and its value, as the rows above) opens the options' page 78;
 // ids as a row's from its base
@@ -223,7 +259,7 @@ static inline unsigned choiceListAction(const Choice& c) { return c.base+9; }
 //     cluster's overlay menu: None = no panel-at-start; All = decoder.panelsize "full"; Vehicle = decoder.panelpage2
 //     (the small box on its second page); Trip = neither. The session that runs follows at once
 //     (/fs/ram3/nbt-aa-panel-off, nbt-aa-panel-page2).
-const int kAudioSourceChoice=3, kLayoutChoice=4, kBtChoice=5, kOverlayChoice=6;   // indexes in kChoices
+const int kAudioSourceChoice=3, kLayoutChoice=4, kBtChoice=5, kOverlayChoice=6, kNearChoice=8, kFastChoice=9, kCutChoice=10, kUnitsChoice=12;   // indexes in kChoices
 // "Audio gain" (Sound, user 2026-12-08): a gauge (component 930).
 // Its raGaugeModel 933 holds the level in dB (-24 .. +24, increment 3, as the XML says); its changeAction 1111 fires
 // on every rotary step so the plugin writes kGainLive in RAM (polled every 50 ms by cp_audio / aa_media_out) and
@@ -274,27 +310,39 @@ static inline Choice dpiChoice() {
     }
     return c;
 }
+// a number written by hand: the nearest of c's values from first to last
+static inline int nearestValue(const Choice& c,int v,int first,int last) {
+    int best=first;
+    for(int i=first+1;i<=last;++i)if(abs(atoi(c.values[i])-v)<abs(atoi(c.values[best])-v))best=i;
+    return best;
+}
 static inline int choiceGet(const Choice& c) {
     char path[128];pkgPath(c.file,path,sizeof(path));
-    if(&c==&kChoices[kLayoutChoice])return flagSet(kFlagMini)?2:flagSet(kFlagSplit)?1:0;
-    if(&c==&kChoices[kBtChoice])return flagSet(kFlagBtOn)?1:0;
-    if(&c==&kChoices[kOverlayChoice])return !flagSet(kFlagPanelAuto)?3:flagSet(kFlagLarge)?2:flagSet(kFlagPanelPage2)?1:0;
+    if(c.base==kChoices[kLayoutChoice].base)return flagSet(kFlagMini)?2:flagSet(kFlagSplit)?1:0;
+    if(c.base==kChoices[kBtChoice].base)return flagSet(kFlagBtOn)?1:0;
+    if(c.base==kChoices[kOverlayChoice].base)return !flagSet(kFlagPanelAuto)?3:flagSet(kFlagLarge)?2:flagSet(kFlagPanelPage2)?1:0;
     char b[16]={0};const int fd=open(path,O_RDONLY);
     if(fd<0)return c.def;
     if(read(fd,b,sizeof(b)-1)<0)b[0]=0;
     close(fd);
+    if(c.base==kChoices[kNearChoice].base){   // no number in it: 300, as nbt_cluster has it
+        const int m=*b>='0'&&*b<='9'?atoi(b):300;
+        return m==0?c.n-1:nearestValue(c,m,1,c.n-2);
+    }
+    if(c.base==kChoices[kFastChoice].base&&*b>='0'&&*b<='9')return atoi(b)==0?c.n-1:nearestValue(c,atoi(b),2,c.n-2);
+    if(c.base==kChoices[kCutChoice].base){const int v=atoi(b);return v<20||v>300?c.def:nearestValue(c,v,0,c.n-1);}   // as nbt_cluster takes it
     for(int i=0;i<c.n;++i){const size_t l=strlen(c.values[i]);if(!strncmp(b,c.values[i],l)&&(b[l]=='\n'||b[l]==0||b[l]=='\r'))return i;}
     return c.def;
 }
 static inline void choiceSet(const Choice& c,int i) {
     char path[128];pkgPath(c.file,path,sizeof(path));
-    if(&c==&kChoices[kLayoutChoice]){   // (flagWrite drops the old anamorph file with split800)
+    if(c.base==kChoices[kLayoutChoice].base){   // (flagWrite drops the old anamorph file with split800)
         flagWrite(kFlagSplit,i==1);
         flagWrite(kFlagMini,i==2);
         return;
     }
-    if(&c==&kChoices[kBtChoice]){flagWrite(kFlagBtOn,i==1);return;}
-    if(&c==&kChoices[kOverlayChoice]){
+    if(c.base==kChoices[kBtChoice].base){flagWrite(kFlagBtOn,i==1);return;}
+    if(c.base==kChoices[kOverlayChoice].base){
         if(i==3){ramFile("/fs/ram3/nbt-aa-panel-off",true);flagWrite(kFlagPanelAuto,false);return;}
         if(i==2)flagWrite(kFlagLarge,true);
         else{
@@ -306,12 +354,32 @@ static inline void choiceSet(const Choice& c,int i) {
         ramFile("/fs/ram3/nbt-aa-panel-off",false);
         return;
     }
-    if(i==c.def){unlink(path);return;}
+    // the higher speed: no file is 60 mph (97 km/h) in nbt_cluster, so 100 km/h is written
+    if(i==c.def&&(c.base!=kChoices[kCutChoice].base||!strcmp(c.values[i],"97"))){unlink(path);return;}
     const int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644);
     if(fd<0)return;
     char b[16];const int n=snprintf(b,sizeof(b),"%s\n",c.values[i]);
     if(write(fd,b,(size_t)n)!=n){}
     close(fd);
+}
+// miles in the M View page: as chosen in "Units", else as iDrive has it (the plugin's file from CDS vehicle.units)
+const char* const kMilesFile="/fs/ram3/nbt-aa-miles";
+static inline bool milesNow() {
+    const int u=choiceGet(kChoices[kUnitsChoice]);
+    if(u)return u==1;
+    const int fd=openRam(kMilesFile);
+    if(fd>=0)close(fd);
+    return fd>=0;
+}
+// kChoices[i] as the menu has it now: the M View distances and speeds in the driver's unit. choiceGet and choiceSet take it too
+static inline Choice choiceNow(int i) {
+    Choice c=kChoices[i];
+    if((i==kNearChoice||i==kFastChoice||i==kCutChoice)&&milesNow()){
+        const int from=i==kNearChoice?1:0;
+        c.values=i==kCutChoice?kCutMiValues:kNearMiValues+from;
+        c.shown=c.titles=i==kCutChoice?kCutMiShown:kNearMiShown+from;
+    }
+    return c;
 }
 static inline void writeGainLive(int i) {
     char live[160],tmp[168];snprintf(live,sizeof(live),"%s%s",g_top,kGainLive);snprintf(tmp,sizeof(tmp),"%s.tmp",live);

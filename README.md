@@ -347,6 +347,7 @@ choose **Network cable (SSH)** in the installer, user `admin` (under **Advanced*
 | [Settings](docs/SETTINGS.md) | Every option in the car |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Problems and what fixes them, all messages of the installer |
 | [Cluster and head-up display](docs/CLUSTER-GUIDANCE.md) | What each one shows, options |
+| [M View](docs/M-VIEW.md) | M cars: when directions may cover the Engine / EDC / Steering readout |
 | [Cluster lists](docs/CLUSTER-LISTS.md) | Calls, track and the overlay menu behind the wheel |
 | [Installer](installer/README.md) | Both ways, the slots, the command line |
 | [Installing without coding](docs/SRM.md) | SRM, and how the USB update works |

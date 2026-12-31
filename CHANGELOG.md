@@ -41,6 +41,10 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   off and on once. It also moves at once now when you switch the HUD on or off during a route, and it shows in the cluster
   when the HUD is on but the guidance is not (mecombat, Deadlesszombie, ghreyy59 and logisk, discussion 268): car (F33, F82, and F30
   also after sleep).
+- **M cars: the Engine / EDC / Steering readout can stay in the cluster until a turn is near.** Settings > Navigation > M View >
+  Show directions, from always to never; the row is there in M cars only. After switching from the HUD to the
+  cluster the readout can stay for some seconds first: car (Deadlesszombie's F82). At a higher speed the distance can be another
+  one: car (the same, with the log, 2026-12-31). The menu shows miles or kilometres, as set in iDrive: car, or chosen there: host ([docs/M-VIEW.md](docs/M-VIEW.md)).
 - **6WB cluster: a roundabout near the turn has its right colours.** The way through it and the other exits came out as fat
   bars in one colour: the cluster refused our line colours, as the head-up display did until 2026-12-21 (seen while
   comparing with 5yjd48s9v2-commits' photos, discussion 156): host.

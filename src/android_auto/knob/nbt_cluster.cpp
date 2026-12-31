@@ -30,7 +30,9 @@
 #include "cluster_text.hpp"
 #include "cluster_arrows.hpp"
 #include "cluster_detect.hpp"
+#include "near_turn.hpp"
 #include "gv_shapes.hpp"
+#include "../../idrive/m_car.h"
 #include "cluster_scene.hpp"
 #include <ctype.h>
 #include <dirent.h>
@@ -277,6 +279,54 @@ const char* const kGuidanceOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/guidance
 // keeps the plain layout on a 6WA, whatever its list and answers say (denisvmedia, PR 304); cluster-f15-hud wins over it
 const char* const kF15Off = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-f15-hud-off";
 bool g_guidanceSent = false;
+// An M car's cluster shows its Engine / EDC / Steering readout only while the guidance area 0x01 is off (F82, car
+// 2026-12-23: hiding 0x01 brought it back, hiding the street, the distance or the unit did not). With this file the area is
+// ours only near a manoeuvre: its number is the distance in metres (none: 300; 0: never, the HUD only). It counts only in
+// a car of BMW M's while the HUD is on and the guidance in the cluster; on the HUD everything stays as it is.
+// "Route guidance active" (276) stays 01 meanwhile: a 00 at every far turn would close the area on iDrive's own route too
+// (guidanceOver), and the cluster would lose the reason to say where the guidance shows.
+const char* const kNearOnly = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-near-only";
+int readNearOnly() {   // -1: no file
+    FILE* f = fopen(kNearOnly, "r");
+    if (!f) return -1;
+    int m = 300;
+    if (fscanf(f, "%d", &m) < 1) m = 300;
+    fclose(f);
+    return nearturn::metres(m);
+}
+// The distance for a fast road (metres or "always"), as the same metres are gone sooner there. It counts from the speed in
+// cluster-near-speed on (km/h; none: 60 mph); below it cluster-near-only counts, or no limit without that file. The speed is
+// the car's own, which the plugin writes for the trip computer (near_turn.hpp)
+const char* const kNearFast = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-near-fast";
+const char* const kNearSpeed = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-near-speed";
+const char* const kTripCds = "/fs/ram3/nbt-aa-trip";
+bool readNearFast(int& limit, int& kmh) {
+    char b[64] = "";
+    FILE* f = fopen(kNearFast, "r");
+    if (!f) return false;
+    const bool got = fgets(b, sizeof(b), f) != 0;
+    fclose(f);
+    int v = 0;
+    if ((f = fopen(kNearSpeed, "r")) != 0) { if (fscanf(f, "%d", &v) < 1) v = 0; fclose(f); }
+    kmh = nearturn::cutoff(v);
+    return got && nearturn::fastLine(b, limit);
+}
+// The readout stays first for so many seconds after a change from the HUD to the cluster (M1 to M2); the file's number,
+// not at all without it
+const char* const kMDelay = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-m-delay";
+int readMDelay() {
+    int s = -1;
+    if (FILE* f = fopen(kMDelay, "r")) { if (fscanf(f, "%d", &s) < 1) s = -1; fclose(f); }
+    return nearturn::delaySeconds(s);
+}
+double carSpeed() {   // km/h, -1 unknown
+    char b[2048];
+    FILE* f = fopen(kTripCds, "r");
+    if (!f) return -1;
+    b[fread(b, 1, sizeof(b) - 1, f)] = 0;
+    fclose(f);
+    return nearturn::speedIn(b);
+}
 bool guidanceWanted(bool plain) { return access(kGuidanceFlag, F_OK) == 0 || (plain && access(kGuidanceOff, F_OK) != 0); }
 
 nbt::most::Client g_most;
@@ -2251,6 +2301,7 @@ int main(int argc, char** argv) {
     // the 6WA's arrow and lane pairs' shown buffers
     int drawnKind = gv::kFar, hudStep = 0; long long arrivedAt = 0; unsigned curLane = 0;
     long long linkAt = 0; g_linkChanged = 0;   // the network's last change; the start's own left out
+    bool held = false, heldOn = false; long long heldAt = 0;   // cluster-near-only: the area held back, its messages sent, since when
     uint16_t drawnAt = g_kombi;                // where what we drew went
     if (g_6wa && !colourHud && g_probeFktHasC01) mostGet(g_kombi, kFb, 0xC01);   // where the guidance shows now
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
@@ -2338,8 +2389,55 @@ int main(int argc, char** argv) {
         const bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
         const bool bmw = t < g_bmwUntil;
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
-        const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || liveDemo || aaRunning()) &&
-                          access(kNavOff, F_OK) != 0;
+        bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || liveDemo || aaRunning()) &&
+                    access(kNavOff, F_OK) != 0;
+        // cluster-near-only: while the guidance shows in an M car's cluster and the turn is far, the area is left to the car.
+        // Into the cluster it counts at once: held back 0.3 s later, the directions stood there for half a second after M2 (F82,
+        // car 2026-12-29). Out of it once the place (state word and size) has stood still for as long as the redraw below
+        // waits: the driver may go M1, M2, M1 within a second, and that ends in one picture. The files are read on a route only
+        const bool routed = want;
+        if (g_6wa && !colourHud) {
+            static int slow = -1, quick = -1, from = 0, delay = 0, raw = -2, rawW = 0; static bool inCluster = false, onHud = false, bySpeed = false, fast = false;
+            static nearturn::Near turn; static long long nextRead = 0, nextSpeed = 0, rawAt = 0, delayTill = 0;
+            if (want && t >= nextRead) {
+                nextRead = t + 2000;
+                const int slow0 = slow, quick0 = quick; const bool by0 = bySpeed, m = m_car("") != 0;
+                slow = m ? readNearOnly() : -1;
+                quick = -1;
+                bySpeed = m && readNearFast(quick, from);
+                delay = m ? readMDelay() : 0;
+                if (!bySpeed) fast = false;
+                if (slow != slow0 || quick != quick0 || bySpeed != by0) turn.judgeAnew();
+            }
+            if (want && bySpeed && t >= nextSpeed) {
+                nextSpeed = t + 1000;
+                const bool now = nearturn::isFast(fast, carSpeed(), from);
+                if (now != fast) printf("%9.3f [cluster] near-only: %s %d km/h\n", t / 1000.0, now ? "from" : "below", now ? from : from - 8);
+                fast = now;
+            }
+            const int limit = fast ? quick : slow;
+            const int now = place6wa(), w = g_navW;
+            if (now != raw || w != rawW) {
+                rawAt = raw < 0 ? 0 : t;   // the first word: at once
+                raw = now; rawW = w;
+                if (raw > 0 && cdetect::onHud(raw, 0, 0)) onHud = true;
+                else if (cdetect::besideHud(raw)) {
+                    if (onHud) delayTill = t + delay * 1000LL;   // the driver's press
+                    onHud = false; inCluster = true;
+                }
+            }
+            if (!rawAt || t - rawAt >= 300) inCluster = cdetect::besideHud(raw);
+            const bool near = turn.update(want ? n.dist : -1, limit);
+            const bool wait = nearturn::delayed(t, delayTill, n.dist);
+            if (!wait) delayTill = 0;   // a turn came near: over for this change
+            const bool hold = want && inCluster && (wait || (limit >= 0 && !near));
+            if (hold != held) {
+                if (want) printf("%9.3f [cluster] near-only: %s (%lld m)\n", t / 1000.0, !hold ? "guidance shown" : wait ? "the cluster left to the car, just moved there" : "the cluster left to the car", n.dist);
+                held = hold;
+                heldAt = held ? t : 0;
+            }
+            if (held) want = false;
+        }
         // the MOST network went away and came back (ignition off, engine start; the head unit stays on): the KOMBI hides
         // every area and empties it then (16E6 0x801709CC) and waits for its navigation to draw anew: everything drawn
         // again 3 s after the last change (the KOMBI sends its own data again within 1 s: car log 2026-12-18)
@@ -2896,9 +2994,10 @@ int main(int argc, char** argv) {
                 else printf("%9.3f [cluster] hide: nav.state %ld s old, status %d, from the %s%s\n", nowMs() / 1000.0,
                             (long)time(0) - n.mtime, n.status, n.screen ? "screen" : "phone", demo || aaRunning() ? "" : ", no session");
                 if (g_6wa) {
+                    if (held) visible(layout.area, false);   // first, so the readout is there before the fields are emptied
                     hide6wa(layout);
-                    visible(layout.area, false);
-                    if (g_guidanceSent) guidanceOver();
+                    if (!held) visible(layout.area, false);
+                    if (g_guidanceSent && !held) guidanceOver();
                 } else {   // as BMW's controller (0x8509544): the TopFrame off first, then the fields emptied
                     visible(kArea, false); clearInst(kDraw); text(kStreet, ""); text(kDist, ""); text(kUnit, "");
                     visible(kIconA, false); visible(kIconB, false); clearInst(kLanes); visible(kLanes, false);
@@ -2908,6 +3007,21 @@ int main(int argc, char** argv) {
                 }
             } else { printf("[cluster] handing the cluster to the iDrive navigation\n"); g_guidanceSent = false; }
             shown = false;
+        }
+        // near-only holds the area back: the signal on (also for a route that starts so), the area off, again at each pass of
+        // the first 0.3 s and once more after 0.7 s, as the cluster may open it itself when the guidance moves there. The
+        // route's end then ends the signal
+        if (held) {
+            const long long since = t - heldAt;
+            if (heldAt && (!heldOn || since <= 300 || since >= 700)) {
+                if (!heldOn && !g_guidanceSent && guidanceWanted(true)) guidanceActive(true);
+                visible(layout.area, false);
+                if (since >= 700) heldAt = 0;
+                heldOn = true;
+            }
+        } else if (heldOn) {
+            heldOn = false;
+            if (!routed && g_guidanceSent) { if (bmw) g_guidanceSent = false; else guidanceOver(); }
         }
         sceneFlush(nowMs());
         usleep(100000);   // 100 ms poll: ~75 ms less average lag between nav.state / speedlimit and cluster update
@@ -2925,7 +3039,7 @@ int main(int argc, char** argv) {
             visible(kBar, false);
         }
         usleep(300000);
-    }
+    } else if (heldOn && g_guidanceSent) guidanceOver();   // cluster-near-only held the area back: the signal alone is on
     printf("[cluster] end\n");
     fflush(stdout);
     _exit(0);

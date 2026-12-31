@@ -6,6 +6,8 @@
 //   - an ErrorAck (op 9, discussion 38's F10) counts like the Error (op F); ProcessingAck is no answer.
 //   g++ -Wall -Wextra -Isrc/android_auto/knob src/android_auto/knob/test_cluster_detect_host.cpp -o /tmp/tcd && /tmp/tcd
 #include "cluster_detect.hpp"
+#include "../../idrive/m_car.h"
+#include "near_turn.hpp"
 #include <stdio.h>
 #include <string>
 #include <vector>
@@ -189,11 +191,44 @@ int main() {
     check("5C7C, then the size of the HUD: moved there", cdetect::placeWord(0x5C7C & 0x4004, true, 184, 94) == 0x4000);
     check("the word after the size: the word", cdetect::placeWord(0x4000, false, 226, 160) == 0x4000 && cdetect::placeWord(0x4004, false, 184, 94) == 0x4004);
     check("the HUD off or no word: as it is", cdetect::placeWord(0x1C78 & 0x4004, true, 184, 94) == 0 && cdetect::placeWord(-1, true, 184, 94) == -1);
+    check("an M car's VIN begins with WBS", vin_m_car("{\"VIN\":\"WBS3A5C50CF256985\"}") == 1 && vin_m_car("wbs3a5c50cf256985") == 1 &&
+          vin_m_car("{\"VIN\":\"WBA3A5C50CF256985\"}") == 0 && vin_m_car("F256985") == -1 && vin_m_car("") == -1);
     check("no word: by the size", cdetect::onHud(-1, 184, 94) && !cdetect::onHud(-1, 226, 160) && !cdetect::onHud(-1, 0, 0));
     // a forced 6WA asked for 0x17 again (383): until found, not for the colour layout, not when the list names a 6WA
     check("forced 6WA, list not known or a C01 one: asked for 0x17", cdetect::ask17(true, false, false, 0) && cdetect::ask17(true, false, false, 0xC01));
     check("not when found, colour, or not forced", !cdetect::ask17(true, true, false, 0) && !cdetect::ask17(true, false, true, 0) && !cdetect::ask17(false, false, false, 0));
     check("not when the list names a 6WA", !cdetect::ask17(true, false, false, 0xC00) && !cdetect::ask17(true, false, false, 0xC03));
+    // how near a turn the guidance may cover the M readout, by the speed (near_turn.hpp)
+    {
+        using namespace nearturn;
+        int m = 7;
+        check("fast: metres, always, Never", fastLine("2414\n", m) && m == 2414 && fastLine("always\n", m) && m == kNone && fastLine("0", m) && m == 0);
+        check("fast: at most 5000, never below 0", fastLine("99999999999", m) && m == 5000 && fastLine("-5", m) && m == 0);
+        check("fast: nothing in it does not count", !fastLine("", m) && !fastLine("off\n", m));
+        check("cutoff: 60 mph for none or nonsense", cutoff(0) == 97 && cutoff(5000) == 97 && cutoff(80) == 80);
+        const char* trip = "driving.averageSpeed {\"averageSpeed\":{\"averageSpeed1\":40}}\ndriving.speedActual {\"speedActual\":96.5}\nsensors.battery {\"battery\":80}\n\n";
+        check("the car's speed out of the trip file", speedIn(trip) == 96.5);
+        check("no speed there: unknown", speedIn("") == -1 && speedIn("driving.speedActual {}\nx \"speedActual\":50") == -1 && speedIn("driving.speedActual {\"speedActual\":-1}") == -1);
+        check("fast from the cutoff on, slow 8 km/h below it", !isFast(false, 96, 97) && isFast(false, 97, 97) && isFast(true, 89, 97) && !isFast(true, 88, 97));
+        check("an unknown speed changes nothing", isFast(true, -1, 97) && !isFast(false, -1, 97));
+        Near n;
+        check("one distance: 50 m more to leave", !n.update(301, 300) && n.update(300, 300) && n.update(350, 300) && !n.update(351, 300));
+        check("an unknown distance is not near", n.update(100, 300) && !n.update(-1, 300));
+        Near b;   // 1.5 miles fast, 0.7 slow
+        check("fast: from 1.5 miles", !b.update(2500, 2414) && b.update(2400, 2414));
+        check("braking for that turn keeps it", b.update(1800, 1127) && b.update(1300, 1127) && b.update(40, 1127));
+        check("the next turn is judged by the slow distance", !b.update(1500, 1127) && b.update(1100, 1127));
+        check("speeding up takes the far distance", !Near().update(2000, 1127) && b.update(2000, 2414));
+        Near d;   // slowing down before the turn is near: the slow distance, and it comes by itself
+        check("slower before it came: from the slow distance on, by itself", !d.update(2600, 2414) && !d.update(2000, 1127) && !d.update(1200, 1127) && d.update(1127, 1127) && d.update(900, 1127));
+        Near c;
+        c.update(2000, 2414);
+        c.judgeAnew();
+        check("another setting counts at once", !c.update(2000, 1127) && !c.update(100, 0));
+        check("the readout first, but not near a turn", delayed(4999, 5000, 1500) && delayed(4999, 5000, -1) && !delayed(5000, 5000, 1500) && !delayed(100, 5000, 300));
+        check("its seconds: none for nonsense", delaySeconds(-1) == 0 && delaySeconds(0) == 0 && delaySeconds(10) == 10 && delaySeconds(500) == 0);
+        check("no limit is never near by itself", !c.update(100, kNone));
+    }
     printf("%d/%d checks passed\n", g_n - g_fail, g_n);
     return g_fail ? 1 : 0;
 }

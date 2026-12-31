@@ -113,6 +113,22 @@
       <raAction id="4169"/>
       <combinedAction id="4164"><actions><raAction id="4165"/><hmiAction id="4166" target="76"/></actions></combinedAction>
       <raAction id="4172"/>
+      <hmiAction id="4231" target="93"/>
+      <raAction id="4182"/>
+      <raAction id="4189"/>
+      <combinedAction id="4184"><actions><raAction id="4185"/><hmiAction id="4186" target="79"/></actions></combinedAction>
+      <raAction id="4202"/>
+      <raAction id="4209"/>
+      <combinedAction id="4204"><actions><raAction id="4205"/><hmiAction id="4206" target="90"/></actions></combinedAction>
+      <raAction id="4212"/>
+      <raAction id="4219"/>
+      <combinedAction id="4214"><actions><raAction id="4215"/><hmiAction id="4216" target="91"/></actions></combinedAction>
+      <raAction id="4222"/>
+      <raAction id="4229"/>
+      <combinedAction id="4224"><actions><raAction id="4225"/><hmiAction id="4226" target="92"/></actions></combinedAction>
+      <raAction id="4242"/>
+      <raAction id="4249"/>
+      <combinedAction id="4244"><actions><raAction id="4245"/><hmiAction id="4246" target="95"/></actions></combinedAction>
       <raAction id="1131"/>
       <raAction id="4404"/>
       <raAction id="3001"/>
@@ -267,6 +283,22 @@
       <textIdModel id="6068" textId="298" preinst="false"/>
       <raBoolModel id="1132"/>
       <raBoolModel id="4405"/>
+      <textIdModel id="6075" textId="306" preinst="false"/>
+      <textIdModel id="6076" textId="307" preinst="false"/>
+      <raListModel id="4181" modelType="Language"/>
+      <raListModel id="4188" modelType="Choice"/>
+      <textIdModel id="6077" textId="308" preinst="false"/>
+      <textIdModel id="6078" textId="309" preinst="false"/>
+      <raListModel id="4201" modelType="Language"/>
+      <raListModel id="4208" modelType="Choice"/>
+      <raListModel id="4211" modelType="Language"/>
+      <raListModel id="4218" modelType="Choice"/>
+      <textIdModel id="6079" textId="310" preinst="false"/>
+      <raListModel id="4221" modelType="Language"/>
+      <raListModel id="4228" modelType="Choice"/>
+      <textIdModel id="6081" textId="312" preinst="false"/>
+      <raListModel id="4241" modelType="Language"/>
+      <raListModel id="4248" modelType="Choice"/>
       <raBoolModel id="3002"/>
       <textIdModel id="6069" textId="299" preinst="false"/>
       <textIdModel id="6070" textId="300" preinst="false"/>
@@ -294,6 +326,11 @@
       <actionEvent id="4153" action="4154"/>
       <actionEvent id="4063" action="4064"/>
       <actionEvent id="4163" action="4164"/>
+      <actionEvent id="4183" action="4184"/>
+      <actionEvent id="4203" action="4204"/>
+      <actionEvent id="4213" action="4214"/>
+      <actionEvent id="4223" action="4224"/>
+      <actionEvent id="4243" action="4244"/>
       <!-- "Manage Bluetooth devices": ten of them, used in turn (a focus event is refused from its 11th use on) -->
       <focusEvent id="4440" targetModel="4435"/>
       <focusEvent id="4441" targetModel="4435"/>
@@ -487,6 +524,8 @@
           <checkbox id="1130" action="1131" model="1132" text="Show directions in cluster / HUD"/>
           <!-- decoder.speedlimit "both": the phone map's speed limit sign; greyed out while the directions are off -->
           <checkbox id="4403" action="4404" model="4405" text="Show speed limit"/>
+          <!-- page 93; there in a car of BMW M's only (settings.hpp kMCarRows) -->
+          <button id="4230" action="4231" model="6075" text="M View"/>
           <checkbox id="4409" action="1115" model="1116" text="Mute audio when announcing navigation"/>
           <!-- how loud the music stays under a prompt; greyed out while it is muted instead -->
           <gauge action="4411" changeAction="4412" id="4410" model="4413" textModel="4414"/>
@@ -494,6 +533,45 @@
           <checkbox id="3000" action="3001" model="3002" text="Offer CarPlay / Android Auto data from vehicle's GPS"/>
           <!-- page 61; greyed out while the car's GPS is not offered -->
           <button id="3100" action="3101" model="3102" text="Dead reckoning"/>
+        </components>
+      </hmiState>
+      <!-- M View: when the directions may cover the Engine / EDC / Steering readout in the cluster; nbt_cluster -->
+      <hmiState id="93" parentId="58" textModel="6075" text="M View">
+        <components>
+          <!-- cluster-near-only: how near a turn, none: always -->
+          <list id="4180" model="4181" action="4182"/>
+          <!-- cluster-near-fast: the same from a speed on, none: the same distance; cluster-near-speed: that speed, none: 60 mph -->
+          <list id="4200" model="4201" action="4202"/>
+          <list id="4210" model="4211" action="4212"/>
+          <!-- cluster-m-delay: the readout first after a change from the HUD to the cluster, none: not at all -->
+          <list id="4220" model="4221" action="4222"/>
+          <!-- cluster-near-units: miles or kilometres on this page, none: as set in iDrive -->
+          <list id="4240" model="4241" action="4242"/>
+        </components>
+      </hmiState>
+      <hmiState id="79" parentId="93" textModel="6076" text="Show directions">
+        <components>
+          <list id="4187" model="4188" action="4189"/>
+        </components>
+      </hmiState>
+      <hmiState id="90" parentId="93" textModel="6077" text="At higher speed">
+        <components>
+          <list id="4207" model="4208" action="4209"/>
+        </components>
+      </hmiState>
+      <hmiState id="91" parentId="93" textModel="6078" text="Higher speed from">
+        <components>
+          <list id="4217" model="4218" action="4219"/>
+        </components>
+      </hmiState>
+      <hmiState id="92" parentId="93" textModel="6079" text="Delay after switch">
+        <components>
+          <list id="4227" model="4228" action="4229"/>
+        </components>
+      </hmiState>
+      <hmiState id="95" parentId="93" textModel="6081" text="Units">
+        <components>
+          <list id="4247" model="4248" action="4249"/>
         </components>
       </hmiState>
       <!-- System -->

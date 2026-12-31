@@ -46,21 +46,22 @@ inline Str deviceRows(unsigned list) {
 }
 
 // {"values":{action: 0 / 1 or a gauge's value}, "gauges":{action:[name, unit]}, "buttons":{action: what it does},
-//  "greyed":[components], "texts":{model: text},
+//  "greyed":[components], "hidden":[components not there in this car], "texts":{model: text},
 //  "lists":{list component: {"opens": page, "rows":[[name, value]]} or {"action": its action, "rows":[[ticked, text, what it does (if any)] ...]}
 //           or, a selection page's, {"action": its action, "one": 1, "rows":[[chosen, name, what it does (if any)] ...]}}};
 // running: the slot in use or 0
 inline Str json(char running) {
     using namespace settings;
-    Str values, gauges, buttons, grey, texts, lists;
+    Str values, gauges, buttons, grey, hidden, texts, lists;
     for (int i = 0; i < kBoxCount; ++i) values += item(values, kBoxes[i].action, boxTicked(i) ? "1" : "0");
     for (int c = 0; c < kChoiceCount; ++c) {
-        const int now = choiceGet(kChoices[c]);
+        const Choice ch = choiceNow(c);
+        const int now = choiceGet(ch);
         Str options;
-        for (int i = 0; i < kChoices[c].n; ++i)
-            options += Str(i ? "," : "") + "[" + (i == now ? "1" : "0") + "," + web::Json::quote(kChoices[c].titles[i]) + (kChoices[c].about ? "," + web::Json::quote(kChoices[c].about[i]) : Str()) + "]";
-        lists += item(lists, choiceList(kChoices[c]), "{\"action\":" + web::num((long long)choiceListAction(kChoices[c])) + ",\"one\":1,\"rows\":[" + options + "]}");
-        lists += item(lists, kChoices[c].base, "{\"opens\":" + web::num((long long)kChoices[c].page) + ",\"rows\":[[" + web::Json::quote(kChoices[c].name) + "," + web::Json::quote(kChoices[c].shown[now]) + "]]}");
+        for (int i = 0; i < ch.n; ++i)
+            options += Str(i ? "," : "") + "[" + (i == now ? "1" : "0") + "," + web::Json::quote(ch.titles[i]) + (ch.about ? "," + web::Json::quote(ch.about[i]) : Str()) + "]";
+        lists += item(lists, choiceList(ch), "{\"action\":" + web::num((long long)choiceListAction(ch)) + ",\"one\":1,\"rows\":[" + options + "]}");
+        lists += item(lists, ch.base, "{\"opens\":" + web::num((long long)ch.page) + ",\"rows\":[[" + web::Json::quote(ch.name) + "," + web::Json::quote(ch.shown[now]) + "]]}");
     }
     lists += item(lists, kOverlayRow, "{\"opens\":" + web::num((long long)kOverlayPage) + ",\"rows\":[[" + web::Json::quote(kOverlayRowName) + "," + web::Json::quote(kChoices[kOverlayChoice].shown[choiceGet(kChoices[kOverlayChoice])]) + "]]}");
     Str forwards;
@@ -83,6 +84,7 @@ inline Str json(char running) {
     for (size_t i = 0; i < sizeof(kButtons) / sizeof(kButtons[0]); ++i) buttons += item(buttons, kButtons[i].action, web::Json::quote(kButtons[i].does));
     for (size_t i = 0; i < sizeof(kNotHere) / sizeof(kNotHere[0]); ++i) grey += (grey.empty() ? "" : ",") + web::num((long long)kNotHere[i]);
     for (int i = 0; i < kGreyedCount; ++i) if (greyed(kGreyed[i].checkbox)) grey += "," + web::num((long long)kGreyed[i].checkbox);
+    if (!mCar()) for (int i = 0; i < kMCarRowCount; ++i) hidden += (i ? "," : "") + web::num((long long)kMCarRows[i]);
     const char other = slotOther(running);
     if (!slotHas(other, kSlotMain)) grey += "," + web::num((long long)kAboutButton);
     char line[4][96];
@@ -91,7 +93,7 @@ inline Str json(char running) {
     texts += item(texts, kAboutButtonModel, web::Json::quote("Reboot and use slot " + name));
     texts += item(texts, kSlotAskModel, web::Json::quote("Reboot head unit and use slot " + name + "?"));
     if (loggingLines(line)) for (int i = 0; i < 4; ++i) texts += item(texts, kLogModel[i], web::Json::quote(line[i]));
-    return "{\"values\":{" + values + "},\"gauges\":{" + gauges + "},\"buttons\":{" + buttons + "},\"greyed\":[" + grey + "],\"texts\":{" + texts + "},\"lists\":{" + lists + "}}";
+    return "{\"values\":{" + values + "},\"gauges\":{" + gauges + "},\"buttons\":{" + buttons + "},\"greyed\":[" + grey + "],\"hidden\":[" + hidden + "],\"texts\":{" + texts + "},\"lists\":{" + lists + "}}";
 }
 
 // native_service's status: an Android Auto session is running
@@ -117,7 +119,7 @@ inline Did act(unsigned action, int value, bool live, char running) {
     // the lists: value = the row
     for (int c = 0; c < kChoiceCount; ++c) if (action == choiceListAction(kChoices[c])) {
         if (value < 0 || value >= kChoices[c].n) return kUnknown;
-        choiceSet(kChoices[c], value);
+        choiceSet(choiceNow(c), value);
         return kDone;
     }
     if (action == kForwardListAction) return forwardPush(value) ? kDone : kUnknown;
