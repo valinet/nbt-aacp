@@ -453,9 +453,10 @@ setting for it. Until 2026-12-28 there were three (page 64, `decoder.volpill`, `
   grey, the third and fourth light grey on every other pixel; beside the bar one full column of light grey and one on every
   other pixel, above it one row on every other. Night, near-black (10, the panel's): below, every other pixel of the first
   row and every fourth of the second; beside it every fourth pixel of one column, above it nothing. The earlier form's
-  alphas 1 and 2 of 15 were not drawn by the car at all (seen in a car, F10); this one is drawn on a PC with the screen's
-  four opacities, not driven yet. It reaches 2 px to the sides, 1 px up and 4 px down (348x61 drawn), never into the
-  navigation bar's columns; the pill's own pixels and place do not depend on it.
+  alphas 1 and 2 of 15 were not drawn by the car at all (seen in a car, F10); this one was drawn on a PC with the screen's
+  four opacities first and then seen in a car by day (F10); its night form is not driven yet. It reaches 2 px to the
+  sides, 1 px up and 4 px down (348x61 drawn), never into the navigation bar's columns; the pill's own pixels and place
+  do not depend on it.
 - Android Auto's day is what the session tells the phone (`day_night.h`, the same rule as `aa_video_capture.cpp` `car_night`: "Suggested
   Appearance" Always Light / Always Dark, else the headlights in Automatic), read from `color-scheme` and
   `/fs/ram3/nbt-aa-night` each time the popup comes in; night, no answer or no file is the dark look. It follows what the
