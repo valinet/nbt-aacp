@@ -48,6 +48,10 @@ row is shortened with "…" so that the place is whole.
 An Android Auto phone that has sent no title yet keeps the old keys: a turn skips, a push plays / pauses. The overlay
 menu (a long push) works with both.
 
+**Source.** With the MODE key back to CarPlay or Android Auto from another source, where iDrive sends no list of its own
+(JoelOnTheNet's F07, discussion 495; the head-up display stayed empty): one line, "CarPlay" or "Android Auto", for 3 s. Not
+on the basic cluster, not during a call, and not where iDrive does not answer the notification request. Not car-tested.
+
 **Overlay menu.** A long push (700 ms), any session, the audio source ours:
 
 - "Start average", or while it runs "Average 87 km/h" (a push stops it; nbt_decoder computes it, as before with

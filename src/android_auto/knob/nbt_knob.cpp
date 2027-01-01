@@ -327,6 +327,7 @@ bool wheelAllowed(const char* what) {
 namespace kl {
 enum Ev { kTurn, kPush, kLong, kPhone };
 void event(int ev, int arg);
+void cameBack();   // the driver chose our source again (MODE)
 }
 
 long long g_listUntil = 0;      // roller for iDrive's phone list until then
@@ -2816,6 +2817,8 @@ void onSource(const nbt::most::View& m, void*) {
         if (FILE* f = fopen("/fs/ram3/nbt-aa-show", "w")) fclose(f);
         printf("[Source] AUX chosen in iDrive: Android Auto to the front (show request)\n");
     }
+    if (prevMain >= 0 && prevMain != (int)g_auxSource && s == (int)g_auxSource && nowMs() - g_ourSourceRequestMs > 3000)
+        kl::cameBack();
     if (!g_auxPause || prev == -1) return;                // -1: the first status after start, nothing changed
     if (nowMs() - g_callBackMs < 3000) return;            // our own switch back after a CarPlay call: no pause
     if (prev == (int)g_auxSource && s != (int)g_auxSource) {
@@ -3817,11 +3820,11 @@ namespace {
 namespace kl {
 const char* const kFavFirst = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/favourites-first";
 const char* const kRt = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
-enum Kind { kNone, kRecents, kFavs, kRing, kDial, kCall, kEnded, kMedia, kMenu, kSongs };
+enum Kind { kNone, kRecents, kFavs, kRing, kDial, kCall, kEnded, kMedia, kMenu, kSongs, kSource };
 const char* const kKindName[] = { "none", "recent calls", "favourites", "incoming call", "dialling", "call",
-                                  "call ended", "track", "overlay menu", "songs" };
+                                  "call ended", "track", "overlay menu", "songs", "source" };
 enum { kTimeoutMs = 5000, kMediaMs = 10000, kEndedMs = 3000, kMaxRows = 30, kHmiAfterMs = 40, kAgainMs = 250,
-       kLateMs = 3400, kSubscribeMs = 10000 };
+       kLateMs = 3400, kSubscribeMs = 10000, kSourceMs = 3000, kSourceWaitMs = 500, kSourceOwnMs = 1200 };
 
 pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 struct Event { int ev, arg; };
@@ -3857,6 +3860,12 @@ void onKombi(const nbt::most::View& m, void*) {
     g_hmiMs = nowMs();
     g_hmiDev = m.src;
     g_hmiClosed = m.fkt == kombi::kInfo && m.len >= 2 && m.data[1] == 0;
+    pthread_mutex_unlock(&g_mx);
+}
+long long g_backMs = 0;     // our source is back by the driver's choice, since then (0: shown, or not any more); under g_mx
+void cameBack() {
+    pthread_mutex_lock(&g_mx);
+    g_backMs = nowMs();
     pthread_mutex_unlock(&g_mx);
 }
 // the cluster's answers (kbasic::answerFrom): any FBlock E0 message from 0101 or an E0/00 Status from 0102, so the trip poll's every 30 s too (a 6WA
@@ -4319,6 +4328,25 @@ void keepTitle(nbt::most::Client& most, long long hmi, bool hmiFree, long long n
     g_kept.ms = now;
 }
 
+// MODE back to our source: iDrive, which names the radio's station or the other source then (its list comes up to 0.5 s
+// before the source changes), sent nothing for ours, and the head-up display stayed empty (JoelOnTheNet, discussion 495,
+// F07, build 210). One line says what plays now, for 3 s. Nothing where iDrive sends a list of its own after all, where it
+// has never told us about them (then we cannot know), on the basic cluster and during a call.
+void sourceLine(nbt::most::Client& most, long long hmi, bool heard, bool hmiClosed, long long now) {
+    pthread_mutex_lock(&g_mx);
+    const long long since = g_backMs;
+    const bool due = since && now - since >= kSourceWaitMs;
+    if (due) g_backMs = 0;
+    pthread_mutex_unlock(&g_mx);
+    if (!due || !heard || g_basic || g_cur.kind != kNone || g_lastSource != (int)g_auxSource || !sessionRunning()) return;
+    if (!hmiClosed && hmi >= since - kSourceOwnMs) return;
+    if (callNow() || access("/fs/ram3/nbt-aa-call", F_OK) == 0) return;
+    begin(kSource, kombi::stationListInfo(), kSourceMs);
+    add(kombi::stationRow(carPlaySession() ? "CarPlay" : "Android Auto"), "");
+    g_cur.focus = g_cur.active = 1;
+    show(most, "back on our source");
+}
+
 // --- overlay menu ---
 // the overlay's mode now: 0 Trip (small, page 1), 1 Vehicle (small, page 2), 2 Hidden, 3 Large (nbt_decoder's files)
 int overlayMode() {
@@ -4430,7 +4458,7 @@ void callAgain(nbt::most::Client& most, const char* why) {
 // title yet: the skip at once, as before (trackList).
 void onTurn(nbt::most::Client& most, int steps) {
     const int dir = steps > 0 ? 1 : -1;
-    if (g_cur.kind != kNone && g_cur.kind != kEnded) {
+    if (g_cur.kind != kNone && g_cur.kind != kEnded && g_cur.kind != kSource) {
         g_skipMs = 0;   // the driver picks a row: it stays
         for (; steps; steps -= dir) {
             if (g_cur.kind == kSongs) songMove(most, dir);
@@ -4607,6 +4635,12 @@ void step(nbt::most::Client& most) {
     if (key) g_cur.backAfterClose = false;
     // an HMI that never answers says nothing of its lists: no key of the wheel for 10 s, then none is up
     keepTitle(most, hmi, heard ? hmiClosed || !hmi : now - g_carKeyMs > 10000, now);
+    sourceLine(most, hmi, heard, hmiClosed, now);
+    // the source line goes without a word once iDrive sends a list or the source is another one: a close would clear iDrive's
+    if (g_cur.kind == kSource && (hmi > g_cur.sentMs || g_lastSource != (int)g_auxSource)) {
+        g_cur.kind = kNone;
+        listFile(false);
+    }
     if (g_cur.kind == kNone) return;
     if (carCall) {   // not closed: that would clear iDrive's
         printf("[Cluster] %s left to iDrive (a call)\n", kKindName[g_cur.kind]);
