@@ -172,6 +172,8 @@ int main() {
     const char* const prefer[][2] = {
         { "Road 45 / P\xc3\xa4rnu mnt", "P\xc3\xa4rnu mnt" }, { "E263 / Tartu mnt", "Tartu mnt" },
         { "45 - P\xc3\xa4rnu mnt (E67)", "P\xc3\xa4rnu mnt" }, { "Tee 15; DN1", "Tee 15" }, { "B 40-2 / Route 2a", "B 40-2" },
+        { "A1(M)", "A1(M)" }, { "A1 (M)", "A1 (M)" }, { "A1(M) / Great North Road", "Great North Road" }, { "A1(M) / A64", "A1(M)" },
+        { "High Street (M)", "High Street" }, { "M62 (Leeds)", "Leeds" },
         { "Road 45", "Road 45" }, { "A 66 Frankfurt", "A 66 Frankfurt" }, { "Hauptstr.", "Hauptstr." }, { "", "" } };
     for (size_t i = 0; i < sizeof(prefer) / sizeof(prefer[0]); ++i)
         check(prefer[i][0], ctext::preferStreet(prefer[i][0]), prefer[i][1]);

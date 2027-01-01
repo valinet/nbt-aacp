@@ -91,6 +91,9 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 - **Cluster and head-up display: a street with "ć" no longer shows "c?".** Google Maps on Android Auto sends that letter as two
   characters, a c and its accent, and the cluster drew the accent alone as `?`. They now go as the one letter they make: car (F10,
   6WB, streets with č, ć, š, ž and đ). The same in the cluster's lists (song titles, names): host.
+- **6WB: British road signs.** With distances in miles an A road is green with its A, a motorway blue with its M or (M), and a
+  B road is plain text, as in BMW's own navigation there. They had Germany's signs. "A1(M)" also no longer comes out as the
+  street "M", on any cluster (dws199, discussion 442): host.
 - **6WB: the speed sign and road number in the size the cluster asks for.** They came out in stripes in alexwafer's (#249), which is
   what a 6WB does with a picture that isn't exactly the size of its field. We took the F10's for every car, now we ask: simulator.
   Whether that is what's wrong in alexwafer's isn't known yet, the log now says the size.

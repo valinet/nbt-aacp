@@ -1354,19 +1354,40 @@ const double* hudStrokes(char c, int& n) {
     return strokes(c, n);
 }
 // a number centred at (cx, cy), digit height h px, stroke width sw px
+// (also a British road's letters: letterStrokes, glyphWidth)
+double glyphWidth(char c) { return c == 'M' ? 4.8 : c == 'A' ? 4.4 : c == '(' || c == ')' ? 1.4 : 4; }   // in the 8 high box
+double labelWidth(const std::string& s, double h) {
+    const double sc = h / 8.0, gap = sc * 1.6;
+    double w = 0;
+    for (size_t k = 0; k < s.size(); ++k) w += glyphWidth(s[k]);
+    return w * sc + (s.size() > 1 ? (s.size() - 1) * gap : 0);
+}
+const double* letterStrokes(char c, int& n) {
+    static const double dA[] = { 0,8, 2.2,0, 4.4,8, -1,-1, 0.8,5.4, 3.6,5.4 };
+    static const double dM[] = { 0,8, 0,0, 2.4,5, 4.8,0, 4.8,8 };
+    static const double dOpen[] = { 1.4,-0.4, 0.4,1.4, 0,4, 0.4,6.6, 1.4,8.4 };
+    static const double dClose[] = { 0,-0.4, 1,1.4, 1.4,4, 1,6.6, 0,8.4 };
+    switch (c) {
+        case 'A': n = (int)(sizeof(dA) / sizeof(double) / 2); return dA;
+        case 'M': n = (int)(sizeof(dM) / sizeof(double) / 2); return dM;
+        case '(': n = (int)(sizeof(dOpen) / sizeof(double) / 2); return dOpen;
+        case ')': n = (int)(sizeof(dClose) / sizeof(double) / 2); return dClose;
+    }
+    return strokes(c, n);
+}
 void drawNumber(std::vector<uint32_t>& px, const std::string& num, double cx, double cy, double h, double sw, uint32_t ink) {
-    const double sc = h / 8.0, dw = 4 * sc, gap = sc * 1.6;
-    const double total = num.size() * dw + (num.size() > 1 ? (num.size() - 1) * gap : 0);
-    double x0 = cx - total / 2;
+    const double sc = h / 8.0, gap = sc * 1.6;
+    double x0 = cx - labelWidth(num, h) / 2, dw = 0;
     for (size_t k = 0; k < num.size(); ++k, x0 += dw + gap) {
-        int n = 0; const double* p = strokes(num[k], n);
+        dw = glyphWidth(num[k]) * sc;
+        int n = 0; const double* p = letterStrokes(num[k], n);
         if (!p) continue;
         const int bx0 = (int)floor(x0 - sw), bx1 = (int)ceil(x0 + dw + sw), by0 = (int)floor(cy - h / 2 - sw), by1 = (int)ceil(cy + h / 2 + sw);
         for (int y = by0; y <= by1; ++y)
             for (int x = bx0; x <= bx1; ++x) {
                 double best = 1e9;
                 for (int i = 0; i + 1 < n; ++i) {
-                    if (p[2 * i] < 0 || p[2 * i + 2] < 0) continue;
+                    if (p[2 * i] < 0 || p[2 * i + 2] < 0) continue;   // -1: the next stroke (only x is asked)
                     const double dd = lineDist(x + 0.5, y + 0.5, x0 + p[2 * i] * sc, cy - h / 2 + p[2 * i + 1] * sc,
                                                x0 + p[2 * i + 2] * sc, cy - h / 2 + p[2 * i + 3] * sc);
                     if (dd < best) best = dd;
@@ -1382,19 +1403,37 @@ double roundRectDist(double x, double y, double x0, double y0, double x1, double
     const double ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0;
     return sqrt(ox * ox + oy * oy) + (qx > qy ? (qx < 0 ? qx : 0) : (qy < 0 ? qy : 0)) - r;
 }
-// autobahn: white number on blue with a white rim; bundesstraße: black number on yellow with a black rim
-std::vector<uint32_t> shield(bool autobahn, const std::string& number) {
+// a road sign's text as roadShield gives it: "A66" / "B40"; a British one has its kind before it, "mM62", "mA1(M)" (a
+// motorway), "aA64" (any other A road)
+bool britishSign(const std::string& sh) { return !sh.empty() && (sh[0] == 'm' || sh[0] == 'a'); }
+std::string signText(const std::string& sh) { return britishSign(sh) ? sh.substr(1) : sh; }
+// where the sign ends: 53.5, a British one as wide as its text asks for (BMW's own UK signs, dws199, discussion 442)
+double signRight(const std::string& sh) {
+    const double w = britishSign(sh) ? labelWidth(signText(sh), 16) + 15 : 0;
+    return 1.5 + (w > 52 ? w : 52);
+}
+// autobahn: white number on blue with a white rim; bundesstraße: black number on yellow with a black rim; British, as BMW's
+// navigation draws them there: a motorway white on blue, another A road amber on green with a pale yellow rim
+const uint32_t kUkGreen = 0xFF12781E, kUkAmber = 0xFFFFB428, kUkRim = 0xFFFFF0B0;
+std::vector<uint32_t> shield(const std::string& sh) {
     std::vector<uint32_t> px(kIconW * kIconH, kClear);
-    const double x0 = 1.5, x1 = 53.5, y0 = 5.5, y1 = 38.5, r = 6;  // 52 x 33 sign at the left end of the line
-    const uint32_t fill = autobahn ? kBlue : kYellow, ink = autobahn ? kWhite : kBlack;
+    const double x0 = 1.5, x1 = signRight(sh), y0 = 5.5, y1 = 38.5, r = 6;  // 52 x 33 sign at the left end of the line
+    const bool british = britishSign(sh), green = british && sh[0] == 'a', blue = british ? !green : sh[0] == 'A';
+    const uint32_t fill = blue ? kBlue : green ? kUkGreen : kYellow, ink = blue ? kWhite : green ? kUkAmber : kBlack;
+    const uint32_t rim = green ? kUkRim : ink;
     for (int y = 0; y < kIconH; ++y)
-        for (int x = 0; x < 60; ++x) {
+        for (int x = 0; x < x1 + 6; ++x) {
             const double d = roundRectDist(x + 0.5, y + 0.5, x0, y0, x1, y1, r);
             if (d > 0.5) continue;
-            blendPx(px, x, y, ink, 0.5 - d);                         // outer edge of the rim
+            blendPx(px, x, y, rim, 0.5 - d);                         // outer edge of the rim
             const double di = roundRectDist(x + 0.5, y + 0.5, x0 + 2.2, y0 + 2.2, x1 - 2.2, y1 - 2.2, r - 2.2);
             if (di < 0.5) blendPx(px, x, y, fill, 0.5 - di);         // inside the rim
         }
+    if (british) {
+        drawNumber(px, signText(sh), (x0 + x1) / 2, (y0 + y1) / 2, 16, 2.5, ink);
+        return px;
+    }
+    const std::string number = sh.substr(1);
     const double h = number.size() > 2 ? 17 : 19;
     drawNumber(px, number, (x0 + x1) / 2, (y0 + y1) / 2, h, number.size() > 2 ? 2.6 : 3.0, ink);
     return px;
@@ -1438,8 +1477,8 @@ void alertBitmap(std::vector<uint32_t>& px, int cx) {
 // the whole top-line picture: road shield at the left, speed limit sign next to it, the alert after them (any may be
 // missing)
 std::vector<uint32_t> topLine(const std::string& sh, int limit, bool alert = false) {
-    std::vector<uint32_t> px = sh.empty() ? std::vector<uint32_t>(kIconW * kIconH, kClear) : shield(sh[0] == 'A', sh.substr(1));
-    int x = sh.empty() ? 23 : 80;
+    std::vector<uint32_t> px = sh.empty() ? std::vector<uint32_t>(kIconW * kIconH, kClear) : shield(sh);
+    int x = sh.empty() ? 23 : (int)(signRight(sh) + 26.5);
     if (limit > 0) { speedSign(px, x, limit); x += 46; }
     if (alert) alertBitmap(px, x);
     return px;
@@ -1697,6 +1736,32 @@ std::string roadShield(const std::string& s) {
     }
     return "";
 }
+// the same where distances are in miles, feet or yards, so in Britain: "M62" and "A1(M)" -> "mM62" / "mA1(M)", "A64",
+// "A4094" -> "aA64" / "aA4094". A B road has no sign there, its number stays a street's text (dws199 and ghreyy59,
+// discussion 442). rest: the road without the sign's text
+std::string britishShield(const std::string& s, std::string* rest = 0) {
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != 'A' && s[i] != 'M') continue;
+        if (i > 0 && (isalnum((unsigned char)s[i - 1]) || (unsigned char)s[i - 1] >= 0x80)) continue;
+        size_t j = i + 1;
+        if (j < s.size() && s[j] == ' ') ++j;
+        size_t k = j;
+        while (k < s.size() && isdigit((unsigned char)s[k])) ++k;
+        if (k == j || k - j > 4 || s[j] == '0') continue;
+        if (k < s.size() && (isalnum((unsigned char)s[k]) || (unsigned char)s[k] >= 0x80)) continue;
+        std::string text = s.substr(i, 1) + s.substr(j, k - j);
+        size_t m = k < s.size() && s[k] == ' ' ? k + 1 : k;
+        const bool upgraded = s[i] == 'A' && s.compare(m, 3, "(M)") == 0;   // an A road built as a motorway
+        if (upgraded) { text += "(M)"; k = m + 3; }
+        if (rest) {
+            *rest = s.substr(0, i) + s.substr(k);
+            rest->erase(0, rest->find_first_not_of(" -,/") == std::string::npos ? rest->size() : rest->find_first_not_of(" -,/"));
+            rest->erase(rest->find_last_not_of(" -,/") + 1);
+        }
+        return (s[i] == 'M' || upgraded ? "m" : "a") + text;
+    }
+    return "";
+}
 // the road for a street line: its street name over a road number (an option, nav-street-name, until 2026-12-21),
 // "Road 45 / Pärnu mnt" -> "Pärnu mnt" (ctext::preferStreet, Rainer Tok's, discussion 56). Streets Waze joins
 // with " • " stay whole: the mark is left out and as many words as fit are shown (ctext::fitStreet, owner 2026-12-19;
@@ -1717,7 +1782,7 @@ std::string withoutShield(const std::string& road, const std::string& sh) {
 }
 // probe variants for the C05 parameter layout (the controller's records: u16 u16 u16 u8 u8 u8 u8 Stream)
 void bmpProbe(int variant, unsigned inst, bool autobahn, const std::string& number, uint8_t id) {
-    std::vector<uint8_t> rle = rle32(shield(autobahn, number));
+    std::vector<uint8_t> rle = rle32(shield((autobahn ? "A" : "B") + number));
     printf("[bmp] variant %d inst %02X %s %s: %u bytes RLE\n", variant, inst, autobahn ? "A" : "B", number.c_str(), (unsigned)rle.size());
     if (variant == 0) {                                 // ImageGetSize: u16 inst, u8 file type
         std::vector<uint8_t> b; put16(b, inst); b.push_back(1); send(0xC04, b); return;
@@ -2849,8 +2914,15 @@ int main(int argc, char** argv) {
                 std::string dist = d.number;
                 if (dist.size() > 5) dist = dist.substr(0, 5);
                 // road shield (A = blue, B = yellow) in both RoadIcon areas when the step's road carries a number
-                std::string sh = roadShield(n.road);
-                if (sh.empty()) sh = roadShield(n.road2);
+                // (where distances are in miles: the British signs; a state without a unit says nothing about that)
+                static bool british = false;
+                if (n.unit) british = n.unit >= 4;
+                std::string rest;
+                std::string sh = british ? britishShield(n.road, &rest) : roadShield(n.road);
+                const bool own = !sh.empty();
+                if (!own && !british) sh = roadShield(n.road2);
+                // not the next road's sign beside "B4447", it would read as one road
+                else if (!own && (n.road.empty() || !ctext::roadNumber(n.road))) sh = britishShield(n.road2);
                 // speed limit and alert, drawn into the same picture: the demo's limit, or with decoder.speedlimit the
                 // phone map's (readSpeed) when its word puts them in the cluster
                 const bool cl = !where || (where & kSpeedCluster);   // without the flag only the demo has a limit
@@ -2865,14 +2937,16 @@ int main(int argc, char** argv) {
                 // both at once. BMW's HUD keeps the last manoeuvre's in guiding step 1 (0x850a63d); ours did so until
                 // 2026-12-22: another street than the cluster's for the whole way to a far turn (owner: "a major issue")
                 const bool picture = !sh.empty() || limit > 0 || alert || (g_hudBitmaps && (hl > 0 || ha));
-                const std::string name = sh.empty() ? road : withoutShield(road, sh);
-                std::vector<unsigned> words = ctext::fitStreet(ctext::codePoints(name), picture ? ctext::k6wbStreetPxPicture
-                                                                                                : ctext::k6wbStreetPx, ctext::px6wb);
+                const std::string name = sh.empty() || (british && !own) ? road : british ? streetOf(rest) : withoutShield(road, sh);
+                // a British sign is wider: with a speed sign or an alert after it the street gets that much less
+                const bool after = limit > 0 || alert || (g_hudBitmaps && (hl > 0 || ha));
+                const int beside = ctext::k6wbStreetPxPicture - (after && !sh.empty() ? (int)(signRight(sh) - 53.5) : 0);
+                std::vector<unsigned> words = ctext::fitStreet(ctext::codePoints(name), picture ? beside : ctext::k6wbStreetPx, ctext::px6wb);
                 const std::string street = ctext::coded(words);
                 if (street != shownStreet) { OneTerminal cluster(false); streetText(kStreet, street); shownStreet = street; }
                 if (g_hudDev) {
                     if (name != road && !g_hudBitmaps) {   // the road's number in words while the HUD gets no road sign picture
-                        const std::string number = words.empty() ? sh : sh + " ";
+                        const std::string number = words.empty() ? signText(sh) : signText(sh) + " ";
                         words.insert(words.begin(), number.begin(), number.end());
                     }
                     const std::string hs = ctext::coded(words);

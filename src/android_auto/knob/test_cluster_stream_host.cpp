@@ -227,6 +227,18 @@ void buildScript(bool brief) {
     step(8, "miles after feet", "status=1\ntype=8\ndist_m=3200\ndist_text=2.0\nunit=5\nroad=Main St\n");
     step(8, "yards", "status=1\ntype=7\ndist_m=90\ndist_text=100\nunit=7\nroad=High St\n");
     step(8, "no distance", nav(7, -1));
+    // British roads, by the unit: signs of their own on a 6WB (dws199, discussion 442), a B road a street's text; the
+    // state without a distance stays British, metres are not
+    static const char* const kUk[] = { "M62", "A1(M)", "A64 / York Road", "A169", "A4094", "B4447", "A1 (M) / Great North Road" };
+    for (int i = 0; i < 7; ++i) {
+        snprintf(extra, sizeof(extra), "status=1\ntype=7\ndist_m=%d\ndist_text=%d\nunit=7\nroad=%s\n", 180 - i * 10, 200 - i * 10, kUk[i]);
+        step(8, std::string("British ") + kUk[i], extra);
+    }
+    step(8, "British, a B road before a motorway", "status=1\ntype=7\ndist_m=110\ndist_text=120\nunit=7\nroad=B4447\ntype2=8\nroad2=M62\n");
+    step(8, "British, no distance", "status=1\ntype=7\nunit=0\nroad=A64\n");
+    step(8, "British, the next step's road", "status=1\ntype=7\ndist_m=90\ndist_text=100\nunit=7\nroad=High Street\ntype2=8\nroad2=M62\n");
+    step(8, "British, with a speed sign", "status=1\ntype=7\ndist_m=80\ndist_text=90\nunit=7\nroad=A4094 / Cookham Road\nsrc=screen\n", "limit=60\nalert=0\n", "both\n");
+    step(8, "metres again", nav(7, 70, "", 1, "A 66 Frankfurt"), "-", "-");
     // the phone map's speed sign and alert: only the Waze reader's (src=screen), by decoder.speedlimit's word
     step(8, "sign 50, word both", nav(8, 250, "src=screen\nlanes=1o,1h\n"), "limit=50\nalert=0\n", "both\n");
     step(8, "sign 50 and alert", nav(8, 240, "src=screen\nlanes=1o,1h\n"), "limit=50\nalert=1\n");
@@ -608,6 +620,31 @@ static Pairs pairs(const std::string& path) {
 // a 6WA-full (the colour layout) at each new picture (20E on 0x04 / 0x05): the arrow's own pair 0x08 / 0x09, black behind,
 // shown; the lane pair 0x0A / 0x0B; BMW's bar 0x13 hidden and shown; lines, which it does not draw (219 with a width)
 // (discussion 102, 2026-12-26)
+// a 6WB's top line in the steps of British roads: "street|sign" each, the sign by its colour
+static std::string britishLines(const std::string& path) {
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return "";
+    std::string all, street, sign, line;
+    bool in = false, shown = false;
+    for (int c; (c = fgetc(f)) != EOF; ) {
+        if (c != '\n') { line += (char)c; continue; }
+        if (!line.compare(0, 2, "# ")) {
+            if (in) all += street + "|" + (shown ? sign : "") + "\n";
+            in = !line.compare(0, 9, "# British");
+        } else if (!line.compare(0, 4, "210 ") && line.find(" 82/00: 00 1A 01") != std::string::npos) {
+            street.clear();
+            for (size_t p = line.find(" 82/00: 00 1A 01") + 16; p + 2 < line.size(); p += 3) {
+                const int v = (int)strtol(line.substr(p, 3).c_str(), 0, 16);
+                if (v) street += (char)v;
+            }
+        } else if (!line.compare(0, 4, "C05 ") && line.find(" 82/00: 00 18") != std::string::npos)
+            sign = line.find(" FF 1E 78 12 ") != std::string::npos ? "green" : line.find(" FF 9C 57 00 ") != std::string::npos ? "blue" : "other";
+        else if (line.find(" 82/00: 00 18 0") != std::string::npos) shown = line[line.size() - 1] == '1';
+        line.clear();
+    }
+    fclose(f);
+    return all;
+}
 struct Full { int pictures, ownPair, barOff, barOn, lines, fills; bool firstBar; };
 static Full full6wa(const std::string& path) {
     Full r; r.pictures = r.ownPair = r.barOff = r.barOn = r.lines = r.fills = 0; r.firstBar = false;
@@ -787,6 +824,12 @@ int main(int argc, char** argv) {
                 check(n + ": no bar at first, one near the turn", !r.firstBar && r.barOff > 0 && r.barOn > 0);
                 check(n + ": filled shapes only, no lines", r.fills > 0 && !r.lines);
                 if (r.ownPair || r.lines || r.firstBar) printf("     %d pictures, own pair %d, bar off %d on %d, lines %d, fills %d\n", r.pictures, r.ownPair, r.barOff, r.barOn, r.lines, r.fills);
+            }
+            if (!strcmp(host::kSetups[i].name, "6wb")) {
+                const std::string got = britishLines(out);
+                check("6wb: the signs and streets of British roads", got == "|blue\n|blue\nYork Road|green\n|green\n|green\nB4447|\n"
+                      "Great North|blue\nB4447|\n|green\nHigh Street|blue\nCookham Roa.|green\n");
+                if (g_bad) printf("%s", got.c_str());
             }
             if (!with) { found[host::kSetups[i].name] = area15(out); went[host::kSetups[i].name] = pairs(out); slow[host::kSetups[i].name] = type4(out); scale[host::kSetups[i].name] = range16(out); }
             if (with || !have) pictures[host::kSetups[i].name] = smallPair(out);

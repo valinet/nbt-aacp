@@ -403,6 +403,7 @@ inline std::string trimRoad(const std::string& s) {   // spaces, tabs, brackets 
 // a road number alone: "45", "E263", "A 66", "DN1", "B-40", "45a", "Road 45", "Tee 15", "Route 2"
 inline bool roadNumber(std::string s) {
     s = trimRoad(s);
+    if (!s.empty() && s[s.size() - 1] == '\x01') s.erase(s.size() - 1);   // "A1(M)", see preferStreet
     if (s.find_first_of("0123456789") == std::string::npos) return s.empty();
     static const char* const word[] = { "road ", "route ", "tee ", "maantee ", "mnt ", "highway ", "hwy ", "nr ", "strada ", "droga " };
     for (size_t w = 0; w < sizeof(word) / sizeof(word[0]); ++w)
@@ -418,7 +419,16 @@ inline bool roadNumber(std::string s) {
     if (i + 1 == s.size() && isalpha((unsigned char)s[i])) ++i;   // "45a"
     return i == s.size();
 }
-inline std::string preferStreet(const std::string& road) {
+// a British A road built as a motorway keeps its "(M)": its brackets separate nothing ("A1(M)" came out as the street "M")
+inline std::string motorwayMark(std::string s, bool back) {
+    const std::string from = back ? "\x01" : "(M)", to = back ? "(M)" : "\x01";
+    for (size_t p = 0; (p = s.find(from, p)) != std::string::npos; p += to.size())
+        if (back || (p && isdigit((unsigned char)s[p - 1])) || (p > 1 && s[p - 1] == ' ' && isdigit((unsigned char)s[p - 2])))
+            s.replace(p, from.size(), to);
+    return s;
+}
+inline std::string preferStreet(const std::string& given) {
+    const std::string road = motorwayMark(given, false);
     std::vector<std::string> parts;
     for (size_t i = 0, start = 0; i <= road.size(); ++i) {
         const char c = i < road.size() ? road[i] : '/';
@@ -429,8 +439,8 @@ inline std::string preferStreet(const std::string& road) {
         start = i + sep; i += sep - 1;
     }
     for (size_t i = 0; i < parts.size(); ++i)
-        if (!roadNumber(parts[i])) return parts[i];
-    return parts.empty() ? road : parts[0];
+        if (!roadNumber(parts[i])) return motorwayMark(parts[i], true);
+    return parts.empty() ? given : motorwayMark(parts[0], true);
 }
 
 // ---- the distance to the manoeuvre as BMW's own guidance shows it (docs/2026-12-17-bmw-guidance-behaviour.md, 1) ----

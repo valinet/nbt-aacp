@@ -21,7 +21,7 @@ The clusters' names, with a picture of each: [Which cluster do I have?](../READM
 | **Basic** cluster (a small display low between the dials) | No turn arrows from the phone yet | | |
 | **6WA-extended** cluster (the display is in the right half, under the rev counter) | BMW's pictures, its lane row, the street (18 characters), distance and unit, BMW's bar from 320 m; ours there: the destination's chequered flag, a near roundabout's ring with the exit number | On by itself | F10, F31; the big area on one 6WA |
 | **6WA-full** cluster (the display goes all the way across, under both dials; F10, F11, F15, F25) | Arrow, distance, unit, street and bar, in the cluster or the colour head-up display depending on the car | By itself: the cluster says so when asked (area 0x15 is 286 x 150); `cluster-f15-hud` forces it | F11 (its head-up display) |
-| **6WB** cluster (the whole cluster is one display) | BMW's own arrow and manoeuvre symbol, its bigger pictures near the turn, street, distance, BMW's bar from 320 m, BMW's lane row, the road number as a sign (A blue, B yellow) | On by itself | F10, F07 |
+| **6WB** cluster (the whole cluster is one display) | BMW's own arrow and manoeuvre symbol, its bigger pictures near the turn, street, distance, BMW's bar from 320 m, BMW's lane row, the road number as a sign (A blue, B yellow; British ones where distances are in miles) | On by itself | F10, F07 |
 | **Head-up display with a 6WA-extended** that shows the cluster's own arrow (F34, F25) | The 6WA's picture at the HUD's size, with iDrive's "HUD navigation" on | `hud-6wa-05` (below) | F34 (our own arrows, until 2026-12-21) |
 | **Head-up display with a 6WB** | BMW's HUD arrow and symbol, street, distance, bar, lanes; the cluster shows the same | By itself once the HUD's terminal answers; `hud.on` (below) to choose where it goes | F10, F11 |
 
@@ -202,6 +202,11 @@ The 6WA-full row is from owners' reports and tests (#10; discussions 102 and 341
 Street names over road numbers (always since 2026-12-21, an option until then; Rainer Tok's, discussion 56): the Android
 Auto session appends a step's cue to its road in `nav.state` ("Road 45 / Pärnu mnt") and the street lines show the first
 part that is more than a road number (`ctext::preferStreet` in `cluster_text.hpp`).
+
+Road signs on a 6WB: "A 66" is a blue sign, "B 40" a yellow one. Where the phone gives distances in miles, feet or yards they
+look like BMW's own in Britain (photos by dws199, discussion 442): motorways (`M62`, `A1(M)`) white on blue, other A roads
+amber on green, both with their letter, B roads without a sign, their number as the street's text (`britishShield` in
+`nbt_cluster.cpp`).
 
 With `decoder.speedlimit` ("Show speed limit" in the menu: the file's word `both`; `cluster` / `hud` by hand, an empty
 file is both; Rainer Tok's, discussion 56) nbt_decoder writes the speed
