@@ -183,6 +183,34 @@ static void testController() {
     check("the phone's page without a phone", wayOf(kMenu, true, false, true) == kLeave && wayOf(kBack, true, false, true) == kLeave);
     check("the phone's keys", phoneKey(kTiltRight) == 22 && phoneKey(kPush) == 23 && phoneKey(kBack) == 4);
 }
+// the first turn after MENU: iDrive has given the knob 7FFF to start from (car logs, discussion 495)
+static int turnAfter(const uint8_t key[7], int before, int pos) {
+    nbt::car::CcsDecoder d;
+    nbt::car::CcsEvent e[nbt::car::CCS_MAX_RESET_EVENTS];
+    const int at[2] = { 0x7FFF, 0x7FFF + before };
+    for (int i = 0; i < 2; ++i) {
+        const uint8_t t[7] = { 1, 0x1D, 9, (uint8_t)(at[i] >> 8), (uint8_t)at[i], 0x1E, 0 };
+        d.feed(0xE5, 1, 0xC10, 0xC, t, 7, e, 14);
+    }
+    if (key) d.feed(0xE5, 1, 0xC20, 0xC, key, 7, e, 14);
+    const uint8_t t[7] = { 1, 0x1D, 10, (uint8_t)(pos >> 8), (uint8_t)pos, 0x1E, 0 };
+    const int n = d.feed(0xE5, 1, 0xC10, 0xC, t, 7, e, 14);
+    return n && e[n - 1].kind == 2 ? e[n - 1].delta : 0;
+}
+static void testFirstTurn() {
+    const uint8_t menu[7] = { 1, 0x1D, 0x30, 1, 0, 0, 1 }, push[7] = { 1, 0x1D, 0x30, 0, 0, 0x1E, 1 };
+    int wrong = 0;
+    for (int before = -60; before <= 60; ++before) {
+        wrong += turnAfter(menu, before, 0x8000) != 1 || turnAfter(menu, before, 0x7FFE) != -1 || turnAfter(menu, before, 0x8001) != 2;
+        for (int n = -5; n <= 5; ++n) wrong += n && turnAfter(0, before, 0x7FFF + before + n) != n;   // no key: as it is
+        for (int n = -5; n <= 5; ++n) wrong += n && turnAfter(push, before, 0x7FFF + before + n) != n;
+        if (before > 3) wrong += turnAfter(menu, before, 0x7FFF + before + 1) != 1;   // MENU without a new start position
+    }
+    check("the first turn after MENU: the way it was turned", !wrong);
+    check("... after a push with a new start position", turnAfter(push, 39, 0x8000) == 1 && turnAfter(push, -9, 0x7FFE) == -1);
+    check("... from another start position: not a jump", turnAfter(menu, 30, 0x0006) == 0);
+    check("... a quick one: all of it", turnAfter(menu, 20, 0x7FFF + 8) == 8 && turnAfter(menu, 20, 0x7FFF - 7) == -7);
+}
 static void testShots() {
     shots::Plan p;
     check("nobody looks: none", p.wait(1000, 0, 10) == -1);
@@ -913,7 +941,8 @@ static void testConf() {
     check("one added", conf::change("port=1", "language", "ro-RO") == "port=1\nlanguage=ro-RO\n");
 }
 int main(int argc, char** argv) {
-    testWeb(); testController(); testShots(); testFrames(); testFast(argc > 2 ? argv[1] : 0, argc > 2 ? argv[2] : 0); testGrab(); testGpu(argc > 3 ? argv[3] : 0); testPipeline(); testFolder(); testVolume(); testMenu(); testUpdate(); testConf();
+    testWeb(); testController();
+    testFirstTurn(); testShots(); testFrames(); testFast(argc > 2 ? argv[1] : 0, argc > 2 ? argv[2] : 0); testGrab(); testGpu(argc > 3 ? argv[3] : 0); testPipeline(); testFolder(); testVolume(); testMenu(); testUpdate(); testConf();
     printf("%d checks, %d failed\n", g_n, g_fail);
     return g_fail != 0;
 }
