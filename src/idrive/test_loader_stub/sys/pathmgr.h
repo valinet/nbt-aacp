@@ -1,0 +1,1 @@
+/* Host test only. The test supplies both path manager functions. */

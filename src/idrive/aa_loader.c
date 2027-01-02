@@ -69,10 +69,15 @@ static void slotPath(char *out, char slot, const char *name)
     put(p, name);
 }
 static int exists(const char *path) { return access(path, F_OK) == 0; }
-static void touch(const char *path)
+static int markUnproven(const char *path)
 {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd >= 0) { (void)fsync(fd); close(fd); sync(); }
+    int ok;
+    if (fd < 0) return 0;
+    ok = fsync(fd) == 0;
+    if (close(fd) != 0) ok = 0;
+    sync();
+    return ok;
 }
 static int readSmall(const char *path, char *buf, int size)
 {
@@ -166,7 +171,17 @@ static void *create(void *dispatcher, const char *name, const void *parameters, 
     pathmgr_unlink(LINK);
     if (pathmgr_symlink(path, LINK) != 0) return 0;
     slotPath(path, run, PROVEN);
-    if (!exists(path)) { slotPath(path, run, MARK); touch(path); }        /* removed by the real plugin after 2 min */
+    if (!exists(path)) {
+        slotPath(path, run, MARK);
+        /* Never start a new slot without its crash mark. Nothing was tried, so drop a half-written mark and let the
+         * next start try again. SRM already started its hook under the guard. */
+        if (!markUnproven(path) && !srm) {
+            unlink(path);
+            pathmgr_unlink(LINK);
+            info(0, sel);
+            return 0;
+        }
+    }
     slotPath(path, run, MAIN);
     library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!library) return 0;                                                /* the mark stays: the other slot next time */
