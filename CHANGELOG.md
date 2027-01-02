@@ -291,6 +291,11 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   (zikson, #291): car (F10, NBT_O16255A, by eye, before the last clean-up of the code), reversing not driven.
 - **Night mode stays dark when the ignition goes off.** The phone's picture turned white, as the car switches its lights off
   then. Lights off while driving counts after 2 s (found by KrIsKa7a, JayJay3071/nbt-android-auto #262): host.
+- **Suggested Appearance > Automatic follows the car's own day / night signal,** the one the instrument cluster follows, so the
+  phone stays light by day with the headlights on. Until the car has sent it, and in a car that never does, the headlights
+  decide as before. This is the default, so in a car that sends it, it changes for everyone who has not picked Always Light or
+  Always Dark: car (F10 with a retrofitted 6WB cluster, this code on an older main: the car answers when asked after a start,
+  the phone goes light 2 to 3 s after the cluster turns white and dark 1 to 2 s after it turns orange); on today's main: host.
 - **Android Auto's encryption takes about 30 % less of the processor** (1353 to 967 cycles for 16 bytes in 32-bit code on a PC): a bigger table
   of Mbed TLS that was switched off (measured after OrpheeGT's numbers, #408): host.
 - **Android Auto asks the phone for ChaCha20 encryption.** Left to choose, phones take AES, which this processor has no instructions

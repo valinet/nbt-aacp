@@ -1,5 +1,5 @@
 /* Host test of day_night.h: aa_video_capture.cpp's car_night with the shared rule answers as it did before it, for
- * every kind of the two files' text.
+ * every kind of the two files' text; and Automatic: what the plugin makes of the car's signal and the headlights, and when.
  * SPDX-License-Identifier: GPL-3.0-only
  *
  *   gcc -std=gnu99 -Wall -Wextra -fsanitize=address,undefined -Isrc/android_auto \
@@ -135,8 +135,203 @@ static int text_len(const struct text* t)
     return t->len == -1 ? (int)strlen(t->s) : t->len;
 }
 
+static void check(const char* what, int ok)
+{
+    ++g_n;
+    if (!ok) {
+        ++g_bad;
+        printf("FAIL %s\n", what);
+    }
+}
+
+/* the plugin (nightPoll, nightValue), a turn every 250 ms: the car's two values in, what nbt-aa-night says out */
+static long long g_now, g_ms, g_key_ms;
+static int g_signal, g_heads, g_says, g_night, g_ignition, g_days;   /* g_days: "day" told after night */
+static void poll_now(void)
+{
+    if (g_says == g_night || nbt_day_night_waits(g_night, g_says, g_ignition, g_now - g_ms, g_now - g_key_ms))
+        return;
+    g_days += g_night > 0 && !g_says;
+    g_night = g_says;
+}
+static void turns(long long ms)
+{
+    for (const long long end = g_now + ms; g_now < end; poll_now())
+        g_now += 250;
+}
+static void value(int* which, int v)
+{
+    *which = v;
+    g_says = nbt_day_night_by_car(g_signal, g_heads);
+    g_ms = g_now;
+    poll_now();
+}
+static void ignition_is(int on)
+{
+    g_ignition = on;
+    g_key_ms = g_now;
+    poll_now();
+}
+/* a start with the ignition on for long; the headlights' first value at once */
+static void start(int heads)
+{
+    g_signal = g_heads = g_says = g_night = -1;
+    g_ignition = 1;
+    g_now += 100000;
+    if (heads >= 0)
+        value(&g_heads, heads);
+    turns(3000);
+    g_days = 0;
+}
+/* the phone, with that choice */
+static int phone(const char* scheme)
+{
+    char b[32];
+    snprintf(b, sizeof(b), "{\"headlights\":%d}\n", g_night);
+    return nbt_day_night(scheme, g_night < 0 ? 0 : b);
+}
+static int phones(int automatic)
+{
+    return phone(0) == automatic && phone("auto\n") == automatic && phone("auto-sensor\n") == automatic &&
+           phone("auto-parking\n") == automatic && phone("day\n") == 0 && phone("night\n") == 1;
+}
+
+static void chain(void)
+{
+    start(-1);
+    check("nothing known: Automatic unknown, the two others as ever", phones(-1));
+    start(1);
+    check("no signal, low beam: night", phones(1));
+    start(0);
+    check("no signal, no low beam: day", phones(0));
+    for (int heads = -1; heads < 3; ++heads) {
+        check("the signal decides, whatever the headlights say", nbt_day_night_by_car(0, heads) == 0 && nbt_day_night_by_car(1, heads) == 1);
+        check("no signal: the headlights as they are", nbt_day_night_by_car(-1, heads) == heads);
+    }
+    start(1);
+    value(&g_signal, 0);
+    turns(3000);
+    check("the signal says day, low beam on: day", phones(0));
+    start(0);
+    value(&g_signal, 1);
+    check("the signal says night, all off: night at once", phones(1));
+}
+
+static void waits(void)
+{
+    /* the source changes: no light phase, or one change */
+    start(1);
+    value(&g_signal, 1);
+    turns(10000);
+    check("night by the headlights, then the signal says night: never day", phones(1) && !g_days);
+    start(1);
+    value(&g_signal, 0);
+    turns(1750);
+    check("night by the headlights, then the signal says day: 2 s", phones(1));
+    turns(250);
+    check("... then day, once", phones(0) && g_days == 1);
+    turns(10000);
+    check("... and it stays", phones(0) && g_days == 1);
+    start(1);
+    value(&g_heads, 0);
+    turns(1000);
+    value(&g_signal, 1);
+    turns(10000);
+    check("headlights just off, the signal says night: never day", phones(1) && !g_days);
+    start(0);
+    value(&g_signal, 0);
+    check("a first day by day: at once, nothing changes", phones(0) && !g_days);
+    start(-1);
+    ignition_is(0);
+    value(&g_signal, 0);
+    check("nothing known yet, a first day: at once, with the ignition off too", phones(0));
+    /* the ignition off at night, by the headlights (0) and by the signal (1), its own message first or last */
+    for (int source = 0; source < 2; ++source)
+        for (int key_first = 0; key_first < 2; ++key_first) {
+            start(1);
+            if (source)
+                value(&g_signal, 1);
+            if (key_first) {
+                ignition_is(0);
+                turns(250);
+            }
+            value(&g_heads, 0);
+            if (source)
+                value(&g_signal, 0);
+            if (!key_first) {
+                turns(250);
+                ignition_is(0);
+            }
+            turns(3600000);
+            check("ignition off at night: night for as long as it is off", phones(1) && !g_days);
+            value(&g_signal, 0);   /* the first one ever by the headlights */
+            turns(3600000);
+            check("... whatever arrives", phones(1) && !g_days);
+            ignition_is(1);
+            turns(1250);
+            check("... on again, no lights yet: night", phones(1));
+            value(&g_heads, 1);
+            value(&g_signal, 1);
+            turns(10000);
+            check("... the lights are back: never day between", phones(1) && !g_days);
+            value(&g_signal, 0);
+            ignition_is(0);
+            turns(3600000);
+            ignition_is(1);
+            turns(1750);
+            check("... on again by day: night for 2 s", phones(1));
+            turns(250);
+            check("... then day", phones(0) && g_days == 1);
+        }
+    /* the rule alone */
+    check("waits only with day after night", !nbt_day_night_waits(-1, 0, 0, 0, 0) && !nbt_day_night_waits(0, 1, 0, 0, 0) &&
+          !nbt_day_night_waits(1, 2, 0, 0, 0) && !nbt_day_night_waits(1, -1, 0, 0, 0) && nbt_day_night_waits(12, 0, 0, 9999, 9999));
+    check("both 2 s and the ignition", nbt_day_night_waits(1, 0, 1, 1999, 9999) && nbt_day_night_waits(1, 0, 1, 9999, 1999) &&
+          nbt_day_night_waits(1, 0, 0, 2000, 2000) && !nbt_day_night_waits(1, 0, 1, 2000, 2000));
+}
+
+/* a car that never gives the signal: what nightPoll wrote before it, at every turn */
+static void as_before(void)
+{
+    int old_lights = -1, old_night = -1, same = 1, seen = 0;
+    long long old_ms = 0;
+    unsigned seed = 4711;
+    start(-1);
+    for (int k = 0; k < 20000; ++k) {
+        seed = seed * 1103515245u + 12345u;
+        const int what = (int)(seed >> 16) % 12;
+        if (what < 4) {
+            old_lights = what - 1;
+            old_ms = g_now;
+            value(&g_heads, old_lights);
+        } else if (what < 6) {
+            ignition_is(what == 4);
+        } else {
+            turns(250);
+        }
+        if (old_lights != old_night && !(old_night > 0 && !old_lights && (!g_ignition || g_now - old_ms < 2000 || g_now - g_key_ms < 2000)))
+            old_night = old_lights;
+        same = same && old_night == g_night;
+        seen |= 1 << (g_night + 1);
+    }
+    check("without the signal: as before, turn by turn", same && seen == 15);
+}
+
+static void texts(void)
+{
+    static const struct { const char* s; int is; } signals[] = {
+        {"1\n", 0}, {"2\n", 1}, {"1", 0}, {"2", 1}, {"", -1}, {0, -1}, {"0\n", -1}, {"3\n", -1}, {"12\n", -1}, {"21\n", -1},
+        {" 2\n", -1}, {"2 \n", -1}, {"-1\n", -1}, {"night\n", -1}, {"\n", -1}};
+    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i)
+        check("the signal's text", nbt_day_night_signal(signals[i].s) == signals[i].is);
+}
+
 int main(void)
 {
+    chain();
+    waits();
+    as_before();
+    texts();
     snprintf(g_scheme, sizeof(g_scheme), "/tmp/day_night_%d_scheme", (int)getpid());
     snprintf(g_lights, sizeof(g_lights), "/tmp/day_night_%d_lights", (int)getpid());
     static char long_day[200], key_cut[120], digit_cut[120], digit_last[120];
@@ -153,6 +348,7 @@ int main(void)
         {"", FILE_NONE}, {"", FILE_DIR}, {"", 0}, {"night", -1}, {"night\n", -1}, {"nightly", -1}, {"day", -1},
         {"day\n", -1}, {"daylight", -1}, {"Day", -1}, {"NIGHT", -1}, {"nigh", -1}, {"da", -1}, {"auto", -1},
         {" night", -1}, {"\n", -1}, {long_day, -1}, {"\0night", 6}, {"day\0", 4}, {"automatic\n", -1},
+        {"auto-sensor\n", -1}, {"auto-parking\n", -1},   /* words of test versions: Automatic */
     };
     const struct text lights[] = {
         {"", FILE_NONE}, {"", FILE_DIR}, {"", 0}, {"{\"headlights\":0}", -1}, {"{\"headlights\":1}", -1},

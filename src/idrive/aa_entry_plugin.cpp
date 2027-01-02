@@ -34,6 +34,7 @@
 #include "coding_row.hpp"
 #include "../carplay/nbt_keygen.h"
 #include "../wifi/vin7.h"
+#include "../android_auto/day_night.h"
 #include "settings.hpp"
 #include "devices.hpp"
 #include "rules_patch.hpp"
@@ -593,7 +594,8 @@ bool onGear(void*,const bmw::BasicString<unsigned short>& v){
 // Night mode (user 2026-11-17: Waze stayed white at night): the core advertises the NIGHT_MODE sensor but nothing fed it,
 // so the phone always got day. NBT-AAD's vehicle.dayNightChangeOver answers '{"error":400}' on this NBT: HmiMain3D's CDS
 // table has no day/night property (car 2026-11-17). controls.headlights ('{"headlights":%d}') is used instead and goes
-// to /fs/ram3/nbt-aa-headlights: headlights on = night (for the phones: nightPoll).
+// to /fs/ram3/nbt-aa-headlights: headlights on = night (for the phones: nightPoll). The day / night the cluster follows is on
+// the MOST bus alone: nbt_knob hears it (day_night.h).
 // CDS vehicle.VIN: its last 7 characters for nbt_wifi's access point, named "BMW " and the last 5 of them (vin7.h); the VIN itself is neither kept
 // nor logged
 bool onVin(void*,const bmw::BasicString<unsigned short>& v){
@@ -678,21 +680,42 @@ bool onKeyPosition(void*,const bmw::BasicString<unsigned short>& v){
     if(off&&!wasOff){g_keyOffMs=now_ms();switchOffMenu();}
     wasOff=off;
     return true;}
-// The phones' day / night: the headlights', but "off" has to stand for 2 s with the ignition on. The ignition takes the
+// The phones' day / night with Suggested Appearance on Automatic (day_night.h): the car's own signal, the headlights while
+// that is not known, but "day" after "night" has to stand for 2 s with the ignition on, whichever says it. The ignition takes the
 // lights with it, 0.1 s before or after its own keyPosition, and at night the phone turned white with the driver still in
 // the car (JayJay3071/nbt-android-auto#262, car 2026-12-18); at the next start they came on up to 1.2 s after it. nbt_cluster
-// reads the lights themselves: it draws everything again when they change.
-int g_lights=-1,g_night=-1;   // the car's last value, the phones'
-long long g_lightsMs=0;
+// reads the lights and the signal themselves: it draws everything again when they change.
+int g_lights=-1,g_signal=-1;    // the headlights, the car's signal (1 night); -1 not known
+int g_dayNight=-1,g_night=-1;   // what they say together, what the phones have
+long long g_dayNightMs=0;
 void nightPoll(){
     const long long now=now_ms();
-    if(g_lights==g_night||(g_night>0&&!g_lights&&(!g_keyRunning||now-g_lightsMs<2000||now-g_lastPowerChangeMs<2000)))return;
-    if(FILE* f=fopen("/fs/ram3/nbt-aa-night","w")){fprintf(f,"{\"headlights\":%d}\n",g_lights);fclose(f);g_night=g_lights;}
+    if(g_dayNight==g_night||nbt_day_night_waits(g_night,g_dayNight,g_keyRunning,now-g_dayNightMs,now-g_lastPowerChangeMs))return;
+    if(FILE* f=fopen("/fs/ram3/nbt-aa-night","w")){fprintf(f,"{\"headlights\":%d}\n",g_dayNight);fclose(f);g_night=g_dayNight;}
+}
+void nightValue(){   // one of the two came
+    g_dayNight=nbt_day_night_by_car(g_signal,g_lights);g_dayNightMs=now_ms();
+    nightPoll();
+}
+// the signal's file, once a second; every turn (250 ms) while a "day" waits: "night" may be back just before its 2 s
+void signalPoll(){
+    static long long next=0;
+    const long long now=now_ms();
+    if(g_dayNight==g_night&&now<next)return;
+    next=now+1000;
+    char b[8];
+    const int fd=open(NBT_DAY_NIGHT_SIGNAL,O_RDONLY);
+    if(fd<0)return;
+    const int n=(int)read(fd,b,sizeof(b)-1);
+    close(fd);
+    b[n>0?n:0]=0;
+    const int v=nbt_day_night_signal(b);
+    if(v>=0&&v!=g_signal){g_signal=v;nightValue();}
 }
 bool onHeadlights(void*,const bmw::BasicString<unsigned short>& v){
     cdsLog("controls.headlights","/fs/ram3/nbt-aa-headlights",v);
     char text[160];cdsText(v,text,sizeof(text));
-    if(strstr(text,"\"headlights\":")){g_lights=carNumber(text);g_lightsMs=now_ms();nightPoll();}
+    if(strstr(text,"\"headlights\":")){g_lights=carNumber(text);nightValue();}
     return true;
 }
 bool onHmiDisplay(void*,const bmw::BasicString<unsigned short>& v){
@@ -2030,6 +2053,7 @@ void TargetPoll::run() {
     if(!app||!e||e->stopping){active=false;return;}
     oeDeferredTick();   // deferred OE hold-state registration & text-id row label once integration finishes
     oeProcessLeaveBack(e);
+    signalPoll();
     nightPoll();
     bool running=false;
     readStatus(&running);

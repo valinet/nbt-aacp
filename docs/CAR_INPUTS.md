@@ -353,7 +353,7 @@ the automatic UI and map appearance in `/info` (`uiAppearanceMode`, `uiAppearanc
 `mapAppearanceSetting` = 0 in the display), as ChairPlay does (GPL-3.0, `D:\Personal\ChairPlay\upstream`:
 `AirPlaySession.setNightMode`, `AirPlayInfoPlist`, `docs/TANG21_APPEARANCE.md`; car-tested there on a BYD). Our code:
 `cp_airplay.c`, `airplay_night_poll`. The value comes from "Color scheme" in Advanced (Day / Night), or, with
-Automatic, from the headlights (as Android Auto's).
+Automatic, from the car's day / night signal or the headlights (as Android Auto's, [day-night-signal](#day-night-signal)).
 
 **In the car** (CarPlay connected, Apple Maps open in CarPlay):
 
@@ -361,9 +361,40 @@ Automatic, from the headlights (as Android Auto's).
 ```
 %CAR% "grep 'night mode' /fs/ram3/nbt-aa-native/carplay-*.log"
 ```
-2. Color scheme > Day: CarPlay should turn light again. Then Automatic, and switch the headlights on and off.
+2. Color scheme > Day: CarPlay should turn light again. Then Automatic after dark, and switch the headlights on and off.
 
 **Send back:** the output of step 1 and whether CarPlay changed each time.
+
+## day-night-signal
+
+**Known from one car** (F10 with a 6WB cluster, NBT_O16255A, 2026-12-26): the car sends its own day / night decision on
+the MOST bus: FBlock 05 instance 00, function C31, Status, one byte (1 day, 2 night, 0 no change), from 3002. It changed
+in the same moment as the cluster's look and went to day while the low beam was still on. It stands for "lights on and
+dark outside": it also goes to day at once when the lights go off, and back to night with the lights on in the dark.
+
+Display > Suggested Appearance > Automatic, the default, goes by it (`day_night.h`). What is read, and when:
+
+- The signal: nbt_knob listens to it always and writes it to `/fs/ram3/nbt-aa-daynight-car`. The car sends it only when it
+  changes, so with Automatic nbt_knob asks for it after a start: a Get, up to three times, 10 s apart, until a value is
+  there. No 05/00 in the MOST registry: no Get.
+- The headlights, while no signal is known: iDrive's car data `controls.headlights`, as before.
+- The plugin writes the answer to `/fs/ram3/nbt-aa-night`. Day after night counts after 2 s with the ignition on.
+
+**Seen in that car** (2026-12-30, this code on an older main): it answers the first Get after a start (`asked the car` in
+the log, then `the car says` without a change of the light). With Automatic the phone's picture follows the cluster both
+ways: light 2 to 3 s after the cluster turns white, dark 1 to 2 s after it turns orange. A torch held to the cluster's
+display turns both light, so the sensor behind the signal is in the 6WB's display.
+
+**To confirm:** whether other cars and clusters send the signal and answer the Get (a 6WA or a basic cluster may have no
+such sensor), and that the phone stays dark when the ignition goes off at night.
+
+**In the car**, with Automatic chosen, once by day and once after dark (or in a long tunnel):
+```
+%CAR% "cat /fs/ram3/nbt-aa-daynight-car /fs/ram3/nbt-aa-headlights /fs/ram3/nbt-aa-night; grep DayNight /fs/ram3/nbt-aa-native/knob.log"
+```
+
+**Send back:** the output, the car and its cluster, which lights were on, and whether the phone's picture changed together
+with the cluster.
 
 ## media-key-url
 

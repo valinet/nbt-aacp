@@ -1723,7 +1723,7 @@ static void vol_palette_send(void)
 }
 
 /* the light colours this time? The car's day or night as the session tells the phone (day_night.h: "Suggested
- * Appearance", else the headlights), read as the popup comes into the picture: only a definite day; night, no answer or
+ * Appearance", else the car's), read as the popup comes into the picture: only a definite day; night, no answer or
  * no file the dark colours. It follows what the car tells the phone, not what the phone shows (the phone's own setting
  * may keep it dark or light). */
 static int vol_day(void)
