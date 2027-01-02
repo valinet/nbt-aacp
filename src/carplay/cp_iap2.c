@@ -1006,7 +1006,10 @@ static void queue_centre(struct link* l, const struct q_list* q)
         from = g_np.count - q->songs;
     if (from == q->start)   /* it is that part already: the iPhone would not answer (car 2026-12-29) */
         return;
-    if (g_np.index == ~0u || g_np.index == l->q.centre || ms_now() - l->q.centre_at < 5000 ||
+    /* The cooldown starts at a real request, never at system boot.
+     * The no-centre sentinel also covers the first five seconds of uptime. */
+    if (g_np.index == ~0u || g_np.index == l->q.centre ||
+        (l->q.centre != ~0u && ms_now() - l->q.centre_at < 5000) ||
         !q_centre(q->start, q->songs, g_np.index, g_np.count))
         return;
     l->q.centre = g_np.index;
@@ -2254,6 +2257,7 @@ int iap2_run(const struct iap2_io* io, const struct iap2_carplay* cp, int mode)
     l->sent_seq = l->wire_seq = l->acked = 99;
     l->peer_window = 1;
     l->marker_at = t0;
+    l->q.centre = ~0u;
     l->q.on = location_link(l);   /* the link that stays: the list comes for the whole session */
     if (l->q.on) {
         flag_clear(QUEUE_FILE);   /* of a session that ended without queue_end */
