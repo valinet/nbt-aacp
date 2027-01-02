@@ -43,6 +43,7 @@ static unsigned g_seq, g_packet;
 static struct {
     unsigned char b[NTB_HEAD + FRAME_MAX + 1];
     unsigned n;
+    long long queued_ms;   /* protected by g_tx */
 } g_txq[TXQ];
 static unsigned g_tx_head, g_tx_count;
 static unsigned long long g_tx_dropped;
@@ -127,6 +128,8 @@ static err_t link_output(struct netif* netif, struct pbuf* p)
     if (len % g_packet == 0)   /* the iPhone's read ends with a packet that is not full */
         block[len++] = 0;
     g_txq[(g_tx_head + g_tx_count) % TXQ].n = len;
+    if (!g_opt.wireless)
+        g_txq[(g_tx_head + g_tx_count) % TXQ].queued_ms = ms_now();
     ++g_tx_count;
     pthread_cond_signal(&g_tx_c);
     pthread_mutex_unlock(&g_tx);
@@ -137,11 +140,14 @@ static err_t link_output(struct netif* netif, struct pbuf* p)
 static void* sender(void* arg)
 {
     unsigned long long errors = 0;
+    unsigned high = 0, transfers = 0, failed = 0;
+    long long since = 0, queue_peak = 0, send_peak = 0;
     (void)arg;
     pthread_mutex_lock(&g_tx);
     while (!g_stop) {
         unsigned char* block;
-        unsigned len;
+        unsigned len, depth;
+        long long queued;
         int r;
         if (!g_tx_count) {
             struct timespec t;
@@ -151,8 +157,28 @@ static void* sender(void* arg)
         }
         block = g_txq[g_tx_head].b;
         len = g_txq[g_tx_head].n;
+        depth = g_tx_count;
+        queued = g_txq[g_tx_head].queued_ms;
         pthread_mutex_unlock(&g_tx);
-        r = g_send(g_ctx, block, len);
+        if (!g_opt.wireless) {
+            const long long start = ms_now();
+            long long done;
+            r = g_send(g_ctx, block, len);
+            done = ms_now();
+            if (depth > high) high = depth;
+            if (start - queued > queue_peak) queue_peak = start - queued;
+            if (done - start > send_peak) send_peak = done - start;
+            if (r) ++failed;
+            ++transfers;
+            if (!since || done - since >= 5000) {
+                say("m6cp: ncm t=%lld tx=%u depth=%u queueMs=%lld sendMs=%lld errors=%u packet=%u",
+                    done, transfers, high, queue_peak, send_peak, failed, g_packet);
+                queue_peak = send_peak = 0;
+                transfers = high = failed = 0;
+                since = done;
+            }
+        } else
+            r = g_send(g_ctx, block, len);
         pthread_mutex_lock(&g_tx);
         g_tx_head = (g_tx_head + 1) % TXQ;
         --g_tx_count;

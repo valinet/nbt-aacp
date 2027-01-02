@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
 #include <unistd.h>
 #include "cp.h"
 #include "cp_annexb.h"
@@ -55,6 +56,81 @@ static unsigned long long g_frames;
 
 static long long g_fifo_retry;
 
+/* Screen thread only. Count completed writes, not inter-frame idle time. */
+static void fifo_stats(long long now, long long elapsed)
+{
+    static unsigned writes, slow;
+    static long long last, peak;
+    ++writes;
+    if (elapsed >= 33) ++slow;
+    if (elapsed > peak) peak = elapsed;
+    if (!last || now - last >= 5000) {
+        say("m6cp: fifo t=%lld writes=%u over32ms=%u maxWriteMs=%lld", now, writes, slow, peak);
+        last = now;
+        writes = slow = 0;
+        peak = 0;
+    }
+}
+
+/* A stalled reader must not keep screen_close() waiting for ever. Only
+ * wired uses nonblocking writes. Wait for space in short, interruptible
+ * slices. A short write is progress, never a reason to drop the tail. */
+static void fifo_writable(int consecutive)
+{
+    fd_set ready;
+    struct timeval tv;
+    if (g_fifo >= FD_SETSIZE) {
+        usleep(2000);
+        return;
+    }
+    FD_ZERO(&ready);
+    FD_SET(g_fifo, &ready);
+    tv.tv_sec = 0;
+    tv.tv_usec = 20000;
+    /* Some pipes report ready with less room than an atomic write needs. */
+    if (select(g_fifo + 1, 0, &ready, 0, &tv) < 0 || consecutive >= 4)
+        usleep(1000);
+}
+
+static int fifo_transfer(const unsigned char* b, unsigned n)
+{
+    long long began = ms_now();
+    int consecutive = 0;
+    while (n) {
+        const ssize_t w = write(g_fifo, b, n);
+        const int saved = w < 0 ? errno : 0;
+        const long long done = ms_now();
+        if (w > 0) {
+            fifo_stats(done, done - began);
+            b += w;
+            n -= (unsigned)w;
+            began = done;
+            consecutive = 0;
+            if (!n || g_opt.wireless || (!g_closing && !g_stop))
+                continue;
+        } else if (saved == EINTR || (!g_opt.wireless && saved == EAGAIN)) {
+            if (g_opt.wireless)
+                continue;
+            if (!g_closing && !g_stop && done - began < 1000) {
+                if (saved == EAGAIN)
+                    fifo_writable(++consecutive);
+                continue;
+            }
+        }
+        if (g_closing || g_stop)
+            say("screen: shutdown during FIFO write");
+        else if (done - began >= 1000)
+            say("screen: decoder FIFO stalled for %lld ms, waiting for a clean frame", done - began);
+        else
+            say("screen: FIFO: %s (the decoder went away)", strerror(saved ? saved : EIO));
+        close(g_fifo);
+        g_fifo = -1;
+        g_fifo_retry = done + 1000;
+        return -1;
+    }
+    return 0;
+}
+
 static int fifo_write(const unsigned char* b, unsigned n)
 {
     if (g_dump)
@@ -72,36 +148,35 @@ static int fifo_write(const unsigned char* b, unsigned n)
             g_fifo_retry = ms_now() + 1000;
             return -1;
         }
-        fcntl(g_fifo, F_SETFL, fcntl(g_fifo, F_GETFL) & ~O_NONBLOCK);
+        if (g_opt.wireless)
+            fcntl(g_fifo, F_SETFL, fcntl(g_fifo, F_GETFL) & ~O_NONBLOCK);
         g_fifo_retry = 0;
         say("screen: writing into %s", g_opt.fifo);
         if (g_params_n && b != g_params) {   /* a decoder that comes late: parameters, and a key frame soon */
-            const unsigned char* keep = g_params;
-            if (write(g_fifo, keep, g_params_n) < 0) {
-            }
+            if (fifo_transfer(g_params, g_params_n))
+                return -1;
             airplay_key_frame();
         }
     }
-    while (n) {
-        /* diagnostic: this write blocks without a limit while nbt_decoder does not read; a long one is said once it
-         * is over */
-        const long long began = ms_now();
-        const ssize_t w = write(g_fifo, b, n);
-        if (ms_now() - began >= 1000)
-            say("screen: the write into the decoder's FIFO took %lld ms (%u bytes)", ms_now() - began, n);
-        if (w < 0) {
-            if (errno == EINTR)
-                continue;
-            say("screen: FIFO: %s (the decoder went away)", strerror(errno));
-            close(g_fifo);
-            g_fifo = -1;
-            g_fifo_retry = ms_now() + 1000;
-            return -1;
-        }
-        b += w;
-        n -= (unsigned)w;
+    return fifo_transfer(b, n);
+}
+
+/* Annex B is a byte stream. Deliver the delimiter in the same write when
+ * the existing conversion buffer has room. Never grow or copy the frame.
+ * Leave background sign-reader and wireless writes alone. */
+#ifndef M6_JOIN_AUD
+#define M6_JOIN_AUD 1
+#endif
+static int visible_frame(unsigned char* frame, unsigned n, unsigned capacity,
+                          const unsigned char* aud, unsigned aud_n)
+{
+    if (M6_JOIN_AUD && !g_opt.wireless && n && n <= capacity && capacity - n >= aud_n) {
+        memcpy(frame + n, aud, aud_n);
+        return fifo_write(frame, n + aud_n);
     }
-    return 0;
+    if (n && fifo_write(frame, n))
+        return -1;
+    return fifo_write(aud, aud_n);
 }
 
 /* with pause_hidden: 1 while the page has not been on screen for 0.5 s; back on screen, g_wait_key until a key frame.
@@ -203,6 +278,8 @@ static void* screen_thread(void* arg)
     unsigned reader_keys = 0;
     int hidden_read = 0;   /* the page hidden: key frames for the reader (it needs them, no readback, no other guide) */
     int heartbeats = 0;
+    unsigned bodies = 0, late_bodies = 0;
+    long long body_peak = 0, body_since = 0;
     struct net_addr peer;
     int c = -1;
     static const unsigned char aud[6] = {0, 0, 0, 1, 0x09, 0xf0};
@@ -239,6 +316,21 @@ static void* screen_thread(void* arg)
         }
         if (size && read_all(c, body, size))
             break;
+        /* Header-to-body delivery only. A still iPhone picture may have no
+         * new frame for seconds. Never count time waiting for a new header. */
+        if (!g_opt.wireless && !op && size && !g_paused) {
+            const long long now = ms_now();
+            const long long dt = now - g_last_message;
+            if (dt > body_peak) body_peak = dt;
+            if (dt >= 33) ++late_bodies;
+            ++bodies;
+            if (!body_since || now - body_since >= 5000) {
+                say("m6cp: body t=%lld frames=%u over32ms=%u maxBodyMs=%lld", now, bodies, late_bodies, body_peak);
+                bodies = late_bodies = 0;
+                body_peak = 0;
+                body_since = now;
+            }
+        }
         screen_paused();
         if (g_wait_key && ms_now() - g_key_asked >= 1000) {
             g_key_asked = ms_now();
@@ -328,17 +420,22 @@ static void* screen_thread(void* arg)
                 }
                 continue;
             }
-            if (g_wait_key && !key)
+            if (!on || (g_wait_key && !key))
                 continue;
             if (g_wait_key) {
                 g_wait_key = 0;
                 say("screen: key frame: decoding again");
             }
-            if (key && g_params_n)
-                fifo_write(g_params, g_params_n);
-            if (on)
-                fifo_write(annexb, on);
-            fifo_write(aud, sizeof(aud));
+            if ((key && g_params_n && fifo_write(g_params, g_params_n)) ||
+                visible_frame(annexb, on, annexb == body ? cap : out_cap, aud, sizeof(aud))) {
+                /* A partial frame cannot be reported ready. Restart at an
+                 * IDR with its parameters after the FIFO becomes usable. */
+                if (!g_opt.wireless) {
+                    g_wait_key = 1;
+                    g_key_asked = ms_now();
+                    continue;
+                }
+            }
             ++g_frames;
             bytes += on;
             if (!first) {
@@ -394,6 +491,7 @@ int screen_open(const unsigned char key[32], unsigned short* port)
     g_hidden_since = g_hidden_check = 0;
     g_frames = 0;
     g_last_message = 0;
+    g_fifo_retry = 0;
     g_params_n = 0;
     g_nal_len = 4;
     if (pthread_create(&g_thread, 0, screen_thread, 0)) {

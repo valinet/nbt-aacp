@@ -242,7 +242,7 @@ struct session {
     struct cipher ev;
     unsigned ev_cseq;
     int ev_busy;              /* event_send()s on this session right now (under g_m): it is freed only at 0 */
-    unsigned ev_answered;     /* the iPhone's answers to them (event_thread) */
+    unsigned ev_answered;     /* event_thread writes, input reads: both under g_m */
     long long ev_backlog_ms;  /* when the backlog was last logged */
     pthread_t ev_thread;
     int ev_thread_on;
@@ -1218,7 +1218,7 @@ static int event_send(struct bp* command)
 {
     char head[200];
     unsigned char *body, *plain, *wire;
-    unsigned bn, wn, sent;
+    unsigned bn, wn, pending;
     int k, fd, r = -1;
     struct session* s;
     body = bp_encode(command, &bn);
@@ -1239,12 +1239,12 @@ static int event_send(struct bp* command)
     k = snprintf(head, sizeof(head), "POST /command RTSP/1.0\r\nContent-Type: " PLIST
                                      "\r\nContent-Length: %u\r\nCSeq: %u\r\n\r\n",
                  bn, ++s->ev_cseq);
-    sent = s->ev_cseq;
+    pending = s->ev_cseq - s->ev_answered;   /* take one consistent snapshot */
     pthread_mutex_unlock(&g_m);
     /* the backlog: messages the iPhone has not answered yet, logged at most once in 5 s from 20 on */
-    if (sent - s->ev_answered >= 20 && ms_now() - s->ev_backlog_ms >= 5000) {
+    if (pending >= 20 && ms_now() - s->ev_backlog_ms >= 5000) {
         s->ev_backlog_ms = ms_now();
-        say("airplay: event connection: %u messages not answered yet", sent - s->ev_answered);
+        say("airplay: event connection: %u messages not answered yet", pending);
     }
     plain = (unsigned char*)malloc((unsigned)k + bn);
     if (plain) {
@@ -1255,8 +1255,8 @@ static int event_send(struct bp* command)
             const long long t0 = ms_now();
             r = net_send(fd, wire, (int)wn);
             if (r) {
-                say("airplay: event connection: a message not taken in %lld ms (%u not answered): shut down",
-                    ms_now() - t0, sent - s->ev_answered);
+                say("airplay: event connection: a message not taken in %lld ms (%u pending at send): shut down",
+                    ms_now() - t0, pending);
                 net_shutdown(fd);
             }
             free(wire);
@@ -1313,9 +1313,12 @@ static void* event_thread(void* arg)
             break;
         }
         while ((used = parse_request(plain, pn, &q)) > 0) {
-            if (!strncmp(q.method, "RTSP/", 5) || !strncmp(q.method, "HTTP/", 5))
-                ++s->ev_answered;   /* the iPhone's answer to one of ours (event_send's backlog) */
-            else {   /* a request, not an answer */
+            if (!strncmp(q.method, "RTSP/", 5) || !strncmp(q.method, "HTTP/", 5)) {
+                pthread_mutex_lock(&g_m);
+                if (s->ev_answered != s->ev_cseq)
+                    ++s->ev_answered;   /* do not underflow an empty backlog */
+                pthread_mutex_unlock(&g_m);
+            } else {   /* a request, not an answer */
                 struct response a;
                 unsigned char* wire;
                 unsigned wn;

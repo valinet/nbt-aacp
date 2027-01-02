@@ -763,6 +763,7 @@ int usb_xfer(struct usb_pipe* p, void* data, unsigned n, unsigned ms, unsigned* 
 {
     int rc = EOK;
     *actual = 0;
+    p->empty_error = USB_EMPTY_NONE;  /* never reuse a status on an outstanding USB read */
     if (n > p->size || g_closing || (g_gone && !p->pending))
         return EINVAL;
     if (!p->pending) {
@@ -801,8 +802,14 @@ int usb_xfer(struct usb_pipe* p, void* data, unsigned n, unsigned ms, unsigned* 
         nv_copy(data, p->buf, p->actual);
     if (rc == EOK && p->status && !p->actual && p->in) {
         rc = ETIMEDOUT;   /* a read that ends with a status and nothing in it: as "nothing came" */
-        if (p->status & 0x0a000000u)   /* ended with an error or aborted: the callers try again at once */
-            usleep(50000);
+        /* The transfer has left the stack. Only the wired data reader
+         * handles its own pacing. Aborts retain the full delay. */
+        if (p->status & 0x0a000000u) {
+            if (p->defer_empty && !g_closing)
+                p->empty_error = (p->status & 0x08000000u) ? USB_EMPTY_ABORT : USB_EMPTY_ERROR;
+            else
+                usleep(50000);
+        }
     }
     return rc;
 }

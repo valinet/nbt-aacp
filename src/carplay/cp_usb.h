@@ -7,6 +7,7 @@
 
 #include <pthread.h>
 
+enum usb_empty_result { USB_EMPTY_NONE, USB_EMPTY_ERROR, USB_EMPTY_ABORT };
 struct usbd_connection;
 struct usbd_device;
 struct usbd_pipe;
@@ -22,6 +23,7 @@ struct usb_pipe {
     unsigned max_in;       /* the most one read asks the stack for (0: size); see usb_fs_read */
     unsigned odd;          /* completions with an unexpected status, logged up to 5 */
     int in, interrupt;
+    int defer_empty, empty_error; /* only the wired NCM reader schedules its own completed-error retry */
     pthread_mutex_t m;
     pthread_cond_t c;
     int done;

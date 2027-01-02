@@ -82,18 +82,96 @@ static int g_wheel;
 static long long g_wheel_held;   /* since when turns wait for the iPhone (0: none wait) */
 enum { WHEEL_BACKLOG = 4, WHEEL_HOLD_MS = 1000, WHEEL_POLL_MS = 40 };
 
+/* A single detent after a quiet period can be waiting behind media / UI
+ * requests. Recheck sooner ONLY for that detent, if all replies arrive.
+ * No timer at rest, no synthetic input, no early send into a busy queue.
+ * A later detent can arrive after this one has already been delivered.
+ * Never switch to fast polling in the middle of a run of detents.
+ * Both early policies stay off by default: a follow-up under existing
+ * congestion caused longer stalls on some traces. A/B tests opt in. */
+#ifndef M6_WHEEL_SINGLE
+#define M6_WHEEL_SINGLE 0
+#endif
+#ifndef M6_WHEEL_TAIL
+#define M6_WHEEL_TAIL 0
+#endif
+static long long last_turn_ms;
+static int turn_gap_ms;
+static long long wheel_sample_ms;
+static int wheel_peak;
+
+static void note_turn(long long now, int delta)
+{
+    const long long gap = now - last_turn_ms;
+    if (!last_turn_ms || gap > 400 || gap < 0)
+        turn_gap_ms = 0;
+    else
+        turn_gap_ms = gap ? (int)gap : 1;
+    if (!M6_WHEEL_TAIL && (g_wheel || (delta != 1 && delta != -1)) && !turn_gap_ms)
+        turn_gap_ms = 1;
+    last_turn_ms = now;
+}
+
+static int input_poll_ms(void)
+{
+    if ((M6_WHEEL_SINGLE || M6_WHEEL_TAIL) && !g_opt.wireless && g_wheel && g_wheel_held) {
+        const long long idle = ms_now() - last_turn_ms;
+        if (M6_WHEEL_SINGLE && !turn_gap_ms && idle >= 0 && idle < 160)
+            return 10;
+        if (M6_WHEEL_TAIL && idle >= (turn_gap_ms ? 2 * turn_gap_ms + 80 : 0) && idle < 240)
+            return 10;
+    }
+    return WHEEL_POLL_MS;
+}
+
+/* Input thread only. No raw key data. At most one summary per five seconds
+ * of activity. HID call time ends at local submission, not screen display. */
+static void wheel_stats(long long start, long long done, int force)
+{
+    static unsigned batches, held, forced;
+    static int peak;
+    static long long last, max_hold, max_send;
+    ++batches;
+    if (wheel_sample_ms) {
+        ++held;
+        if (force) ++forced;
+        if (start - wheel_sample_ms > max_hold) max_hold = start - wheel_sample_ms;
+    }
+    if (wheel_peak > peak) peak = wheel_peak;
+    if (done - start > max_send) max_send = done - start;
+    if (!last || done - last >= 5000) {
+        say("m6cp: wheel t=%lld batches=%u held=%u forcedHeld=%u peakPending=%d maxHoldMs=%lld maxHidCallMs=%lld",
+            done, batches, held, forced, peak, max_hold, max_send);
+        last = done;
+        peak = 0;
+        max_hold = max_send = 0;
+        batches = held = forced = 0;
+    }
+}
+
 /* force: a key follows (the turns go first, in their order) */
 static void wheel_flush(int force)
 {
-    if (!g_wheel)
+    int backlog;
+    long long start;
+    if (!g_wheel) {
+        wheel_peak = 0;
+        wheel_sample_ms = 0;
+        /* Preserve the original congestion deadline if turns cancel. A
+         * fresh one here could add a second of lag to the next detent. */
         return;
-    if (!force && airplay_event_backlog() > WHEEL_BACKLOG) {
+    }
+    backlog = force ? 0 : airplay_event_backlog();
+    if (backlog > wheel_peak) wheel_peak = backlog;
+    if (backlog > WHEEL_BACKLOG) {
         const long long now = ms_now();
+        if (!wheel_sample_ms) wheel_sample_ms = now;
         if (!g_wheel_held)
             g_wheel_held = now;
         if (now - g_wheel_held < WHEEL_HOLD_MS)
             return;   /* the iPhone is behind: added up until it catches up (input_thread asks again) */
     }
+    start = ms_now();
     g_wheel_held = 0;
     while (g_wheel) {
         const int step = g_wheel > 127 ? 127 : g_wheel < -127 ? -127 : g_wheel;
@@ -101,6 +179,9 @@ static void wheel_flush(int force)
         g_wheel -= step;
     }
     knob(0, 0, 0);
+    wheel_stats(start, ms_now(), force);
+    wheel_peak = 0;
+    wheel_sample_ms = 0;
 }
 
 /* HOME (MENU, the long push) is CarPlay's Dashboard in one press, from anywhere (owner 2026-12-31). The iPhone's own home
@@ -153,6 +234,8 @@ static void line(const char* l)
     unsigned code;
     int value;
     if (sscanf(l, "R %u %d", &code, &value) == 2) {
+        if ((M6_WHEEL_SINGLE || M6_WHEEL_TAIL) && !g_opt.wireless && value)
+            note_turn(ms_now(), value);
         g_wheel += g_opt.knob_invert ? -value : value;
         return;
     }
@@ -292,8 +375,11 @@ static void waiting(void)
     if (airplay_connected()) {
         wheel_flush(0);
         home_next();
-    } else
+    } else {
         g_wheel = g_home_due = 0;
+        g_wheel_held = last_turn_ms = wheel_sample_ms = 0;
+        turn_gap_ms = wheel_peak = 0;
+    }
 }
 
 /* A line longer than the buffer (nbt_knob's are under 50 bytes) is skipped up to its end and the lines after it are
@@ -303,6 +389,7 @@ static void* input_thread(void* arg)
 {
     char buf[512];
     unsigned n = 0, skipped = 0;
+    long long next_check = 0;
     int fd, skipping = 0;
     (void)arg;
     /* read and write: the FIFO never reports end of file while nbt_knob is restarted */
@@ -321,21 +408,48 @@ static void* input_thread(void* arg)
             skipping = 1;
             n = 0;
         }
-        if (g_wheel || g_home_due) {   /* asked again every WHEEL_POLL_MS until a line comes */
+        if (g_wheel || g_home_due) {
             fd_set rd;
-            struct timeval tv = {0, WHEEL_POLL_MS * 1000};
+            int ready, poll_ms = g_home_due ? WHEEL_POLL_MS : input_poll_ms();
+            const long long now = ms_now();
+            struct timeval tv;
+            if (!next_check)
+                next_check = now + WHEEL_POLL_MS;
+            if (next_check <= now) {
+                next_check = 0;
+                waiting();
+                continue;
+            }
+            if (next_check - now < poll_ms)
+                poll_ms = (int)(next_check - now);
+            tv.tv_sec = 0;
+            tv.tv_usec = poll_ms * 1000;
             FD_ZERO(&rd);
             FD_SET(fd, &rd);
-            if (select(fd + 1, &rd, 0, 0, &tv) == 0) {
+            ready = select(fd + 1, &rd, 0, 0, &tv);
+            if (ready < 0) {
+                if (errno == EINTR)
+                    continue;   /* no readable FIFO promised: do not enter blocking read */
+                say("input: select: %s", strerror(errno));
+                break;
+            }
+            if (!ready) {
+                /* Do not send a new pair into a queue that is still busy on
+                 * an early check. Preserve the ordinary 40 ms checks. */
+                if (poll_ms < WHEEL_POLL_MS && ms_now() < next_check && airplay_event_backlog() > 0)
+                    continue;
+                next_check = 0;
                 waiting();
                 continue;
             }
         }
+        /* Keep the timed wait across an interrupted read. */
         r = read(fd, buf + n, sizeof(buf) - 1 - n);
         if (r < 0 && errno == EINTR)
             continue;
         if (r <= 0)
             break;
+        next_check = 0;
         n += (unsigned)r;
         buf[n] = 0;
         p = buf;

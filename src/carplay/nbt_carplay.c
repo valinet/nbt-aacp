@@ -177,14 +177,49 @@ static int ncm_send(void* ctx, const unsigned char* block, unsigned n)
     return 0;
 }
 
+/* Soften one transient miss, not a bad or disconnected device. No change to
+ * the USB stack's timeouts or transfer ownership. Full delay until four good
+ * reads, after an error burst, and within 250 ms of a previous fast retry. */
+#ifndef M6_RX_RETRY
+#define M6_RX_RETRY 1
+#endif
+struct ncm_retry {
+    long long next;
+    unsigned good, completed, submit, fast, cut;
+};
+
+static unsigned ncm_retry_ms(struct ncm_retry* x, int empty_error, int rc, long long now)
+{
+    unsigned wait;
+    if (empty_error) {
+        ++x->completed;
+        wait = 50;
+    } else if (rc && rc != ETIMEDOUT) {
+        ++x->submit;
+        wait = 100;
+    } else
+        return 0;  /* an ordinary empty read, including a pending transfer */
+    if (M6_RX_RETRY && x->good >= 4 && now >= x->next &&
+        (empty_error == USB_EMPTY_ERROR || (!empty_error && (rc == EAGAIN || rc == EINTR || rc == EBUSY)))) {
+        x->next = now + 250;
+        ++x->fast;
+        x->cut += wait - 8;
+        wait = 8;
+    }
+    x->good = 0;
+    return wait;
+}
+
 /* NCM in, with what the transfers end with (car 2026-11-23: no frame came from the iPhone; the reads may fail) */
 static void* ncm_rx(void* arg)
 {
     static unsigned char b[65536];
     unsigned long long reads = 0, empty = 0, bytes = 0, fin, fout;
     unsigned last_status = 0, logged = 0;
+    struct ncm_retry retry = {0};
     long long next = ms_now() + 10000;
     (void)arg;
+    g_usb.ncm_in.defer_empty = !g_opt.wireless;
     while (!g_stop && !usb_gone()) {
         unsigned actual = 0;
         const int rc = usb_xfer(&g_usb.ncm_in, b, g_usb.ntb_in + 2048, 1000, &actual);
@@ -192,6 +227,8 @@ static void* ncm_rx(void* arg)
             if (!reads++)
                 hexdump("ncm: first transfer in", b, actual < 48 ? actual : 48);
             bytes += actual;
+            if (rc || (g_usb.ncm_in.status & 0x0a000000u)) retry.good = 0;
+            else if (retry.good < 4) ++retry.good;
             ncm_input(b, actual);
         } else {
             ++empty;
@@ -200,11 +237,21 @@ static void* ncm_rx(void* arg)
                 say("ncm: read ended without data: result %d, status %08x", rc, g_usb.ncm_in.status);
             }
             last_status = g_usb.ncm_in.status;
-            if (rc && rc != ETIMEDOUT)
+            if (!g_opt.wireless) {
+                unsigned wait;
+                if (g_stop || usb_gone()) break;
+                wait = ncm_retry_ms(&retry, g_usb.ncm_in.empty_error, rc, ms_now());
+                if (wait) sleep_ms(wait);
+            } else if (rc && rc != ETIMEDOUT)
                 sleep_ms(100);
         }
         if (ms_now() >= next) {
             next = ms_now() + 10000;
+            if (!g_opt.wireless) {
+                say("m6cp: rx t=%lld completeErrors=%u submitErrors=%u quick=%u cutMs=%u",
+                    ms_now(), retry.completed, retry.submit, retry.fast, retry.cut);
+                retry.completed = retry.submit = retry.fast = retry.cut = 0;
+            }
             ncm_counts(&fin, &fout);
             say("ncm: %llu transfers in (%llu bytes), %llu empty, frames %llu in / %llu out, %llu send errors", reads,
                 bytes, empty, fin, fout, g_send_errors);
