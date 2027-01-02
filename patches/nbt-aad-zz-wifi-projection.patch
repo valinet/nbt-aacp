@@ -1,0 +1,112 @@
+NBT-AAD patch: WifiProjectionService on channel 17 (ServiceDiscoveryResponse field 14) for wired Android Auto
+setup over USB. Declared when NBT_WIFI_BSSID, NBT_WIFI_SSID and NBT_WIFI_PSK are all set; answers
+WifiCredentialsRequest (0x8001) with WifiCredentialsResponse (0x8002, GAL WPA2_PERSONAL=5, STATIC=0).
+The passphrase is never logged.
+Upstream: https://github.com/Sq00ky/Supra-iDrive6-Android-Auto commit 41975f2 (PolyForm Noncommercial 1.0.0).
+Applied after nbt-aad-zz-sensor-gps.patch, and made against its result.
+
+diff --git a/milestone-7/src/aa_session.cpp b/milestone-7/src/aa_session.cpp
+index c4fc172..e792fde 100644
+--- a/milestone-7/src/aa_session.cpp
++++ b/milestone-7/src/aa_session.cpp
+@@ -1006,6 +1006,34 @@ bool AASession::sendSensorStartResponse(uint8_t channel, bool ok) {
+     return false;
+ }
+ 
++// Wi-Fi Projection channel (17), there when NBT_WIFI_BSSID/SSID/PSK are set (wired Android Auto only).
++// The phone asks with WifiCredentialsRequest 0x8001; the answer 0x8002 carries:
++//   field 1 (string): car_wifi_password, field 2 (varint): security_mode=5 (WPA2_PERSONAL in GAL, NOT 8),
++//   field 3 (string): car_wifi_ssid, field 5 (varint): access_point_type=0 (STATIC / OK). Passphrase is never logged.
++static void wifiPutVarint(std::vector<uint8_t>& out, size_t v) {
++    while (v >= 0x80u) { out.push_back((uint8_t)((v & 0x7fu) | 0x80u)); v >>= 7; }
++    out.push_back((uint8_t)v);
++}
++static void wifiPutString(std::vector<uint8_t>& out, uint8_t tag, const char* s) {
++    const size_t n = strlen(s);
++    out.push_back(tag);
++    wifiPutVarint(out, n);
++    out.insert(out.end(), (const uint8_t*)s, (const uint8_t*)s + n);
++}
++bool AASession::sendWifiCredentialsResponse(uint8_t channel) {
++    const char* ssid = getenv("NBT_WIFI_SSID");
++    const char* psk = getenv("NBT_WIFI_PSK");
++    if (!ssid || !*ssid || !psk || !*psk) return false;
++    std::vector<uint8_t> plain;
++    plain.push_back(0x80); plain.push_back(0x02);
++    wifiPutString(plain, 0x0A, psk);
++    plain.push_back(0x10); plain.push_back(0x05);
++    wifiPutString(plain, 0x1A, ssid);
++    plain.push_back(0x28); plain.push_back(0x00);
++    std::vector<uint8_t> enc;
++    return cryptor_.encrypt(&plain[0], plain.size(), enc) && sendFrame(channel, 0x0B, &enc[0], enc.size());
++}
++
+ bool AASession::sendSensorEvent(uint32_t sensor_type) {
+     std::vector<uint8_t> plain;
+     plain.push_back(0x80); plain.push_back(0x03);
+@@ -1355,6 +1383,10 @@ void AASession::sessionLoop() {
+                         }
+                     }
+                 }
++            } else if (channel == 17 && msg_id == 0x8001) { // WifiCredentialsRequest -> WifiCredentialsResponse (0x8002)
++                const bool ok = sendWifiCredentialsResponse(channel);
++                printf("[AASession] >>> WifiCredentialsRequest (ch 17): WifiCredentialsResponse (%s)\n",
++                       ok ? "sent" : "SEND FAILED");
+             } else if (msg_id == 0x8000) { // AV SETUP_REQUEST (Phone requests AV configuration on Video/Audio channel)
+                 // Only focus/open the main dashboard display. Advertising/focusing all
+                 // DHU display channels makes the phone encode several H.264 streams; we
+diff --git a/milestone-7/src/aa_session.hpp b/milestone-7/src/aa_session.hpp
+index f0996da..d40d6a6 100644
+--- a/milestone-7/src/aa_session.hpp
++++ b/milestone-7/src/aa_session.hpp
+@@ -156,6 +156,7 @@ private:
+     // Sensor channel (ch 1): answer SensorStartRequest and publish night mode / driving status.
+     bool sendSensorStartResponse(uint8_t channel, bool ok);
+     bool sendSensorEvent(uint32_t sensor_type);
++    bool sendWifiCredentialsResponse(uint8_t channel);    // ch 17
+     std::vector<TouchEventOut> touch_queue_;
+     pthread_mutex_t touch_mutex_;
+     bool input_ready_;                       // guarded by touch_mutex_
+diff --git a/milestone-7/src/sdr_builder.cpp b/milestone-7/src/sdr_builder.cpp
+index 888905b..216d424 100644
+--- a/milestone-7/src/sdr_builder.cpp
++++ b/milestone-7/src/sdr_builder.cpp
+@@ -43,6 +43,7 @@ void SdrIdentity::loadEnv() {
+     envStr("NBT_CAR_YEAR", carYear);   envStr("NBT_VEHICLE_ID", vehicleId);
+     envStr("NBT_HU_MAKE", huMake);     envStr("NBT_HU_MODEL", huModel);
+     envStr("NBT_SW_VERSION", swVersion);
++    envStr("NBT_WIFI_BSSID", wifiBssid);
+     envStr("NBT_BT_ADDR", btAdapterAddress);
+ }
+ 
+@@ -467,6 +468,18 @@ std::vector<uint8_t> buildServiceDiscovery(const uint8_t* base, size_t baseLen,
+         putLen(cd, 6, &bt[0], bt.size());
+         putLen(out, 1, &cd[0], cd.size());
+     }
++    {
++        const char* wifiSsid = getenv("NBT_WIFI_SSID");
++        const char* wifiPsk = getenv("NBT_WIFI_PSK");
++        if (!id.wifiBssid.empty() && wifiSsid && *wifiSsid && wifiPsk && *wifiPsk) {
++            // ChannelDescriptor{ channel_id=17, wifi_projection_service(14){ car_wifi_bssid(1) } }
++            std::vector<uint8_t> wp, cd;
++            putStr(wp, 1, id.wifiBssid);
++            putVarint(cd, (1u << 3) | 0); putVarint(cd, 17);
++            putLen(cd, 14, &wp[0], wp.size());
++            putLen(out, 1, &cd[0], cd.size());
++        }
++    }
+     return out;
+ }
+ 
+diff --git a/milestone-7/src/sdr_builder.hpp b/milestone-7/src/sdr_builder.hpp
+index af38c6e..7466f4b 100644
+--- a/milestone-7/src/sdr_builder.hpp
++++ b/milestone-7/src/sdr_builder.hpp
+@@ -14,6 +14,7 @@ namespace nbt {
+ struct SdrIdentity {
+     std::string carMake, carModel, carYear, vehicleId;
+     std::string huMake, huModel, swBuild, swVersion;
++    std::string wifiBssid;          // empty = no WifiProjectionService descriptor (ch 17)
+     std::string btAdapterAddress;   // empty = no BluetoothChannel descriptor
+     SdrIdentity();                  // Toyota / GR Supra defaults; BMW when carConfig().bmw
+     void loadEnv();                 // NBT_CAR_MAKE, NBT_CAR_MODEL, NBT_CAR_YEAR, NBT_VEHICLE_ID,

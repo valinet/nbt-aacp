@@ -48,6 +48,7 @@
 #include "wifi_dhcp.h"
 #include "wifi_health.h"
 #include "wifi_link.h"
+#include "wifi_ap_file.h"
 #include "wifi_onboard.h"
 #include "wifi_usb.h"
 
@@ -325,6 +326,50 @@ static void socket_room(int s, int what)
     }
 }
 
+/* Keep text in WIFI_AP_KEPT for a wired session without the stick (one USB port).
+ * When force==0, a 2.4 GHz AP (onboard module) does not overwrite an existing 5 GHz profile right after unplugging the
+ * stick; once a phone actually joins the onboard AP, ap_file_keep() writes it with force==1. */
+static void ap_file_write_kept(const char* text, int force)
+{
+    char old[300];
+    FILE* k;
+    FILE* f;
+    size_t n = 0;
+    unsigned old_ch;
+    k = fopen(WIFI_AP_KEPT, "r");
+    if (k) {
+        n = fread(old, 1, sizeof(old) - 1, k);
+        fclose(k);
+    }
+    old[n] = 0;
+    old_ch = wifi_ap_channel(old);
+    if (!force && g_up.channel <= 14 && old_ch >= 36) {
+        say("wifi: keeping 5 GHz network in %s (ch %u) until a phone joins 2.4 GHz ch %u", WIFI_AP_KEPT, old_ch,
+            g_up.channel);
+        return;
+    }
+    if (strcmp(old, text)) {
+        f = fopen(WIFI_AP_KEPT ".tmp", "w");
+        if (f) {
+            fputs(text, f);
+            fclose(f);
+            chmod(WIFI_AP_KEPT ".tmp", 0600);
+            rename(WIFI_AP_KEPT ".tmp", WIFI_AP_KEPT);
+            say("wifi: the network kept in %s (for a wired session's offer without the stick)", WIFI_AP_KEPT);
+        }
+    }
+}
+
+static void ap_file_keep(void)
+{
+    char m[18], text[300];
+    if (!g_up_valid)
+        return;
+    snprintf(text, sizeof(text), "ssid %s\npassphrase %s\nchannel %u\nbssid %s\n", g_up.ssid, g_up.passphrase,
+             g_up.channel, mac_text(g_up.bssid, m));
+    ap_file_write_kept(text, 1);
+}
+
 /* WIFI_AP_FILE for wired nbt_carplay (through .tmp + rename); removed when the access point goes down */
 static void ap_file(int up)
 {
@@ -335,9 +380,7 @@ static void ap_file(int up)
         return;
     }
     {
-        char text[300], old[300];
-        FILE* k;
-        size_t n = 0;
+        char text[300];
         snprintf(text, sizeof(text), "ssid %s\npassphrase %s\nchannel %u\nbssid %s\n", g_up.ssid, g_up.passphrase,
                  g_up.channel, mac_text(g_up.bssid, m));
         f = fopen(WIFI_AP_FILE ".tmp", "w");
@@ -347,23 +390,7 @@ static void ap_file(int up)
             chmod(WIFI_AP_FILE ".tmp", 0600);
             rename(WIFI_AP_FILE ".tmp", WIFI_AP_FILE);
         }
-        /* kept on flash for a wired session without the stick (one USB port); written only when it changed */
-        k = fopen(WIFI_AP_KEPT, "r");
-        if (k) {
-            n = fread(old, 1, sizeof(old) - 1, k);
-            fclose(k);
-        }
-        old[n] = 0;
-        if (strcmp(old, text)) {
-            f = fopen(WIFI_AP_KEPT ".tmp", "w");
-            if (f) {
-                fputs(text, f);
-                fclose(f);
-                chmod(WIFI_AP_KEPT ".tmp", 0600);
-                rename(WIFI_AP_KEPT ".tmp", WIFI_AP_KEPT);
-                say("wifi: the network kept in %s (for a wired session's offer without the stick)", WIFI_AP_KEPT);
-            }
-        }
+        ap_file_write_kept(text, 0);
     }
 }
 
@@ -1100,6 +1127,7 @@ static void onboard_frame(const unsigned char* f, unsigned n)
         memcpy(g_sta_mac, g_phone, 6);
         g_sta_joined = 1;
         pthread_mutex_unlock(&g_link_m);
+        ap_file_keep();
         link_send(WL_STA_JOINED, g_phone, 6);
     } else if (!memcmp(g_phone, f + 6, 6))
         g_phone_ms = t;

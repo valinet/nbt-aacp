@@ -46,6 +46,7 @@
 #include <dirent.h>
 #include <strings.h>
 #include "nbt_devices.h"
+#include "../wifi/wifi_ap_file.h"
 
 #define RUNTIME_DIR "/fs/ram3/nbt-aa-native"
 #define CARPLAY_HOLD RUNTIME_DIR "/carplay.go"   /* nbt_carplay --hold: iDrive is up */
@@ -1398,6 +1399,28 @@ static void phone_key(const char* id)
         unsetenv("NBT_AA_PHONE_KEY");
 }
 
+/* Export Wi-Fi AP credentials for wired Android Auto WifiProjectionService (channel 17).
+ * Reads WIFI_AP_FILE if present, else the saved WIFI_AP_KEPT directly without starting nbt_wifi or waiting for the AP.
+ * Neither the passphrase nor the BSSID is logged. */
+static void wifi_offer_env(int enable)
+{
+    struct wifi_ap_info ap;
+    unsigned i;
+    unsetenv("NBT_WIFI_BSSID");
+    unsetenv("NBT_WIFI_SSID");
+    unsetenv("NBT_WIFI_PSK");
+    if (!enable || !g_local_wifi || wireless_off() || (getenv("NBT_WIFI_OFFER") && !strcmp(getenv("NBT_WIFI_OFFER"), "0")))
+        return;
+    if (wifi_ap_read(WIFI_AP_FILE, WIFI_AP_KEPT, &ap) != 0)
+        return;
+    for (i = 0; i < 17; ++i)
+        ap.bssid[i] = (char)toupper((unsigned char)ap.bssid[i]);
+    setenv("NBT_WIFI_BSSID", ap.bssid, 1);
+    setenv("NBT_WIFI_SSID", ap.ssid, 1);
+    setenv("NBT_WIFI_PSK", ap.passphrase, 1);
+    printf("[native] wired AA: offering Wi-Fi projection\n");
+}
+
 /* seconds since a phone last asked for Android Auto over Bluetooth and has not come yet; -1 = none */
 #define AA_PHONE_S 90
 static int aa_phone_age(void)
@@ -2050,6 +2073,7 @@ int main(int argc, char** argv)
                 if (dmode && g_dmode_sharp)
                     setenv("NBT_VID_INSETS", access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/mini-screen", F_OK) == 0
                                                  ? "0,240,40,40" : "0,240,0,0", 1);
+                wifi_offer_env(0);
                 snprintf(logname, sizeof(logname), "capture-%u.log", session % LOG_SESSIONS);
                 args[na++] = "./oneplus_native";
                 args[na++] = "--wireless-local";
@@ -2445,6 +2469,7 @@ int main(int argc, char** argv)
                 if (dmode && g_dmode_sharp)   /* "Enable MINI screen": 40 px side insets (1200x480), per session */
                     setenv("NBT_VID_INSETS", access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/mini-screen", F_OK) == 0
                                                  ? "0,240,40,40" : "0,240,0,0", 1);
+                wifi_offer_env(1);
                 step("Android Auto: connecting");   /* oneplus_native goes on (aa_video_capture.cpp, the core) */
                 phone_key(sess_usb);
                 capture = spawn(args, 0, capname);

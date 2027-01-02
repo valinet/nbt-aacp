@@ -63,6 +63,7 @@
 #include "nbt_keygen.h"
 #include "../wifi/vin7.h"
 #include "../wifi/wifi_link.h"
+#include "../wifi/wifi_ap_file.h"
 
 struct cp_options g_opt;
 volatile int g_stop;
@@ -558,51 +559,27 @@ static int wireless_local(struct iap2_carplay* cp)
  * "set up over the cable"). The car has the same ID as in the local wireless sessions (car_id). */
 static void wired_offer(struct iap2_carplay* cp)
 {
-    static char ssid[33], psk[64], bssid[18];
-    char text[512], line[128];
-    const char* p = text;
-    unsigned channel = 0;
-    /* the stick's access point now, else the one it had last (kept on flash: one USB port, so usually no stick
-     * during a wired session) */
-    int n = file_read(WIFI_AP_FILE, text, sizeof(text) - 1);
-    if (n <= 0)
-        n = file_read(WIFI_AP_KEPT, text, sizeof(text) - 1);
+    static struct wifi_ap_info ap;
     /* only while a phone is ticked for wireless (Settings > Connections > Wireless); which phone this one is, its 4e0e
      * says (cp_iap2.c, bt_phone: one that is not ticked gets no network) */
-    if (n <= 0 || g_opt.wireless || !nbt_bt_any(NBT_BT_DIR) ||
+    if (g_opt.wireless || !nbt_bt_any(NBT_BT_DIR) ||
         (getenv("NBT_WIFI_OFFER") && !strcmp(getenv("NBT_WIFI_OFFER"), "0")))
         return;
-    text[n] = 0;
-    while (*p) {
-        const char* e = strchr(p, '\n');
-        const size_t k = e ? (size_t)(e - p) : strlen(p);
-        if (k < sizeof(line)) {
-            memcpy(line, p, k);
-            line[k] = 0;
-            if (!strncmp(line, "ssid ", 5))
-                snprintf(ssid, sizeof(ssid), "%s", line + 5);
-            else if (!strncmp(line, "passphrase ", 11))
-                snprintf(psk, sizeof(psk), "%s", line + 11);
-            else if (!strncmp(line, "channel ", 8))
-                channel = (unsigned)atoi(line + 8);
-            else if (!strncmp(line, "bssid ", 6))
-                snprintf(bssid, sizeof(bssid), "%s", line + 6);
-        }
-        p += k + (e ? 1 : 0);
-    }
-    if (!ssid[0] || !psk[0] || !channel || strlen(bssid) != 17)
+    /* the stick's access point now, else the one it had last (kept on flash: one USB port, so usually no stick
+     * during a wired session) */
+    if (wifi_ap_read(WIFI_AP_FILE, WIFI_AP_KEPT, &ap) != 0)
         return;
     cp->wireless_offer = 1;
-    cp->ssid = ssid;
-    cp->passphrase = psk;
-    cp->channel = channel;
+    cp->ssid = ap.ssid;
+    cp->passphrase = ap.passphrase;
+    cp->channel = ap.channel;
     cp->security = 2;
     if (!g_opt.device_id[0])
-        snprintf(g_opt.device_id, sizeof(g_opt.device_id), "%s", bssid);
+        snprintf(g_opt.device_id, sizeof(g_opt.device_id), "%s", ap.bssid);
     cp->mac = g_opt.device_id;
     cp->bt_known = !bt_head_unit_address(cp->bt_mac);
-    say("wired: wireless CarPlay offered too: Wi-Fi \"%s\" (the USB Wi-Fi stick, %s), channel %u%s", ssid, bssid,
-        channel, cp->bt_known ? ", with the car's Bluetooth" : "");
+    say("wired: wireless CarPlay offered too: Wi-Fi \"%s\" (the USB Wi-Fi stick, %s), channel %u%s", ap.ssid, ap.bssid,
+        ap.channel, cp->bt_known ? ", with the car's Bluetooth" : "");
 }
 
 static int carkit_write(void* ctx, const unsigned char* b, unsigned n)
