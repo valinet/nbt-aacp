@@ -176,19 +176,30 @@ int main() {
         check("FFFF is no state word", cdetect::noStateWord(&no[0], no.size()) && !cdetect::noStateWord(&word[0], word.size()) && !cdetect::noStateWord(&no[0], 1));
         check("01 does not count as a refused field", !cdetect::plainRefused(0x220, &gone[0], gone.size()) && cdetect::plainRefused(0x220, &field[0], field.size()));
     }
-    {   // the colour layout's fields refused (584, 585): bytes as in their logs
+    {   // the colour layout's fields refused (584, 585): bytes as in their logs, plus 219/21B/220 on 0x04 and 0x0B
         static const struct { unsigned fkt; const char* d; bool yes; } c[] = {
             { 0x210, "00 10 06 01", true }, { 0x210, "00 0C 06 01", true }, { 0x210, "00 0D 06 01", true }, { 0x227, "00 13 07 01", true },
             { 0x227, "00 13 06 01", true }, { 0x204, "00 11 07 01", true }, { 0x220, "00 04 06 01", true }, { 0x21D, "00 04 06 01", true },
-            { 0x210, "00 04 06 01", false }, { 0x210, "00 02 06 01", false }, { 0x220, "00 05 06 01", false }, { 0x210, "00 10 41", false },
-            { 0x210, "00 10 41 01", false }, { 0x210, "00 10 01 00", false }, { 0x210, "00 10 06", false }, { 0xC04, "00 15 05 00", false },
-            { 0x210, "01 10 06 01", false } };
+            { 0x219, "00 04 06 01", true }, { 0x21B, "00 04 06 01", true }, { 0x220, "00 0B 06 01", true }, { 0x21D, "00 0B 07 01", true },
+            { 0x219, "00 0B 07 01", true }, { 0x21B, "00 0B 06 01", true },
+            { 0x210, "00 04 06 01", false }, { 0x210, "00 02 06 01", false }, { 0x210, "00 0B 06 01", false }, { 0x220, "00 05 06 01", false },
+            { 0x219, "00 05 06 01", false }, { 0x21B, "00 16 06 01", false }, { 0x227, "00 0B 07 01", false }, { 0x204, "00 0B 07 01", false },
+            { 0x210, "00 10 41", false }, { 0x210, "00 10 41 01", false }, { 0x210, "00 10 01 00", false }, { 0x210, "00 10 06", false },
+            { 0x210, "00 10 06 00", false }, { 0xC04, "00 15 05 00", false }, { 0x210, "01 10 06 01", false } };
         for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); ++i) {
             const std::vector<uint8_t> b = bytes(c[i].d);
             check(c[i].yes ? "a colour layout's field that is not there" : "another field, code or command: not that",
                   cdetect::colourRefused(c[i].fkt, &b[0], b.size()) == c[i].yes);
         }
     }
+    // narrow colour HUD (207 x 152) is distinct from mono F3x HUD (184 x 94), 6WA cluster (226 x 160), and empty size
+    check("207 x 152 is a colour HUD size", cdetect::colourHudSized(207, 152) && !cdetect::hudSized(207, 152));
+    check("184 x 94, 226 x 160, 0 x 0 are not colour HUD sizes",
+          !cdetect::colourHudSized(184, 94) && !cdetect::colourHudSized(226, 160) && !cdetect::colourHudSized(0, 0));
+    check("colourHudSized bounds",
+          cdetect::colourHudSized(201, 121) && cdetect::colourHudSized(219, 155) &&
+          !cdetect::colourHudSized(200, 152) && !cdetect::colourHudSized(220, 152) &&
+          !cdetect::colourHudSized(207, 120) && !cdetect::colourHudSized(207, 156));
     // where a 6WA's guidance shows (268): the state word when the HUD is on, else the size
     check("5C78, no size yet: on the HUD", cdetect::onHud(0x5C78 & 0x4004, 0, 0));
     check("5C78 and an old size of the cluster: on the HUD", cdetect::onHud(0x5C78 & 0x4004, 226, 160));
