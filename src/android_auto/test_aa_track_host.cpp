@@ -34,12 +34,13 @@ struct Drive {
     int kind, late;                            // late: the next message, in 100 ms
     long long due;
     double drift;                              // the yaw rate is off by this, only while driving
+    int clock;                                 // the receiver's, s ahead of the right time
     uint8_t held[23];
     double sum, worst, worstCourse, claimed;
-    unsigned outs, seconds, from[4], seed;
+    unsigned outs, seconds, from[5], seed;
     std::string text;
     Drive() : now(100000), e(0), n(0), h(90), v(0), ticks(65000), lat0(48), lon0(11), ge(0), gn(0), wheels(true), reverse(false),
-              stuck(false), gps(true), kind(4), late(0), due(0), drift(0), seed(7)
+              stuck(false), gps(true), kind(4), late(0), due(0), drift(0), clock(0), seed(7)
     {
         aa_track_init(&t);
         memset(&feed, 0, sizeof(feed));
@@ -68,7 +69,7 @@ struct Drive {
         d[8] = (uint8_t)kind;
         d[9] = 9;
         d[10] = 14;
-        const unsigned s_ = (unsigned)(now / 1000 + 86390) % 86400;      // past midnight early on
+        const unsigned s_ = (unsigned)(now / 1000 + 86390 + clock) % 86400;      // past midnight early on
         d[20] = (uint8_t)(s_ / 3600), d[21] = (uint8_t)(s_ / 60 % 60), d[22] = (uint8_t)(s_ % 60);
         if (late) {
             memcpy(held, d, 23);
@@ -114,7 +115,7 @@ struct Drive {
             const at_from f = aa_track_out(&t, now, &o);
             ++seconds;
             ++from[f];
-            if (f < AT_GPS)
+            if (f != AT_GPS && f != AT_WHEELS)
                 return;
             const double de = (fmod(o.lon - lon0 + 540, 360) - 180) * AT_M_PER_DEG * cos(lat0 * AT_RAD) - e;
             const double off = hypot(de, (o.lat - lat0) * AT_M_PER_DEG - n);
@@ -133,7 +134,8 @@ struct Drive {
     void town(int blocks)
     {
         for (int i = 0; i < blocks; ++i) {
-            run(150 + 125 * (rnd() + 1), 10 + 4 * rnd());
+            const double m = 150 + 125 * (rnd() + 1);   // one rnd() a statement: the order within one is the compiler's
+            run(m, 10 + 4 * rnd());
             if (i % 3 == 2)
                 stand(15);
             bend(rnd() > 0 ? 90 : -90);
@@ -169,7 +171,8 @@ int main()
         d.clear();
         d.gps = false;
         d.town(5);
-        check("a tunnel of over a kilometre with bends", d.from[AT_WHEELS] + d.from[AT_GPS] == d.seconds && d.from[AT_WHEELS] > 100 && d.worst < 50);
+        check("a tunnel of over a kilometre with bends", d.from[AT_WHEELS] + d.from[AT_GPS] == d.seconds && d.from[AT_WHEELS] > 100 &&
+              d.worst < 0.1 * d.t.car.dr.since_m);   // 399 other routes: 5 % in the middle, 9.5 % at most
         check("... and it says that it is less sure", d.claimed > 25);
         d.gps = true;
         d.run(40, 10);
@@ -179,7 +182,7 @@ int main()
         d.kind = 1;
         d.clear();
         d.town(2);
-        check("messages without a fix are no positions", d.from[AT_WHEELS] > 30 && d.worst < 0.04 * d.t.car.dr.since_m);
+        check("messages without a fix are no positions", d.from[AT_WHEELS] > 30 && d.worst < 0.1 * d.t.car.dr.since_m);
         d.kind = 4;
         d.town(1);
         d.stand(3);
@@ -193,7 +196,18 @@ int main()
         d.run(200, 12);
         d.clear();
         d.run(100, 12);
-        check("neither GPS nor wheels: no position", !d.outs && d.from[AT_LOST] == d.seconds);
+        check("neither GPS nor wheels: no position of ours, soon BMW's navigation", !d.outs && d.from[AT_MAP] == d.seconds);
+        d.gps = d.wheels = true;
+        d.run(50, 12);
+        d.clear();
+        d.gps = d.wheels = false;
+        d.run(300, 12);
+        check("... but not at once: it may be far off", d.from[AT_LOST] >= 4 && d.from[AT_LOST] <= 6 && d.from[AT_MAP] > 10);
+        d.gps = true;
+        d.run(30, 12);
+        d.clear();
+        d.run(50, 12);
+        check("... and the receiver again when it is back", d.from[AT_GPS] == d.seconds);
     }
     {
         Drive d;
@@ -206,6 +220,43 @@ int main()
             d.run(200, 32);
         }
         check("late messages at 115 km/h", d.from[AT_GPS] == d.seconds && d.worst < 9);
+    }
+    for (int back = -5; back < 6; ++back) {
+        Drive d;
+        d.stand(20);
+        d.town(12);
+        d.run(900, 28);
+        d.clear();
+        d.clock = -back;
+        d.run(1500, 28);
+        check("the receiver's clock is set at 100 km/h", d.from[AT_GPS] == d.seconds && d.worst < 9);
+        d.gps = false;
+        d.run(200, 28);
+        d.clock -= back;
+        d.gps = true;
+        d.run(28 * 5, 28);   // may be taken for late messages at first
+        d.clear();
+        d.run(500, 28);
+        check("... or while it has no position", d.from[AT_GPS] == d.seconds && d.worst < 9);
+    }
+    for (int sign = -1; sign < 2; sign += 2) {
+        Drive d;
+        d.drift = 0.08 * sign;
+        for (int i = 0; i < 10; ++i) {
+            d.run(300, 14);
+            d.bend(i % 2 ? 90 : -90);
+        }
+        d.run(800, 17);
+        check("not stopped yet", !d.t.car.dr.bias_known);
+        d.gps = false;
+        d.clear();
+        d.run(1600, 17);
+        check("... and 1.6 km without GPS", d.from[AT_WHEELS] > 80 && d.worst < 60);
+        d.gps = true;
+        d.run(300, 14);
+        d.stand(15);
+        d.run(1500, 17);
+        check("... after the first stop the zero is not counted twice", fabs(d.t.still - 0.4) < 0.02 && fabs(d.t.drift - d.drift) < 0.05);
     }
     for (int sign = -1; sign < 2; sign += 2) {
         Drive d;

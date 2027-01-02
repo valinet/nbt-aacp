@@ -954,8 +954,8 @@ void map_position(nbt::AASession& session)
 
 // The car's position, once a second: from its GPS receiver, and from wheels and yaw rate while that has none (aa_track.h; both
 // from nbt_knob's /fs/ram3/nbt-aa-motion, read five times a second as it only has the last 1.5 s). In a car whose receiver
-// never answers: the plugin's line (map_position). The log and /fs/ram3/nbt-aa-track-status (nbt_knob writes
-// nbt-aa-motion while that is fresh) say where it comes from, never a position.
+// never answers, or has no GPS and the wheels cannot go on (after 5 s): the plugin's line (map_position). The log and
+// /fs/ram3/nbt-aa-track-status (nbt_knob writes nbt-aa-motion while that is fresh) say where it comes from, never a position.
 size_t read_text(const char* path, char* b, size_t size)
 {
     const int fd = open(path, O_RDONLY);
@@ -976,7 +976,8 @@ struct CarPosition {
 void car_position(nbt::AASession& session)
 {
     static const char* const text[] = {"BMW's navigation: the GPS receiver has not answered", "nowhere: no GPS, and the way since is not known",
-                                       "the GPS receiver", "wheels and yaw rate: no GPS"};
+                                       "the GPS receiver", "wheels and yaw rate: no GPS",
+                                       "BMW's navigation: no GPS, and the way since is not known"};
     static CarPosition p;
     static char b[16384];
     const long long now = now_ms();
@@ -1003,7 +1004,7 @@ void car_position(nbt::AASession& session)
             printf("AA_GPS %s", t);
         p.from = from;
     }
-    if (from == AT_NEVER) {
+    if (from == AT_NEVER || from == AT_MAP) {
         if (now - p.start >= 3000)   // nbt_knob only writes once the status is there
             map_position(session);
     } else if (from != AT_LOST)

@@ -294,7 +294,8 @@ only while standing) the map jumped away whenever the car stood and was back on 
 2 degrees off on average against the way driven, reverse is recognized, dead reckoning learned in one drive and is 6 m off
 after 500 m. CarPlay works with it over the cable and wirelessly. Not tested yet: a real tunnel.
 
-**Where it comes from** (nothing new is asked of the car's GPS: no DSI client, no tap on `/dev/nav/gps`)
+**Where it comes from** (no DSI client, no tap on `/dev/nav/gps`; for CarPlay nothing new is asked of the car's GPS, for
+Android Auto nbt_knob asks the navigation on the MOST bus for the GPS receiver's position)
 
 | File in `/fs/ram3` | Written by | Content |
 | --- | --- | --- |
@@ -306,8 +307,8 @@ after 500 m. CarPlay works with it over the cable and wirelessly. Not tested yet
 
 The MOST messages are FBlock 05/00 Status CA1, CA2, 626, 22C and 624, from 3002 (the test car: the wheels and the yaw
 rate 10 times a second each, 626 only when it changes, no 22C). The wheel counters are two
-big endian u16 (left, right), the yaw rate is (raw - 32768) x 5 millidegrees a second. nbt_knob only listens (nothing is
-sent) and logs after 30 s which of them this car has
+big endian u16 (left, right), the yaw rate is (raw - 32768) x 5 millidegrees a second. nbt_knob only listens to these (nothing
+is sent for them) and logs after 30 s which of them this car has
 (`[Motion] MOST 05/00: ...`). The plugin logs after 30 s which of the CDS properties answered. No CDS property with a
 yaw rate is known.
 

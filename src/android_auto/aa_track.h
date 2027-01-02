@@ -29,6 +29,9 @@ enum {
     AT_STUCK_TICKS = 1000, /* 10 to 20 m */
     AT_WAIT_MS = 600,      /* a position waits this long for the wheels' records (cp_location.c, DR_WAIT_MS) */
     AT_LATE_MS = 5000,     /* further off: another clock, not a late message */
+    AT_LATE_MIN_MS = 300,  /* as much is a late message or another clock, less is how they come */
+    AT_LATE_ROW = 3,       /* more late ones in a row: another clock */
+    AT_MAP_MS = 5000,      /* no position for so long: BMW's navigation is better than none */
     AT_STILL_MS = 1000     /* before the yaw rate's zero is taken (cp_dr.c, STILL_MS) */
 };
 #define AT_M_PER_DEG 111194.93
@@ -44,14 +47,16 @@ struct aa_track {
     unsigned fixes;
     int utc;               /* of the last position, seconds of the day */
     double due;            /* when a position comes after its own time, ms: the usual, not the late ones */
+    int late;              /* late ones in a row */
+    long long out_at;      /* aa_track_out last had a position */
     /* the heading and what the yaw rate's zero is off while driving, from the receiver's course */
-    int heading_known, moving;
+    int heading_known, moving, still_known;
     long long heading_at;
     double heading, turn, still, drift;
 };
 
 struct at_out { double lat, lon, course, speed, accuracy; };   /* degrees, m/s, metres */
-enum at_from { AT_NEVER, AT_LOST, AT_GPS, AT_WHEELS };
+enum at_from { AT_NEVER, AT_LOST, AT_GPS, AT_WHEELS, AT_MAP };
 
 static inline void aa_track_init(struct aa_track* t)
 {
@@ -65,7 +70,8 @@ static inline void aa_track_init(struct aa_track* t)
 }
 
 /* When that position was taken. Mostly AT_LAG_MS before it came, but a message can be late (an F10, 2027-01-01: 7 of 1687 by
- * more than 0.6 s, one by 1.7 s at 115 km/h: 46 m back and forth); the receiver's own time has whole seconds and no delay. */
+ * more than 0.6 s, one by 1.7 s at 115 km/h: 46 m back and forth); the receiver's own time has whole seconds and no delay.
+ * Its clock can be set as well, back by some seconds: then it goes back, or if messages were missing all of them are late. */
 static inline long long at_taken(struct aa_track* t, long long at, int utc)
 {
     const double came = fmod((double)at - utc * 1000.0, 86400000.0);
@@ -74,8 +80,11 @@ static inline long long at_taken(struct aa_track* t, long long at, int utc)
         late -= 86400000;
     else if (late < -43200000)
         late += 86400000;
-    if (utc == t->utc || fabs(late) > AT_LATE_MS) {   /* the first one, or a clock that stands or was set */
+    t->late = late > AT_LATE_MIN_MS ? t->late + 1 : 0;
+    /* the first one, or a clock that stands or was set; past midnight is no step back */
+    if ((utc <= t->utc && t->utc - utc < 43200) || fabs(late) > AT_LATE_MS || t->late > AT_LATE_ROW) {
         t->due = came;
+        t->late = 0;
         late = 0;
     } else
         t->due += late < 0 ? late / 4 : fmin(late, 5);
@@ -84,13 +93,19 @@ static inline long long at_taken(struct aa_track* t, long long at, int utc)
 }
 
 /* The yaw rate's zero. cp_dr.c takes it while the car stands, but this one is off only while driving (an F10: 0.000
- * standing, 0.02 to 0.08 degrees a second driving, 5 degrees in a minute without GPS). Standing, cp_dr.c has its own back. */
+ * standing, 0.02 to 0.08 degrees a second driving, 5 degrees in a minute without GPS). Standing, cp_dr.c has its own back.
+ * Until the car has stood once, drift is all it is off. */
 static inline void at_zero(struct aa_track* t)
 {
     struct dr* d = &t->car.dr;
     const int moving = d->wheel_at - d->moved_at < AT_STILL_MS;
-    if (moving && !t->moving)
+    if (moving && !t->moving) {
+        if (d->bias_known && !t->still_known) {
+            t->still_known = 1;
+            t->drift -= d->bias;
+        }
         t->still = d->bias;
+    }
     if (moving)
         d->bias = t->still + t->drift;
     else if (t->moving)
@@ -105,6 +120,7 @@ static inline double at_course(struct aa_track* t, long long at, double speed, d
     struct dr* d = &t->car.dr;
     const unsigned n = d->hist_n < DR_HISTORY ? d->hist_n : DR_HISTORY;
     const long long dt = at - t->heading_at;
+    const double most = t->still_known ? 0.5 : 2;
     double turn = d->turn, off;
     unsigned i;
     if (speed < d->cfg.min_mps || d->reverse || !d->sign || !d->yaw_known || at - d->yaw_at > AT_STILL_MS) {
@@ -118,8 +134,7 @@ static inline double at_course(struct aa_track* t, long long at, double speed, d
         off = fmod(course - t->heading + 900, 360) - 180;
         if (fabs(off) < 15) {
             t->heading += AT_K_HEADING * off;
-            if (d->bias_known)
-                t->drift = fmax(-0.5, fmin(0.5, t->drift + AT_K_DRIFT * off * d->sign * 1000 / (double)dt));
+            t->drift = fmax(-most, fmin(most, t->drift + AT_K_DRIFT * off * d->sign * 1000 / (double)dt));
         } else
             t->heading = course;
     } else
@@ -173,7 +188,7 @@ static inline void aa_track_records(struct aa_track* t, const char* text)
 }
 
 /* where the car is; AT_NEVER: the receiver never gave a position, AT_LOST: it did, but where the car went since is not
- * known; *o only for the other two */
+ * known, AT_MAP: so for AT_MAP_MS; *o only for the other two */
 static inline enum at_from aa_track_out(struct aa_track* t, long long now, struct at_out* o)
 {
     struct loc* l = &t->car;
@@ -189,13 +204,15 @@ static inline enum at_from aa_track_out(struct aa_track* t, long long now, struc
         o->lon = p.lon;
         o->course = p.course;
         o->speed = p.speed;
+        t->out_at = now;
         if (age <= AT_FRESH_MS)
             return AT_GPS;
         o->accuracy += 0.03 * l->dr.since_m;
         return AT_WHEELS;
     }
     if (age > AT_FRESH_MS && state != LOC_HELD)
-        return AT_LOST;
+        return now - t->out_at > AT_MAP_MS ? AT_MAP : AT_LOST;
+    t->out_at = now;
     o->lat = l->fix.lat_e7 * 1e-7;
     o->lon = l->fix.lon_e7 * 1e-7;
     o->course = l->fix.course;
