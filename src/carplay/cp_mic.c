@@ -15,6 +15,9 @@
  * in natp its capture is copied to shared memory (cp_callshm.h) and taken from there whenever it comes; ours otherwise.
  * During a CarPlay call natp's own uplink comes first (cp_callshm.h: echo cancelled against the call's sound, noise
  * reduced, as over Bluetooth; NBT_MIC_HF_GAIN, default 1); MIC_RAW_FLAG: not taken (the shim does not copy it).
+ * natp sometimes comes later than our capture (after the ring tone of an answered call): the shim tells us right before
+ * natp opens the bus (cp_callshm.h, wants), ours closes, and natp's uplink is taken; ours opens again if nothing of natp
+ * comes for 1.5 s.
  * The CarPlay-only call mode (cp_tel.c, 2026-12-03, not car-tested): while its call plan holds the microphone (from the
  * ringing / the telephony stream to the end of the call) our own capture is closed and Siri's scenario not asked for
  * (MIC_HOLD: the router serves a capture bus to its first reader only, and natp's call scenario needs the
@@ -181,6 +184,32 @@ static struct micshm* mic_shared(void)
     return ms && ms->magic == MICSHM_MAGIC ? ms : 0;
 }
 
+/* something of natp's came within 300 ms: its uplink or its capture */
+static int natp_fresh(const struct micshm* ms)
+{
+    const uint32_t now = (uint32_t)ms_now();
+    return ms && ((ms->version >= 2 && ms->up_rate >= 8000 && now - ms->up_stamp_ms < 300) || now - ms->stamp_ms < 300);
+}
+
+/* our own capture is open / closed */
+static void capturing(int on)
+{
+    g_capturing = on;
+    audio_mic_open(on && g_call);
+}
+
+/* 20 ms of silence when nothing went to the iPhone for 40 ms (it must get a steady stream) */
+static void mic_silence(struct mic* m, long long* fed)
+{
+    static const short zero[512];
+    const long long now = ms_now();
+    const unsigned n = (unsigned)g_rate / 50;
+    if (now - *fed < 40)
+        return;
+    mic_samples(m, zero, n < 512 ? n : 512, 1, (unsigned)g_rate);
+    *fed = now - 20;
+}
+
 static void* mic_thread(void* arg)
 {
     struct a2i a;
@@ -205,6 +234,10 @@ static void* mic_thread(void* arg)
     unsigned cur_rate = in_rate, cur_ch = in_ch;
     long long next_check = 0;
     short tmp[512 * MICSHM_CHANNELS];
+    const struct micshm* natp = mic_shared();
+    uint32_t wants = natp ? natp->wants : 0;
+    int yielded = 0;
+    long long yield_ms = 0, yield_fed = 0;
     (void)arg;
     memset(&m, 0, sizeof(m));
     m.s = -1;
@@ -249,6 +282,8 @@ static void* mic_thread(void* arg)
         }
         say("mic: a call: %s after %lld ms", ms ? "natp's capture runs" : "no capture by natp, ours opens",
             ms_now() - t0);
+        if (ms)
+            wants = ms->wants;   /* it has the bus already */
     }
     /* Siri (not a call): natp's noise-reduced microphone if nbt_knob gets handsfreed's AmxServerRecognition scenario
      * for it (nbt_knob.cpp, "Siri over CarPlay"; not car-tested). We ask with SIRI_MIC_WANT and wait up to 0.8 s for
@@ -277,6 +312,7 @@ static void* mic_thread(void* arg)
         h = 0;
         goto opened;
     }
+    audio_mic_open(g_call);   /* before the open: natp waits for our close from here on */
     r = a.open(&h, &c);
     if ((r || !h) && prepro) {
         say("mic: %s: open failed (%d), raw microphones", SIRI_MIC_ENDPOINT, r);
@@ -301,7 +337,7 @@ static void* mic_thread(void* arg)
         a.close(&h);
         goto out;
     }
-    g_capturing = 1;
+    capturing(1);
 opened:
     flag_set(MIC_FLAG, 0);
     say("mic: %s %u Hz %u ch -> %s %d Hz %d ch, %u frames per packet, gain %d", c.endpoint, cur_rate, cur_ch,
@@ -321,7 +357,7 @@ opened:
                 a.stop(h);
                 a.close(&h);
                 h = 0;
-                g_capturing = 0;
+                capturing(0);
                 prepro = 0;
                 flag_clear(SIRI_MIC_WANT);   /* nbt_knob removes Siri's scenario */
                 say("mic: the call plan holds the microphone: our capture closed");
@@ -351,7 +387,29 @@ opened:
             sleep_ms(5);
             continue;
         }
-        if (!h) {   /* the call plan let go (the call is over, or its path failed): our capture again */
+        if (h && g_call && (ms = mic_shared()) && ms->wants != wants) {   /* natp opens the bus: it must be the first reader */
+            wants = ms->wants;
+            a.stop(h);
+            a.close(&h);
+            h = 0;
+            capturing(0);
+            yielded = 1;
+            yield_ms = yield_fed = ms_now();
+            say("mic: natp opens the microphone: ours closed for it");
+        }
+        if (yielded) {
+            if (natp_fresh(mic_shared()))
+                yield_ms = ms_now();
+            else if (ms_now() - yield_ms < 1500) {
+                mic_silence(&m, &yield_fed);
+                sleep_ms(5);
+                continue;
+            } else {
+                yielded = 0;
+                say("mic: nothing from natp for 1.5 s");
+            }
+        }
+        if (!h && !yielded) {   /* the call plan let go (the call is over, or its path failed), or natp stopped: our capture again */
             cur_rate = in_rate;
             cur_ch = in_ch;
             c.endpoint = endpoint;
@@ -359,15 +417,18 @@ opened:
             c.rate = in_rate;
             c.interleaved = in_ch > 1;
             m.gain = base_gain;
+            if ((ms = mic_shared()))
+                wants = ms->wants;
+            audio_mic_open(g_call);
             if (a.open(&h, &c) || !h || a.start(h)) {
-                say("mic: open after the call plan failed");
+                say("mic: open again failed (after the call plan or natp)");
                 if (h)
                     a.close(&h);
                 h = 0;
                 break;
             }
-            g_capturing = 1;
-            say("mic: the call plan let go: our capture (%s) again", c.endpoint);
+            capturing(1);
+            say("mic: our capture (%s) again", c.endpoint);
             last = ms_now();
             continue;
         }
@@ -457,6 +518,10 @@ opened:
                 say("mic: the hands-free capture stopped (%llu frames taken)", shared_frames);
             }
         }
+        if (!h) {   /* natp has the bus */
+            sleep_ms(5);
+            continue;
+        }
         if (!shared && ms_now() - last > 1500) {   /* nothing: the microphone is held elsewhere; open it again */
             a.stop(h);
             a.close(&h);
@@ -498,12 +563,13 @@ opened:
         a.stop(h);
         a.close(&h);
     }
-    g_capturing = 0;
+    capturing(0);
     say("mic: closed after %llu packets (%llu buffers, %llu frames from the hands-free capture, %llu from its uplink)",
         m.sent, buffers, shared_frames, up_frames);
     if (tel_frames || tel_pads)
         say("mic: the call path: %llu samples of natp's uplink, %llu times 20 ms of silence", tel_frames, tel_pads);
 out:
+    audio_mic_open(0);
     encoder_close(m.enc);
     flag_clear(MIC_FLAG);
     flag_clear(SIRI_MIC_WANT);

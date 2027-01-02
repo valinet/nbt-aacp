@@ -699,11 +699,34 @@ static void* feeder(void* arg)
     return 0;
 }
 
+/* natp opens the microphone while nbt_carplay has it open for a call: the bus goes to its first reader, so nbt_carplay is
+ * asked to close it (cp_callshm.h, wants) and this waits until it has, MIC_YIELD_MS at most */
+static void mic_ask(void)
+{
+    const long long t0 = now_ms();
+    struct micshm* ms;
+    struct callshm* cs;
+    pthread_mutex_lock(&g_m);
+    ms = micshm();
+    cs = callshm();
+    if (ms)
+        ++ms->wants;
+    pthread_mutex_unlock(&g_m);
+    if (!ms || !cs || !cs->mic_open)
+        return;
+    while (cs->mic_open && now_ms() - t0 < MIC_YIELD_MS)
+        usleep(5000);
+    lg("microphone: nbt_carplay had it open for the call: %s after %lld ms", cs->mic_open ? "still open" : "closed",
+       now_ms() - t0);
+}
+
 int A2I_Client_Open(void** h, const struct a2i_config* c)
 {
     int r;
     if (!r_open)
         return -1;
+    if (c && c->endpoint && c->direction == 1 && strstr(c->endpoint, "output_multich_0"))
+        mic_ask();
     r = r_open(h, c);
     if (!c)
         return r;

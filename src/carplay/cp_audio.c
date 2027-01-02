@@ -381,6 +381,7 @@ static void callshm_open(void)
         if (m != MAP_FAILED) {
             g_cs = (struct callshm*)m;
             g_cs->active = 0;
+            g_cs->mic_open = 0;
             g_cs->rate = CALLSHM_RATE;
             g_cs->frames = CALLSHM_FRAMES;
             g_cs->version = 1;
@@ -390,6 +391,12 @@ static void callshm_open(void)
     close(fd);
     if (!g_cs)
         say("audio: shared memory %s not mapped", CALLSHM_NAME);
+}
+
+void audio_mic_open(int on)
+{
+    if (g_cs)
+        g_cs->mic_open = on ? 1 : 0;
 }
 
 static void callshm_put(int v)

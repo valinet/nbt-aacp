@@ -23,7 +23,8 @@ struct callshm {
     uint32_t magic, version, rate, frames;
     volatile uint32_t active;   /* a telephony stream is open */
     volatile uint32_t wpos;     /* frames written so far (wraps around) */
-    uint32_t reserved[10];
+    volatile uint32_t mic_open; /* nbt_carplay's own microphone capture is open for a call (micshm.wants) */
+    uint32_t reserved[9];
     int16_t ring[CALLSHM_FRAMES];
 };
 
@@ -35,6 +36,7 @@ struct callshm {
 #define MICSHM_FRAMES 8192u            /* ~370 ms at 22050 Hz, a power of two */
 #define MICSHM_CHANNELS 4u             /* at most this many channels kept per frame */
 #define UPSHM_FRAMES 16384u            /* natp's uplink: ~370 ms at 44100 Hz, a power of two */
+#define MIC_YIELD_MS 400
 #define MIC_RAW_FLAG "/fs/ram3/nbt-cp-mic-raw"   /* exists: the raw microphone, no downlink into natp's capture */
 
 struct micshm {
@@ -42,7 +44,12 @@ struct micshm {
     volatile uint32_t rate, channels;   /* natp's capture */
     volatile uint32_t wpos;             /* frames written so far (wraps around) */
     volatile uint32_t stamp_ms;         /* CLOCK_MONOTONIC ms (low 32 bits) of the last write */
-    uint32_t reserved[10];
+    /* natp is about to open the microphone: one more each time. The bus goes to its first reader, so while nbt_carplay
+     * has it open for a call (callshm.mic_open) it closes it, and natp's open waits for that, MIC_YIELD_MS at most (log
+     * 2026-12-31: a WhatsApp call answered, natp came 5.5 s after the answer, got nothing, and the caller heard their echo).
+     * A shim from before this leaves it 0. */
+    volatile uint32_t wants;
+    uint32_t reserved[9];
     int16_t ring[MICSHM_FRAMES * MICSHM_CHANNELS];
     /* version 2: natp's own uplink during a CarPlay call (user 2026-12-01: the raw microphone sounded worse than over
      * Bluetooth). natp.cfg: output_multich_0 carries microphone 2, microphone 1, a reference (unused on the NBT) and

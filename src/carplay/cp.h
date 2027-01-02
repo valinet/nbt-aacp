@@ -260,6 +260,7 @@ void encoder_close(struct encoder* e);
 void mic_start(const struct net_addr* to, const unsigned char key[32], int codec, int rate, int channels,
                int payload_type, int frames_per_packet, int call);   /* call: audioType telephony */
 void mic_stop(void);
+void audio_mic_open(int on);   /* cp_audio.c: our own capture is open for a call, for natp (cp_callshm.h) */
 int mic_capture_open(void);   /* our own capture is open (cp_tel.c: the microphone is not down yet) */
 
 /* ---- local wireless mode (--wireless-local, docs/WIRELESS-LOCAL-WIFI.md) ---- */

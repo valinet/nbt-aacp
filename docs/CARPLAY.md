@@ -134,6 +134,11 @@ to the iPhone while it comes (`NBT_MIC_HF_GAIN`, default 1), the raw microphones
 present: neither (the raw microphones, as before). For a call (main audio stream `telephony`) our own capture opens
 only after up to 1.5 s without natp's: the iPhone starts the microphone with the dialling, before natp opens the bus
 (car 2026-12-01: 0.25 s later, then it got nothing). Car-tested 2026-12-01 for answered calls.
+natp can come later still: a WhatsApp call answered while the ring's connection `093` stayed up 5.5 s longer (log
+2026-12-31) had the raw microphones to its end, and the caller heard their echo. So the shim counts `wants` in
+`/dev/shmem/nbt-cp-mic` up right before natp opens the bus and waits, 400 ms at most, until `mic_open` in
+`/dev/shmem/nbt-cp-call` says that our capture is closed; cp_mic.c closes it, sends silence until natp's sound comes and
+opens it again after 1.5 s without any (host test `test_mic_yield_host.c`; not car-tested).
 
 Siri (not car-tested, 2026-12-02; from a reader's notes on the decompiled NBT): natp can put out the microphones noise
 reduced (no echo cancelling) on `/output_mono_MIC_Prepro` (44.1 kHz mono) when handsfreed runs its scenario
