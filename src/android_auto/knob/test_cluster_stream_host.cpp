@@ -63,6 +63,8 @@ enum Kind { kUsual,
             kType4,      // a 6WB's answers, coded for a 6WA; draws on transmission type 4 only (41 on 0), its state word FFFF,
                          // and area 0x17 refused on type 0 (383, 336, 428)
             kType4Quiet, // ... and that never sends the word
+            kType4Word,  // ... and that sends a usual word
+            kNotNow,     // a 6WB forced to 6WA with a usual word that refuses the first commands of its first drawing (41) (512)
             kMoody };    // a plain 6WA by its list (C03-C0A) that refuses its fields all the same (denisvmedia, PR 304)
 struct Setup { const char* name; const char* args[4]; const char* files[4]; bool hud, f15; int later; Kind kind; };
 // files: "name=content" in the package folder. hud: a HUD terminal 82/02 answers; f15: area 0x15 answers 286 x 150;
@@ -113,6 +115,8 @@ const Setup kSetups[] = {
     { "type4-forced", { "--6wa", 0 }, { 0 }, false, false, 0, kType4 },
     { "type4-quiet", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kType4Quiet },
     { "type4-quiet-forced", { "--6wa", 0 }, { 0 }, false, false, 0, kType4Quiet },
+    { "type4-word", { "--6wa", 0 }, { 0 }, false, false, 0, kType4Word },
+    { "6wb-notnow", { "--6wa", 0 }, { 0 }, false, false, 0, kNotNow },
     { "6wa-moody", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kMoody },
     { "6wa-moves", { "--6wa", 0 }, { 0 }, false, false, 0, kMoves },
     { "6wa-navsays", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNavSays },
@@ -125,6 +129,7 @@ long long g_ms = 1000000;           // the clock
 long g_iter = 0;                    // the main loop's sleeps so far
 int g_asked15 = 0;                  // the questions for area 0x15 so far
 int g_asked17 = 0;                  // ... and for area 0x17
+long long g_notNow = 0;             // until when commands are refused with a 41 (kNotNow)
 std::map<std::string, long> g_mtime;   // files the script wrote: when, in the clock's seconds
 long nowS() { return (long)(1700000000 + g_ms / 1000); }
 
@@ -362,7 +367,12 @@ public:
             answer(m, 0xC, std::vector<uint8_t>(word, word + 2));
             return true;
         }
-        const bool type4 = kind == host::kType4 || kind == host::kType4Quiet;
+        const bool type4 = kind == host::kType4 || kind == host::kType4Quiet || kind == host::kType4Word;
+        if ((kind == host::kType4Word || kind == host::kNotNow) && m.fblock == 0x82 && m.inst == 0 && m.fkt == 0xC01 && m.opType == 1) {
+            const uint8_t word[] = { 0x0C, 0x7C };
+            answer(m, 0xC, std::vector<uint8_t>(word, word + 2));
+            return true;
+        }
         if (kind == host::kType4 && m.fblock == 0x82 && m.inst == 0 && m.fkt == 0xC01 && m.opType == 1) {
             answer(m, 0xC, std::vector<uint8_t>(2, 0xFF));
             return true;
@@ -374,6 +384,13 @@ public:
         if (type4 && !hud && m.txType != 4) {
             d.push_back(m.fkt == 0xC04 ? 0x05 : 0x41);
             if (m.fkt != 0xC04) fprintf(host::g_out, "# 41\n");
+            answer(m, 0x9, d);
+            return true;
+        }
+        if (kind == host::kNotNow && m.txType != 4 && m.fkt != 0xC04 && (!host::g_notNow ? m.fkt == 0x220 : host::g_ms < host::g_notNow)) {
+            if (!host::g_notNow) host::g_notNow = host::g_ms + 500;
+            d.push_back(0x41);
+            fprintf(host::g_out, "# 41\n");
             answer(m, 0x9, d);
             return true;
         }
@@ -398,7 +415,7 @@ public:
                 return true;
             }
             else if (type4) { if (area == 0x17) w = h = 39; }   // pienaarkoot's
-            else if (!strcmp(host::g_setup->args[0], "--6wb") || kind == host::kIs6wb) { w = 309; h = 330; }
+            else if (!strcmp(host::g_setup->args[0], "--6wb") || kind == host::kIs6wb || kind == host::kNotNow) { w = 309; h = 330; }
             if (!w) { answer(m, 0xF, std::vector<uint8_t>(1, 0x05)); return true; }
             d.push_back((uint8_t)(w >> 8)); d.push_back((uint8_t)w); d.push_back((uint8_t)(h >> 8)); d.push_back((uint8_t)h);
         }
@@ -458,7 +475,7 @@ static void foreignResults() { g_most.foreign(); }
 // as in the cars' traces: 268 (C01 5C7C / 5C78, then CFF), 156 (22B 00 01 00 05)
 static void injected(long iter) {
     const host::Kind k = host::g_setup->kind;
-    if (k == host::kIs6wb && iter == 3) g_most.says(0x0101, 0x82, 0x22B, 0xD, 0x0001, 0x0005);
+    if ((k == host::kIs6wb || k == host::kNotNow) && iter == 3) g_most.says(0x0101, 0x82, 0x22B, 0xD, 0x0001, 0x0005);
     if (k == host::kNavSays && (iter == 2 || iter == 100)) g_most.size(0x202A, 0xC, 184, 94);
     if (iter == 2 && !strcmp(host::g_setup->name, "6wb-forced6wa-hud")) g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C79, 0);
     if (k == host::kOldSize && iter == 2) g_most.size(0x0101, 0x2, 226, 160);
@@ -488,7 +505,7 @@ static int runSetup(const host::Setup& s, const std::string& shapes, const std::
     host::mkdirs(host::g_root + "/fs/sda0/opt/nav/region/x");
     if (shapes != "-" && symlink(shapes.c_str(), (host::g_root + "/fs/sda0/opt/nav/region/bin").c_str()) != 0) { perror("symlink"); return 2; }
     host::put("/fs/ram3/nbt-aa-state", "state=running kind=carplay\n");
-    if (s.kind == host::kType4 || s.kind == host::kType4Quiet) host::put("/fs/ram3/nbt-aa-kombi-6wa", "");
+    if (s.kind == host::kType4 || s.kind == host::kType4Quiet || s.kind == host::kType4Word) host::put("/fs/ram3/nbt-aa-kombi-6wa", "");
     // the options a version before 2026-12-21 asked for, which are always on since
     static const char* const kOn[] = { "hud-lanes", "nav-street-name", "decoder.screennav" };
     for (size_t i = 0; i < 3; ++i) host::put(std::string(host::kPkg) + kOn[i], "");
@@ -558,7 +575,7 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
     if (shapes) check(who + ": manoeuvres drawn", polys > 100);
     else check(who + ": without the shape files no manoeuvre is drawn", strayPolys == 0);
     // on type 4 there is no room for it beside the arrow (nbt_cluster's slowSmall)
-    const bool noSign = s.kind == host::kType4 || s.kind == host::kType4Quiet;
+    const bool noSign = s.kind == host::kType4 || s.kind == host::kType4Quiet || s.kind == host::kType4Word;
     if (!shapes && area == 0x01) check(who + (noSign ? ": no sign" : ": the sign with Android Auto, none with an iPhone's own guidance"), (noSign ? !android : android > 0) && !own);
     if (shapes && (s.kind == host::kInCluster || s.kind == host::kSizeOnly || s.kind == host::kSizeStays || s.kind == host::kSizeAsked)) check(who + ": BMW's arrow where its own navigation draws it", factoryArrows > 0);
     if (shapes && (!strcmp(s.name, "6wa") || !strcmp(s.name, "6wa-hud05"))) {
@@ -745,11 +762,11 @@ static Small smallPair(const std::string& path) {
     return r;
 }
 // the scale of BMW's bar 0x16 (229): how often it went out, how often with other bytes than BMW's 0..255, and how many of the
-// bar's values came before it, counted anew each time the guidance area is shown
+// bar's values came before it (one refused with a 41 aside), counted anew each time the guidance area is shown
 struct Range { int sent, other, valuesBefore, shows; };
 static Range range16(const std::string& path) {
     Range r; r.sent = r.other = r.valuesBefore = r.shows = 0;
-    bool have = false;
+    bool have = false, counted = false;
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return r;
     char* line = 0; size_t cap = 0;
@@ -759,7 +776,9 @@ static Range range16(const std::string& path) {
             have = true; ++r.sent;
             if (!strstr(line, "82/00: 00 16 01 00 00 00 00 00 00 00 00 FF 00 00 00 00 01 00")) ++r.other;
         }
-        if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 16 ") && !have) ++r.valuesBefore;
+        if (!strncmp(line, "# 41", 4) && counted) --r.valuesBefore;
+        counted = !strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 16 ") && !have;
+        if (counted) ++r.valuesBefore;
     }
     free(line);
     fclose(f);
@@ -873,6 +892,7 @@ int main(int argc, char** argv) {
         { "6wa-wide-off", "w", true }, { "6wa-wide-forced-off", "w", true }, { "6wa-f15-off", "w", true },
         { "6wa-refuses-off", "w", true }, { "6wa-moody", "w", true },
         { "type4", "Bs", true }, { "type4-forced", "s", true }, { "type4-quiet", "Bs", true }, { "type4-quiet-forced", "ws", true },
+        { "type4-word", "ws", true }, { "6wb-notnow", "s", true },
         { "at0102", "c", false }, { "at0102-routed", "c", false }, { "at0102-6wa", "c", false }, { "at0102-f15", "c", false },
         { "at0102-6wb", "B", false },
         { "6wb", "B", false } };
@@ -930,8 +950,8 @@ int main(int argc, char** argv) {
     check("cluster-f15-hud-off: the same stream as a plain 6WA, area 0x15 not asked for", !found["6wa-wide-off"].asked &&
           !found["6wa-f15-off"].asked && !found["6wa"].tail.empty() && found["6wa-wide-off"].tail == found["6wa"].tail &&
           found["6wa-wide-forced-off"].tail == found["6wa"].tail && found["6wa-f15-off"].tail == found["6wa"].tail);
-    static const char* const kType4Names[] = { "type4", "type4-forced", "type4-quiet", "type4-quiet-forced" };
-    for (size_t i = 0; i < 4; ++i) {
+    static const char* const kType4Names[] = { "type4", "type4-forced", "type4-quiet", "type4-quiet-forced", "type4-word" };
+    for (size_t i = 0; i < 5; ++i) {
         const std::string n = kType4Names[i];
         const Type4& r = slow[n];
         printf("     %s: refused %d, then area shown %d times, %d commands on type 4, %d on type 0\n", n.c_str(), r.refused, r.shownAfter, r.slow, r.fastAfter);
@@ -953,6 +973,12 @@ int main(int argc, char** argv) {
     int others = 0;
     for (std::map<std::string, Range>::const_iterator i = scale.begin(); i != scale.end(); ++i) if (i->first.compare(0, 5, "type4")) others += i->second.sent;
     check("no other cluster gets the bar's scale from us", !others);
+    {   // one "not now" from a cluster with a usual word (512): drawn again, and all of it on type 0 as before
+        const Type4& r = slow["6wb-notnow"];
+        printf("     6wb-notnow: refused %d, shown %d times (%d without)\n", r.refused, went["6wb-notnow"].shown, went["6wb-forced6wa"].shown);
+        check("refused at first: drawn again after a second and after 9 s", r.refused > 5 && went["6wb-notnow"].shown == went["6wb-forced6wa"].shown + 2);
+        check("... then the stream of one that never refused", !found["6wb-notnow"].tail.empty() && found["6wb-notnow"].tail == found["6wb-forced6wa"].tail);
+    }
     check("the others stay on type 0", slow["6wa"].slow == 0 || slow["6wa"].fastAfter > 100);
     static const char* const kAt[] = { "at0102", "at0102-routed", "at0102-6wa", "at0102-f15" };
     for (size_t i = 0; i < 4; ++i)

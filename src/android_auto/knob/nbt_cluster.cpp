@@ -104,6 +104,7 @@ bool g_6wa = false;
 volatile bool g_fastTx = false;       // the cluster's commands on transmission type 0 (sendTo) ...
 volatile bool g_slowOnly = false;     // ... but not to one that refuses them there (cdetect::notNow, noStateWord)
 volatile long long g_notNowAt = 0;    // its last "not now" to a command of ours on type 0
+volatile bool g_realWord = false;     // it gave a state word that is none of those clusters' FFFF
 // hud-6wa-05 (below): the 6WA's picture, made for the wide area, is scaled by g_hudScale about k6waCx / k6waCy (the
 // middle of BMW's arrow there, x 60..115) onto the HUD's centre g_hudCx / g_hudCy; the file's line S,CX,CY sets them.
 // With 0.63, 60, 51 BMW's far arrow comes to x 44..78: BMW's own HUD arrow lay at x 43..75 (F34 trace, below)
@@ -579,6 +580,7 @@ void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
     }
     if (m.fblock == kFb && m.src == g_kombi && m.inst == 0 && m.fkt == 0xC01 && m.op == 0xC && m.len >= 2) {
         const int v = (m.data[0] << 8) | m.data[1];
+        g_realWord = !cdetect::noStateWord(m.data, m.len);
         if (cdetect::noStateWord(m.data, m.len) && !g_slowOnly) {
             g_slowOnly = true;
             printf("[cluster] state word FFFF: drawn on transmission type 4 as BMW's navigation does\n");
@@ -2466,9 +2468,23 @@ int main(int argc, char** argv) {
         // Refused on type 0: on type 4 from here on, everything again. And once more 9 s after the last refusal: BMW's
         // navigation hears of them too and puts its own values back some 7 s later, the area hidden (336's log)
         {
-            static long long later = 0, handled = 0;
+            static long long later = 0, handled = 0, again = 0, last = 0;
+            static int tries = 0;
             const long long no = g_notNowAt;
-            if (no != handled && (t - no >= 100 || !g_slowOnly)) {   // also the ones on their way while the word came
+            if (no != handled && !again && t - last > 60000) tries = 0;
+            // A cluster with a real state word takes type 0, and one "not now" is over soon: ErnestTu's (512, word 0C7C)
+            // refused at one start and not at the next, and on type 4 every arrow came 6 s late for the whole drive. Drawn
+            // again a second later; still refused after kNotNowTries of them: type 4 for it too
+            if (again && t >= again) {
+                again = 0;
+                if (shown && !bmw) shown = false;
+            } else if (no != handled && !g_slowOnly && g_realWord && (again || tries < cdetect::kNotNowTries)) {
+                if (!again) {
+                    ++tries; again = t + 1000;
+                    printf("%9.3f [cluster] refused (41): everything drawn again in a second (%d)\n", t / 1000.0, tries);
+                }
+                handled = last = no; later = no + 9000;
+            } else if (no != handled && (t - no >= 100 || !g_slowOnly)) {   // also the ones on their way while the word came
                 printf("%9.3f [cluster] refused (41): from here on transmission type 4, everything drawn again\n", t / 1000.0);
                 g_slowOnly = true; shown = false; handled = no; later = no + 9000;
             } else if (later && t >= later) {

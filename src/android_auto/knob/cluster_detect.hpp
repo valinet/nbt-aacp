@@ -112,6 +112,7 @@ inline bool notNow(int op, const uint8_t* d, size_t len) { return op == 0x9 && l
 inline bool plainText(unsigned fkt, const uint8_t* d, size_t len) { return fkt == 0x210 && len >= 2 && d[0] == 0x00 && d[1] >= 0x02 && d[1] <= 0x04; }
 // those four, and none of the others seen, give FFFF as their state word (82/00 C01)
 inline bool noStateWord(const uint8_t* d, size_t len) { return len >= 2 && d[0] == 0xFF && d[1] == 0xFF; }
+enum { kNotNowTries = 3 };   // one with another word is drawn again so often after a "not now" before type 4
 
 // A refused (ErrorAck) command to a field that every plain 6WA has: the street, distance, unit and arrow areas. In the
 // 82 log files of the discussions only two cars refuse those, both of the kind with the colour layout, drawn with the plain one
