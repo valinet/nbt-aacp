@@ -1687,13 +1687,14 @@ void paletteSquares(unsigned inst) {
 const int kColourTest = -2;   // nav.type for the colour test: no manoeuvre, paletteSquares instead
 
 // both beside a 6WA's arrow. kOnMirror: with hud-6wa-05, at the sides of the HUD's picture (the HUD's own coordinates,
-// not mapped from the 6WA's). kOnColourHud: the colour layout's left column between BMW's bar (to x 14) and its arrows
-// (from x 48; tofandao-stack's F10 photo, PR 304), the alert above the sign. Until 2026-12-25 further right, and with no
-// lanes bigger at the bottom (x 26..95): there a right turn's stem stands (x 51..73), and the sign was drawn over it.
-// kOn6waWide: a plain 6WA drawing into 0x09 / 0x0A (g_wide6wa): right of BMW's pictures (they never pass x 142) and
-// left of BMW's bar 0x16 (about x 200..215): x 150..200, in the 6WA's colours: a white disc, a red ring and black digits; the alert
-// under it, white with a red rim and a black mark
-enum BadgePlace { kOn6waWide, kOnMirror, kOnColourHud };
+// not mapped from the 6WA's). kOnNarrowHud: a C00-C07 narrow colour HUD's left column of 0x05 / 0x06, clear of the
+// arrow / roundabout (x 44..132, y 0..114) and y 115 clip edge. kOnColourHud: the colour layout's left column between
+// BMW's bar (to x 14) and its arrows (from x 48; tofandao-stack's F10 photo, PR 304), the alert above the sign. Until
+// 2026-12-25 further right, and with no lanes bigger at the bottom (x 26..95): there a right turn's stem stands
+// (x 51..73), and the sign was drawn over it. kOn6waWide: a plain 6WA drawing into 0x09 / 0x0A (g_wide6wa): right of
+// BMW's pictures (they never pass x 142) and left of BMW's bar 0x16 (about x 200..215): x 150..200, in the 6WA's
+// colours: a white disc, a red ring and black digits; the alert under it, white with a red rim and a black mark
+enum BadgePlace { kOn6waWide, kOnMirror, kOnNarrowHud, kOnColourHud };
 void badges(BadgePlace at, int limit, bool alert) {
     if (at == kOn6waWide) {
         // x 150..200 (owner 2026-12-18: at x 146 BMW's arrows reaching x 141 touched it; BMW's bar starts about x 200),
@@ -1718,6 +1719,9 @@ void badges(BadgePlace at, int limit, bool alert) {
     } else if (at == kOnMirror) {
         if (limit > 0) vectorSign(18, 49, 16, limit, false);
         if (alert) vectorAlert(102, 49, 12, false);
+    } else if (at == kOnNarrowHud) {
+        if (limit > 0) vectorSign(18, 49, 16, limit, false);
+        if (alert) vectorAlert(18, limit > 0 ? 84 : 49, 12, false);
     } else {   // y: above a lane row
         if (limit > 0) vectorSign(33, 103, 14, limit, true);
         if (alert) vectorAlert(33, limit > 0 ? 74 : 103, 12.2, true);
@@ -2833,9 +2837,9 @@ int main(int argc, char** argv) {
                                        at.centred ? "in the ring" : "beside the symbol");
                             }
                             g_lower = 0;
-                            g_xf = false;   // the badges' places are the HUD's own with hud-6wa-05 (kOnMirror)
-                            badges(g_hud05 ? kOnMirror : colourHud ? kOnColourHud : kOn6waWide, here ? limit : 0,
-                                   here && alert);
+                            g_xf = false;   // the badges' places are the HUD's own (kOnNarrowHud / kOnMirror)
+                            badges(g_narrowHud ? kOnNarrowHud : g_hud05 ? kOnMirror : colourHud ? kOnColourHud : kOn6waWide,
+                                   here ? limit : 0, here && alert);
                             g_inst = kDraw;
                         }
                         g_xf = false; g_lower = 0;

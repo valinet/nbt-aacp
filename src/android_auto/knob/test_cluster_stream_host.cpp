@@ -838,6 +838,46 @@ static Lane07 lane07(const std::string& path) {
     fclose(f);
     return r;
 }
+struct BadgeBox { int polys, alertAlonePolys, minX, maxX, minY, maxY, alertAloneMinX, alertAloneMaxX, alertAloneMinY, alertAloneMaxY, rightSidePolys; };
+static BadgeBox badgeBox05(const std::string& path) {
+    BadgeBox r;
+    r.polys = r.alertAlonePolys = r.maxX = r.maxY = r.alertAloneMaxX = r.alertAloneMaxY = r.rightSidePolys = 0;
+    r.minX = r.minY = r.alertAloneMinX = r.alertAloneMinY = 9999;
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return r;
+    std::string label;
+    char* line = 0; size_t cap = 0;
+    while (getline(&line, &cap, f) > 0) {
+        if (line[0] == '#') { label = line + 2; continue; }
+        if (strncmp(line, "21D ", 4)) continue;
+        const bool isAlertStep = label.find("sign 50 and alert") == 0 || label.find("alert alone") == 0 ||
+                                 label.find("sign 30, word hud") == 0;
+        if (!isAlertStep) continue;
+        const char* p = strstr(line, "82/00: 00 0");
+        if (!p || (p[11] != '5' && p[11] != '6')) continue;
+        const bool alone = label.find("alert alone") == 0;
+        ++r.polys;
+        if (alone) ++r.alertAlonePolys;
+        std::vector<int> d;
+        for (char* q = (char*)p + 7; *q; ) { char* e; const unsigned long v = strtoul(q, &e, 16); if (e == q) break; d.push_back((int)v); q = e; }
+        bool onRight = false;
+        for (size_t i = 6; i + 3 < d.size(); i += 4) {
+            const int x = (int)(short)(d[i] << 8 | d[i + 1]);
+            const int y = (int)(short)(d[i + 2] << 8 | d[i + 3]);
+            r.minX = std::min(r.minX, x); r.maxX = std::max(r.maxX, x);
+            r.minY = std::min(r.minY, y); r.maxY = std::max(r.maxY, y);
+            if (alone) {
+                r.alertAloneMinX = std::min(r.alertAloneMinX, x); r.alertAloneMaxX = std::max(r.alertAloneMaxX, x);
+                r.alertAloneMinY = std::min(r.alertAloneMinY, y); r.alertAloneMaxY = std::max(r.alertAloneMaxY, y);
+            }
+            if (x >= 90) onRight = true;
+        }
+        if (onRight) ++r.rightSidePolys;
+    }
+    free(line);
+    fclose(f);
+    return r;
+}
 static std::string asFast(std::string s) {
     for (size_t at = 0; (at = s.find(" tx4 ", at)) != std::string::npos; ++at) s[at + 3] = '0';
     return s;
@@ -937,6 +977,7 @@ int main(int argc, char** argv) {
     std::map<std::string, Type4> slow;
     std::map<std::string, Range> scale, scale0B;
     std::map<std::string, Lane07> lanes07;
+    std::map<std::string, BadgeBox> badges05;
     std::map<std::string, Small> pictures;
     std::map<std::string, std::string> hudXf;
     for (size_t i = 0; i < host::kSetupCount; ++i)
@@ -963,7 +1004,7 @@ int main(int argc, char** argv) {
                 check(n + ": filled shapes only, no lines", r.fills > 0 && !r.lines);
                 if (r.ownPair || r.lines || r.firstBar) printf("     %d pictures, own pair %d, bar off %d on %d, lines %d, fills %d\n", r.pictures, r.ownPair, r.barOff, r.barOn, r.lines, r.fills);
             }
-            if (!with) { found[host::kSetups[i].name] = area15(out); went[host::kSetups[i].name] = pairs(out); slow[host::kSetups[i].name] = type4(out); scale[host::kSetups[i].name] = range16(out); scale0B[host::kSetups[i].name] = range0B(out); lanes07[host::kSetups[i].name] = lane07(out); hudXf[host::kSetups[i].name] = hudXfOf(out); }
+            if (!with) { found[host::kSetups[i].name] = area15(out); went[host::kSetups[i].name] = pairs(out); slow[host::kSetups[i].name] = type4(out); scale[host::kSetups[i].name] = range16(out); scale0B[host::kSetups[i].name] = range0B(out); lanes07[host::kSetups[i].name] = lane07(out); badges05[host::kSetups[i].name] = badgeBox05(out); hudXf[host::kSetups[i].name] = hudXfOf(out); }
             if (with || !have) pictures[host::kSetups[i].name] = smallPair(out);
             unlink(out);
         }
@@ -1099,7 +1140,14 @@ int main(int argc, char** argv) {
         check(n + ": lanes drawn in 0x07/0x08 (cleared first, 08/05/07, x 2..205 y 117..148, hidden cleanly, no redundant redraws)",
               l.polys > 0 && l.swaps > 0 && l.clearedBeforeDraw && !l.badBounds && l.c08 > 0 && l.c05 > 0 && l.c07 > 0 &&
               l.showsOn > 0 && l.hideBothAfterDraw > 0 && l.endedHidden && !l.dupFrames && !l.consecEmptySwaps);
+        const BadgeBox& b = badges05[n];
+        check(n + ": badges in left column of 0x05/0x06 (x <= 36, y <= 100, alert below sign, none at x >= 90)",
+              b.polys > 0 && b.alertAlonePolys > 0 && !b.rightSidePolys && b.maxX <= 36 && b.maxY <= 100 && b.maxY >= 72 &&
+              b.alertAloneMaxX <= 36 && b.alertAloneMinY >= 35 && b.alertAloneMaxY <= 65);
     }
+    check("6wa-hud05: keeps kOnMirror alert placement at x=102, y=49",
+          badges05["6wa-hud05"].alertAlonePolys > 0 && badges05["6wa-hud05"].alertAloneMinX >= 88 &&
+          badges05["6wa-hud05"].alertAloneMaxX <= 116 && badges05["6wa-hud05"].alertAloneMaxY <= 65);
     check("6wa-narrow-207: no 0x16 in tail", found["6wa-narrow-207"].tail.find("82/00: 00 16") == std::string::npos);
     check("6wa-narrow-207: all messages in tail sent to 0102", !found["6wa-narrow-207"].wrongAt);
     check("6wa-narrow-207: no redundant 300ms double show after fallback", went["6wa-narrow-207"].shown == went["6wa"].shown + 1);

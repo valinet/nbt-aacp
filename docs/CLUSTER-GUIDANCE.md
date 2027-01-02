@@ -139,7 +139,7 @@ Seen in the logs and traces of the discussions, simulated on a PC (`test_cluster
   pictures go into `0x05 / 0x06` (default `0.85,86,64` for `207 x 152`; `hud-6wa-05` overrides), lanes go into the dedicated
   `0x07 / 0x08` buffer (`x = 2..205, y = 117..148`; colours `0x08`, `0x05`, `0x07`), `0x09 / 0x0A` stay hidden,
   the distance bar uses `0x0B` (`229` range `0..255` with step `0` before the first `227` update, tail byte `0x00`),
-  and `0x210` texts are sent in UTF-16BE (`0x00`).
+  and `0x210` texts are sent in UTF-16BE (`0x00`); the speed sign and alert sit in the left column (`18,49` and `18,84`, or `18,49` alone).
 - With `cluster-6wa` a cluster is asked for a 6WB's area 0x17 as well, in turns with 0x15, until it answers (every 5 s for two
   minutes, then every 30 s, while a phone is connected): r56jar's F11 refused every area at one start and answered 0x17 at another
   (383). Its answer puts the arrow into 0x05 / 0x06. Not asked again when the function list names a 6WA.
