@@ -220,16 +220,23 @@ static volatile unsigned g_call_gen;      /* +1 at each call's start */
  * the pause within 1.5 s (the key did not pause), media is taken again (the iPhone also sends FLUSH on a pause).
  * After next / previous: no request comes and nothing in the stream marks the new track (car 2026-11-24: timestamps
  * and sequence numbers run on, no marker bit, nothing on the control port); NowPlaying reports it after 0.6 s while the
- * old one still arrives, and 2.5 s cut the new one's start. Stream 102 is buffered audio sent ahead by its
- * audioLatencyMs (1000): the quiet lasts that long, or the milliseconds in /fs/ram3/nbt-cp-skip-ms (100-3000, read at
- * each key: for tuning). A timestamp jump, if one comes, ends it earlier. Ignored packets are counted in the log;
- * timestamp jumps, marker bits and control port packets are logged too. All of this only wireless (--wireless):
- * over the cable the media is LPCM sent as it plays, and pause / next / previous behave as before. */
+ * old one still arrives, and 2.5 s cut the new one's start. The old one goes on for 475-630 ms after the key, the new
+ * one starts after 600-1500 ms (car 2026-12-30: 10 skips filmed, F16, iPhone 17 Pro). The iPhone sends 17 packets
+ * (395 ms) at a time: by the clock a whole lot was ignored or taken, up to 0.4 s of the new song with it. So the place in
+ * the music is counted, packet by packet, from when the first one after the key comes, and the quiet lasts until
+ * SKIP_MS of it, or the milliseconds in /fs/ram3/nbt-cp-skip-ms (100-3000, read at each key: for tuning). 680 was enough
+ * in that F16, but in another car the old one still came through with 800 by the clock, so it stays at 1000. A timestamp
+ * jump, if one comes, ends it earlier. Ignored packets are counted in the log; timestamp jumps, marker bits and control
+ * port packets are logged too. All of this only wireless (--wireless): over the cable the media is LPCM sent as it plays,
+ * and pause / next / previous behave as before. */
 #define SKIP_FILE "/fs/ram3/nbt-cp-skip-ms"
+#define SKIP_MS 1000
+#define SKIP_LATE_MS 120   /* the count may be this far behind the clock (a late lot); further: the iPhone left a gap */
 enum { QUIET_PAUSE = 1, QUIET_SKIP };
 static struct {
     int on, saw_paused;
     long long since;
+    long long place;   /* after next / previous: the latest packet's place in the music, ms after the key */
     unsigned ignored, skip_ms, gen;
 } g_quiet;
 
@@ -283,8 +290,7 @@ void audio_media_skip(void)
         b[n] = 0;
         ms = atoi(b);
     }
-    /* Match iOS's audioLatencyMs (1000 ms) so no tail of the previous track leaks through */
-    g_quiet.skip_ms = ms >= 100 && ms <= 3000 ? (unsigned)ms : 1000;
+    g_quiet.skip_ms = ms >= 100 && ms <= 3000 ? (unsigned)ms : SKIP_MS;
     quiet_start(QUIET_SKIP, "next / previous");
 }
 
@@ -335,13 +341,23 @@ void audio_set_playing(int playing)
     pthread_mutex_unlock(&g_m);
 }
 
-/* with g_m held: whether arriving media is ignored now */
-static int media_quiet(void)
+/* with g_m held: whether the media packet that came now, ms long, is ignored */
+static int media_quiet(unsigned ms)
 {
     if (g_quiet.on == QUIET_PAUSE && !g_quiet.saw_paused && ms_now() - g_quiet.since > 1500)
         quiet_end("no pause reported");
-    else if (g_quiet.on == QUIET_SKIP && ms_now() - g_quiet.since >= (long long)g_quiet.skip_ms)
-        quiet_end("the iPhone's audio lead passed");
+    else if (g_quiet.on == QUIET_SKIP) {
+        const long long came = ms_now() - g_quiet.since;
+        if (!g_quiet.ignored)
+            g_quiet.place = came;
+        else {
+            g_quiet.place += ms;
+            if (g_quiet.place < came - SKIP_LATE_MS)
+                g_quiet.place = came - SKIP_LATE_MS;
+        }
+        if (g_quiet.place >= (long long)g_quiet.skip_ms)
+            quiet_end("the old track's rest passed");
+    }
     if (g_quiet.on)
         ++g_quiet.ignored;
     return g_quiet.on;
@@ -614,7 +630,7 @@ static void process_audio_packet(struct stream* s, short* dec, unsigned char* pc
             if (s->hq.t)
                 hqrs_reset(&s->hq);
         }
-        if (media_quiet())
+        if (media_quiet(frames * 1000u / (unsigned)s->rate))
             frames = 0;   /* sent around and after the pause */
         if (lost && frames && s->last_delta == CONCEAL_N)
             conceal(s, lost);

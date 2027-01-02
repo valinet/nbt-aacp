@@ -157,11 +157,12 @@ same way as the cable's. In the car: music (AAC-LC 44.1 kHz) and the rest play. 
 of media in its queue (the iPhone sends bursts at the start); the rest of the delay before music starts is the
 iPhone's own and the car's output. A pause key while music plays drops the queued music and ignores what still arrives
 until the iPhone plays again (it sends a short burst after it paused), so the music stops when the key is pressed
-(otherwise about 0.5 s later). Next / previous while music plays: the same for 1 s. Stream 102 is buffered audio
-(`audioLatencyMs` 1000, sent that far ahead), nothing in the stream marks the new track (timestamps run on, no marker,
-no request), NowPlaying reports it after about 0.6 s while the old one still arrives, and 2.5 s cut the new one's
-start. For tuning: `echo 900 > /fs/ram3/nbt-cp-skip-ms` (milliseconds, 100-3000, read at each key, gone after a
-reboot).
+(otherwise about 0.5 s later). Next / previous while music plays: the same for 1 s of music. Nothing in stream 102
+marks the new track (timestamps run on, no marker, no request), NowPlaying reports it after about 0.6 s while the old
+one still arrives, and 2.5 s cut the new one's start. The iPhone sends 17 packets (395 ms) at a time, so the 1 s is
+counted packet by packet and not by the clock, which let a whole lot through or none of it. In 10 filmed skips (F16)
+the old one went on for 475-630 ms and 680 was enough, in another car 800 by the clock was not. For tuning:
+`echo 680 > /fs/ram3/nbt-cp-skip-ms` (milliseconds, 100-3000, read at each key, gone after a reboot).
 
 The board must not take the iPhone's Bluetooth audio: `nbt-setup.sh` runs bluetoothd without its A2DP / AVRCP plugins
 and disables PipeWire / WirePlumber (with them, the trusted iPhone sent its sound to the board).

@@ -245,7 +245,8 @@ void audio_media_pause(void);        /* a pause key: queued media dropped, arriv
 void audio_media_resume(void);       /* a play key: media taken again at once */
 void audio_main_audio_active(void);  /* cp_airplay.c: modesChanged gave MainAudio to the iPhone */
 void audio_media_skip(void);         /* next / previous while playing: queued media dropped, arriving media ignored
-                                        for the iPhone's audio lead (1 s, or /fs/ram3/nbt-cp-skip-ms) */
+                                        for the old track's rest (1 s of music, or
+                                        /fs/ram3/nbt-cp-skip-ms) */
 void audio_track_changed(void);      /* cp_iap2.c: NowPlaying reports another track */
 struct decoder;
 struct decoder* decoder_open(int codec, int rate, int channels);

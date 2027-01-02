@@ -6,7 +6,8 @@
  *   ./test_loss        (exit 0 = every check passed)
  *
  * The iPhone here sends a 441 Hz tone, 1024 frames a packet every 23 ms, loses some and answers the requests (or not).
- * The last part: the queue after a pause and after a skip, with packets that come 17 at a time as over Wi-Fi, one lot late.
+ * Then: the queue after a pause and after a skip, with packets that come 17 at a time as over Wi-Fi, one lot late.
+ * The last part: from which place on the music is heard again after next / previous.
  */
 #include "cp_audio.c"
 
@@ -192,6 +193,54 @@ static unsigned dry_after_start(void)
     return q->dry - was;
 }
 
+/* next / previous, then lots of 17 packets, the first one `phase` ms after the key, the second one `late` ms late, packet
+ * `gone` (from 0) lost, 1 s without packets before lot `gap`. A packet's place in the music: when it comes if nothing is
+ * late. How many packets from SKIP_MS on are ignored all the same (-1: one before it is taken) */
+static int cut_too_much(int phase, int late, int gone, int gap)
+{
+    struct stream* s = &g_s[2];
+    static short dec[5760 * 2];
+    unsigned char b[40];
+    const long long key = g_clock;
+    int i, over = 0, place = 0;
+    s->have_last = s->last_delta = 0;
+    audio_media_skip();
+    for (i = 0; i < 17 * 12 && !g_q[Q_MEDIA].count; ++i) {
+        const int pause = i / 17 >= gap ? 1000 : 0;
+        place = phase + i * 10240 / 441 + pause;
+        g_clock = key + phase + i / 17 * 17 * 10240 / 441 + pause + (i / 17 == 1 ? late : 0);
+        if (i == gone)
+            continue;
+        rtp(b, (unsigned)i);
+        process_audio_packet(s, dec, b + 12, 28, (unsigned)i * 1024, (unsigned)i, 0, 96);
+        over += place >= SKIP_MS && !g_q[Q_MEDIA].count;
+    }
+    g_clock = key + 60000;
+    return place < SKIP_MS ? -1 : over;
+}
+
+static void skip_places(void)
+{
+    static const struct { int late, gone, gap; const char* what; } c[] = {
+        {0, -1, 99, "after next / previous: nothing before SKIP_MS is heard, at most two packets (46 ms) after it are ignored"},
+        {100, -1, 99, "... with a lot 100 ms late"},
+        {0, 5, 99, "... with a packet lost"},
+        {0, -1, 1, "... with 1 s without packets between the songs"},
+    };
+    unsigned i;
+    int phase;
+    for (i = 0; i < sizeof(c) / sizeof(c[0]); ++i) {
+        int lo = 9999, hi = -9999;
+        for (phase = 0; phase < 395; ++phase) {
+            const int d = cut_too_much(phase, c[i].late, c[i].gone, c[i].gap);
+            lo = d < lo ? d : lo;
+            hi = d > hi ? d : hi;
+        }
+        printf("      %d to %d packets too many ignored\n", lo, hi);
+        check(lo >= 0 && hi <= 2, c[i].what);
+    }
+}
+
 int main(void)
 {
     const struct queue* q = &g_q[Q_MEDIA];
@@ -246,6 +295,7 @@ int main(void)
     check(!dry_after_start(), "... after the pause key");
     audio_media_skip();
     check(!dry_after_start(), "... after next / previous");
+    skip_places();
     free(g_q[Q_MEDIA].buf);
     printf("%d checks, %s\n", g_checks, g_failed ? "FAILED" : "all passed");
     return g_failed != 0;
