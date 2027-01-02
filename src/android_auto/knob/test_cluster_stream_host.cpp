@@ -227,7 +227,8 @@ void buildScript(bool brief) {
     step(8, "miles after feet", "status=1\ntype=8\ndist_m=3200\ndist_text=2.0\nunit=5\nroad=Main St\n");
     step(8, "yards", "status=1\ntype=7\ndist_m=90\ndist_text=100\nunit=7\nroad=High St\n");
     step(8, "no distance", nav(7, -1));
-    // the phone map's speed sign and alert: only the Waze reader's (src=screen), by decoder.speedlimit's word
+    // the phone map's speed sign and alert: the Waze reader's (src=screen) and Android Auto's (src=android), by
+    // decoder.speedlimit's word
     step(8, "sign 50, word both", nav(8, 250, "src=screen\nlanes=1o,1h\n"), "limit=50\nalert=0\n", "both\n");
     step(8, "sign 50 and alert", nav(8, 240, "src=screen\nlanes=1o,1h\n"), "limit=50\nalert=1\n");
     step(8, "sign 120, far", nav(7, 900, "src=screen\n"), "limit=120\nalert=0\n");
@@ -236,6 +237,8 @@ void buildScript(bool brief) {
     step(8, "sign 30, word hud", nav(34, 140, "src=screen\nexitno=3\n"), "limit=30\nalert=1\n", "hud\n");
     step(8, "sign at the destination", nav(39, 300, "src=screen\nlanes=1h,1o\n"), "limit=70\nalert=0\n", "both\n");
     step(8, "the phone's own guidance: no sign", nav(8, 250), "limit=50\nalert=1\n");
+    // a whole second: the steps after it keep their place in the clock's seconds
+    step(10, "Android Auto's sign 50", nav(8, 245, "src=android\n"), "limit=50\nalert=0\n");
     step(8, "word gone", nav(8, 240, "src=screen\n"), "limit=50\nalert=1\n", "-");
     // a destination reached (BMW's view for kArrivedMs), then the next manoeuvre
     step(8, "destination, 200 m", nav(39, 200), "-");
@@ -490,7 +493,7 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
     if (!f) return;
     char* line = 0; size_t cap = 0;   // a road sign picture's line is some 10 KB
     std::string label;
-    long lines = 0, polys = 0, badPolys = 0, texts = 0, shows = 0, hides = 0, strayPolys = 0, factoryArrows = 0;
+    long lines = 0, polys = 0, badPolys = 0, texts = 0, shows = 0, hides = 0, strayPolys = 0, factoryArrows = 0, android = 0, own = 0;
     bool sawEnd = false;
     // a plain 6WA's near roundabout: BMW's own (its ring's red, fill colour 02) for Waze's picture with the way out,
     // ours (grey arcs, the number in the middle: no red) for one with its exit's number
@@ -507,6 +510,8 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
             ++polys;
             if (d.size() < 6 || d.size() != 6 + 4 * d[5] || (d[4] != 2 && d[4] != 3) || !d[5]) ++badPolys;
             if (label.find("sign") == std::string::npos && label.find("alert") == std::string::npos) ++strayPolys;
+            if (label.find("Android Auto's sign") == 0) ++android;
+            if (label.find("the phone's own guidance") == 0) ++own;
             // the seven points of BMW's own arrow in the cluster of a 6WA with a HUD (F34, factory navigation, discussion 69)
             if (d.size() > 1 && (d[1] == 0x05 || d[1] == 0x06) &&
                 strstr(line, "00 57 00 23 00 72 00 3E 00 63 00 3E 00 63 00 70 00 4B 00 70 00 4B 00 3E 00 3C 00 3E")) ++factoryArrows;
@@ -528,6 +533,9 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
           shows >= 4 && hides >= 3);
     if (shapes) check(who + ": manoeuvres drawn", polys > 100);
     else check(who + ": without the shape files no manoeuvre is drawn", strayPolys == 0);
+    // on type 4 there is no room for it beside the arrow (nbt_cluster's slowSmall)
+    const bool noSign = s.kind == host::kType4 || s.kind == host::kType4Quiet;
+    if (!shapes && area == 0x01) check(who + (noSign ? ": no sign" : ": the sign with Android Auto, none with an iPhone's own guidance"), (noSign ? !android : android > 0) && !own);
     if (shapes && (s.kind == host::kInCluster || s.kind == host::kSizeOnly || s.kind == host::kSizeStays || s.kind == host::kSizeAsked)) check(who + ": BMW's arrow where its own navigation draws it", factoryArrows > 0);
     if (shapes && (!strcmp(s.name, "6wa") || !strcmp(s.name, "6wa-hud05"))) {
         check(who + ": near, a roundabout's picture with the way out is BMW's, for each of the three ways", redPicture.size() == 3);

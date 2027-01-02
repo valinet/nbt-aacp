@@ -213,7 +213,10 @@ half below the turn card; the owner's screenshot, 2026-12-19), and Waze's pulse 
 read of it (so the driver notices the new limit). The sign and the pulse are looked for only in the top half of the
 picture, all its width (Waze's sign: top right on the map, elsewhere on CarPlay's home screen): the whole picture was
 searched, and red with white digits low on the map read as a limit (car log 2026-12-19: 90 read as 50 and 5 right
-after recalculations). Waze's only, never for Apple Maps or Google Maps. In the cluster: on a 6WB in the road sign
+after recalculations). On CarPlay Waze's only, never for Apple Maps or Google Maps. On Android Auto (`src=android`, seen in the HUD of a 2015 F10 with 6WA-full, 2026-12-28)
+the phone does not say which app guides, so the sign is known by its place: a ring in the lower half of the picture, right
+on top of the circle Waze shows the speed in (`sli_on_speed`), so that a second sign on the map, as an alert may show, is
+no limit. Read once a second, without the alert and the pulse. In the cluster: on a 6WB in the road sign
 picture 0x18 / 0x19 after the shield; on a 6WA as filled polygons after the picture in its buffers. In the HUD: on a
 6WB's as filled polygons after the arrow on its plane, the sign left of the arrow's box and the alert under it (x 9..45,
 y 34..98 of 176 x 116); with `hud-6wa-05` at 18,49 and 102,49; on the colour HUD at the bottom left (ring and triangle
