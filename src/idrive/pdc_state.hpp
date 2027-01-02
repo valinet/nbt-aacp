@@ -14,6 +14,7 @@
 #ifndef PDC_STATE_HPP
 #define PDC_STATE_HPP
 
+#include <limits.h>
 #include <string.h>
 #include "oe_probe.hpp"
 
@@ -22,19 +23,33 @@ enum {
     kPdcFocusMinMs = 2000    // our focus this soon after "on" does not end it (the display may still be coming up)
 };
 
-// the first number in a CDS value ('{"gear":2}', '{"PDCStatus":1}'), -1 if there is none
+// the first digit run in a CDS value ('{"gear":2}', '{"PDCStatus":1}'), -1 if there is none. Also -1 (not known) for CDS's
+// answer to a property it cannot give ('{"error":400}', as vehicle.dayNightChangeOver answers on this NBT) and for a
+// negative number, which used to read as its digits ('{"gear":-1}' as 1). nbt_sn_readback.h's car_value() does the same.
 inline int carNumber(const char* text)
 {
     if (!text)
         return -1;
-    while (*text && (*text < '0' || *text > '9'))
-        ++text;
-    if (!*text)
+    /* CDS can return an error object instead of a reading. Allow JSON whitespace. */
+    const char* d = text + strspn(text, " \t\r\n");
+    if (*d == '{') {
+        ++d;
+        d += strspn(d, " \t\r\n");
+        if (!strncmp(d, "\"error\"", 7))
+            return -1;
+    }
+    while (*d && (*d < '0' || *d > '9'))
+        ++d;
+    if (!*d || (d > text && d[-1] == '-'))
         return -1;
-    int n = 0;
-    while (*text >= '0' && *text <= '9' && n < 100000)
-        n = n * 10 + (*text++ - '0');
-    return n;
+    int v = 0;
+    while (*d >= '0' && *d <= '9') {
+        const int digit = *d++ - '0';
+        if (v > (INT_MAX - digit) / 10)
+            return -1;
+        v = v * 10 + digit;
+    }
+    return v;
 }
 
 // iDrive opening one of its camera displays: the picture has to go now, before the camera's picture starts. The park

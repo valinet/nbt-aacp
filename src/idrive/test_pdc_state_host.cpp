@@ -117,9 +117,20 @@ int main()
           "our page back without the focus: asked for after 0.5 s, not when it has it or is not there");
     check(parkReturnWithoutFocus(false, false, 0, true) && !parkReturnWithoutFocus(true, true, 0, true),
           "a car without a camera: asked for at once, not when it has the focus");
+    check(carNumber("{ \"error\" : 400 }") == -1 && carNumber("\r\n{\t\"error\": 2}") == -1,
+          "CDS error with whitespace cannot stand for a reading");
+    check(carNumber("2147483647") == INT_MAX && carNumber("2147483648") == -1 &&
+          carNumber("{\"gear\":99999999999999999999}") == -1, "32-bit integer boundary and overflow");
+    check(carNumber("{\"gear\":15,\"extra\":1}") == 15 && carNumber("0") == 0, "first value and bare zero");
     check(carNumber("{\"gear\":2}") == 2 && carNumber("{\"PDCStatus\":1}") == 1 && carNumber("{\"gear\":15}") == 15,
           "carNumber reads the CDS values");
     check(carNumber("") == -1 && carNumber("{\"error\":}") == -1 && carNumber(0) == -1, "carNumber: no number = -1");
+    check(carNumber("{\"error\":400}") == -1 && carNumber(" {\"error\":404}") == -1,
+          "carNumber: CDS's error answer is not a value (it used to read as 400, a gear or a parking status)");
+    check(carNumber("{\"gear\":-1}") == -1 && carNumber("{\"PDCStatus\":-2}") == -1,
+          "carNumber: a negative number is not known (it used to read as its digits: -1 as 1)");
+    check(carNumber("{\"PDCStatus\":100}\n") == 100 && carNumber("{\"headlights\":0}") == 0,
+          "carNumber: our own side-camera value and a zero still read");
     const int old[3] = {12, 13, 14};
     check(cameraDisplayOpening(10, true, kApps, false) && !cameraDisplayOpening(10, false, kApps, true),
           "the park display (app 10) opening counts wherever it opens, closing not");

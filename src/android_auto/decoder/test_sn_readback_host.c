@@ -302,6 +302,19 @@ static void test_canary(void)
 
 int main(void)
 {
+    check(car_number_text("{ \"error\" : 400 }") == -1 && car_number_text("\r\n{\t\"error\": 2}") == -1,
+          "CDS error with whitespace cannot stand for a reading");
+    check(car_number_text("2147483647") == INT_MAX && car_number_text("2147483648") == -1 &&
+          car_number_text("{\"gear\":99999999999999999999}") == -1, "32-bit integer boundary and overflow");
+    check(car_number_text("{\"gear\":15,\"extra\":1}") == 15 && car_number_text("0") == 0, "first value and bare zero");
+    check(car_number_text("{\"gear\":2}") == 2 && car_number_text("{\"PDCStatus\":1}\n") == 1,
+          "car_number_text reads the CDS values");
+    check(car_number_text("{\"error\":400}") == -1 && car_number_text(" {\"error\":404}") == -1,
+          "car_number_text: CDS's error answer is not a value (atoi read it as 400)");
+    check(car_number_text("{\"gear\":-1}") == -1 && car_number_text("") == -1 && car_number_text("{}") == -1,
+          "car_number_text: negative or no number is not known");
+    check(car_number_text("{\"PDCStatus\":100}\n") == 100, "car_number_text: our own side-camera value still reads");
+
     test_switches();
     test_snapshot_slot();
     test_chroma_and_luma();

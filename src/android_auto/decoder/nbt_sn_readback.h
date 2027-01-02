@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -38,7 +39,35 @@ static inline int sn_readback_on(void) { return access(SN_READBACK_OFF, F_OK) !=
  * type is unspecified in H.264 and unused by RTP (RFC 6184), so no encoder writes it; FFmpeg would skip it. */
 #define SN_MARK "\0\0\0\1\x1f"
 
-/* first number in the file ('{"gear":2}'), -1 if none */
+/* first digit run in the text ('{"gear":2}'), -1 if none; as pdc_state.hpp's carNumber(): also -1 (not known) for CDS's
+ * '{"error":400}' and for a negative number, and no atoi (no overflow on a long run of digits) */
+static inline int car_number_text(const char* text)
+{
+    if (!text)
+        return -1;
+    /* CDS can return an error object instead of a reading. Allow JSON whitespace. */
+    const char* d = text + strspn(text, " \t\r\n");
+    if (*d == '{') {
+        ++d;
+        d += strspn(d, " \t\r\n");
+        if (!strncmp(d, "\"error\"", 7))
+            return -1;
+    }
+    while (*d && (*d < '0' || *d > '9'))
+        ++d;
+    if (!*d || (d > text && d[-1] == '-'))
+        return -1;
+    int v = 0;
+    while (*d >= '0' && *d <= '9') {
+        const int digit = *d++ - '0';
+        if (v > (INT_MAX - digit) / 10)
+            return -1;
+        v = v * 10 + digit;
+    }
+    return v;
+}
+
+/* first number in the file ('{"gear":2}'), -1 if none (car_number_text) */
 static inline int car_value(const char* path)
 {
     char text[64];
@@ -48,10 +77,7 @@ static inline int car_value(const char* path)
     const ssize_t n = read(fd, text, sizeof(text) - 1);
     close(fd);
     text[n > 0 ? n : 0] = 0;
-    const char* d = text;
-    while (*d && (*d < '0' || *d > '9'))
-        ++d;
-    return *d ? atoi(d) : -1;
+    return car_number_text(text);
 }
 
 /* cp_screen: the reverse gear or the parking assistant on, or either not known: no reading while the page is hidden */
