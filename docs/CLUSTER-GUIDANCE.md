@@ -135,8 +135,10 @@ Seen in the logs and traces of the discussions, simulated on a PC (`test_cluster
   6WA-extended's own fields gets the 6WA-full's layout (102, 287): no 6WA-extended refused them in any log.
 - A 6WA-full by its list that reports the 6WA-full's fields (`0x0C`, `0x0D`, `0x10`, `0x13`, `0x11`, `0x04`, or `0x0B`) as missing
   switches to the 6WA-extended's layout until the next restart (584, 585). `cluster-f15-hud` keeps the 6WA-full's layout.
-  On a `C00-C07` cluster in that fallback whose HUD shows the guidance (state word or a `207 x 152` `52/00` `CFF` drawing area),
-  pictures go into `0x05 / 0x06` (default `0.85,86,64` for `207 x 152`; `hud-6wa-05` overrides), the distance bar uses `0x0B`,
+  On a `C00-C07` cluster in that fallback whose HUD shows the guidance (state word, a `207 x 152` `52/00` `CFF` drawing area, or `hud-6wa-05`),
+  pictures go into `0x05 / 0x06` (default `0.85,86,64` for `207 x 152`; `hud-6wa-05` overrides), lanes go into the dedicated
+  `0x07 / 0x08` buffer (`x = 2..205, y = 117..148`; colours `0x08`, `0x05`, `0x07`), `0x09 / 0x0A` stay hidden,
+  the distance bar uses `0x0B` (`229` range `0..255` with step `0` before the first `227` update, tail byte `0x00`),
   and `0x210` texts are sent in UTF-16BE (`0x00`).
 - With `cluster-6wa` a cluster is asked for a 6WB's area 0x17 as well, in turns with 0x15, until it answers (every 5 s for two
   minutes, then every 30 s, while a phone is connected): r56jar's F11 refused every area at one start and answered 0x17 at another

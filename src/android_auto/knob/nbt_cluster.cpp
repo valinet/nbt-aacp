@@ -92,7 +92,7 @@ const ClusterLayout kF15Hud = { 0x01, 0x10, 0x0D, 0x04, 0x05, 0x0C, 0x13, 0x08, 
 // a text line of 18 capitals ("ABCDEFGHIJKLMNOPQR"). Its palette: 0x04 white, 0x0A black, 0x0B red.
 // 0x16: BMW's bar again (owner 2026-12-18) once the strips over the big area turned out to be other areas left on, switched
 // off at each show now; for a day it was drawn by us into the big area instead
-const unsigned k6waWideA = 0x09, k6waWideB = 0x0A, k6waWideBar = 0x16, k6waHudBar = 0x0B, k6waStreet = 0x02;
+const unsigned k6waWideA = 0x09, k6waWideB = 0x0A, k6waWideBar = 0x16, k6waHudBar = 0x0B, k6waHudLaneA = 0x07, k6waStreet = 0x02;
 const int k6waStreetCols = 18;
 const uint8_t k6waWhite = 0x04, k6waBlack = 0x0A, k6waRed = 0x0B;
 volatile bool g_plain6wa = false;  // a 6WA with the plain layout (k6wa): BMW's pictures as made for its wide area 0x09 / 0x0A
@@ -767,18 +767,21 @@ void clearInst(unsigned inst) { std::vector<uint8_t> b; put16(b, inst); send(0x2
 // a 6WB draws a line in its 218 colour, not 21B's (16E6 0x800A8070), so ours get both
 void colour(unsigned inst, uint8_t c) { std::vector<uint8_t> b; put16(b, inst); b.push_back(c); send(0x21B, b); if (!g_6wa) send(0x218, b); gvForget(inst); }
 void lineWidth(unsigned inst, uint8_t w) { std::vector<uint8_t> b; put16(b, inst); b.push_back(w); send(0x219, b); gvForget(inst); }
-void bar(int value, unsigned inst = kBar) {
+void bar(int value, unsigned inst = kBar, uint8_t tail = 2) {
     std::vector<uint8_t> b; put16(b, inst);
     b.push_back(0); b.push_back(0); b.push_back((uint8_t)(value >> 8)); b.push_back((uint8_t)value);   // i32 value
-    b.push_back(2); send(0x227, b);
+    b.push_back(tail); send(0x227, b);
 }
 // the bar's scale (229: type, lowest, highest, step, each number an i32 with one byte after it): BMW's navigation sets
 // 0..255 when it makes its areas. Not in bforecast's X3 (428): there the bar's frame stayed empty. The logs show BMW's first
 // 12 bytes; the last 6 are what st1ng's clusterhud-service sends for a 6WB's bar (an F33). A 6WA's own program takes nothing
-// but the highest from it (read by LeongKY, HUD-Plus). A MINI's bar 0x16 was empty without a 229 too (st1ng's notes)
-void barRange(unsigned inst) {
+// but the highest from it (read by LeongKY, HUD-Plus). A MINI's bar 0x16 was empty without a 229 too (st1ng's notes).
+// zeroStep sends step=0 as captured on the C00-C07 narrow colour HUD's bar 0x0B.
+void barRange(unsigned inst, bool zeroStep = false) {
     static const uint8_t kRange[] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 1, 0 };
-    std::vector<uint8_t> b; put16(b, inst); b.insert(b.end(), kRange, kRange + sizeof(kRange)); send(0x229, b);
+    static const uint8_t kRangeZero[] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0 };
+    const uint8_t* r = zeroStep ? kRangeZero : kRange;
+    std::vector<uint8_t> b; put16(b, inst); b.insert(b.end(), r, r + sizeof(kRange)); send(0x229, b);
 }
 void text(unsigned inst, const std::string& iso) {
     std::vector<uint8_t> b; put16(b, inst); b.push_back(1);          // 01: the 6WB shows Latin-1 (car 2026-12-13: š, Ž wrong; cluster_text.hpp)
@@ -823,6 +826,7 @@ void distText(unsigned inst, const std::string& s, const std::string& was, bool 
 void clear6wa(const ClusterLayout& layout) {
     clearInst(layout.drawA); clearInst(layout.drawB);
     if (g_wide6wa) { clearInst(k6waWideA); clearInst(k6waWideB); }
+    if (g_narrowHud) { clearInst(k6waHudLaneA); clearInst(k6waHudLaneA + 1); }
     if (layout.dec) { clearInst(layout.dec); clearInst(layout.dec + 1); clearInst(layout.lane); clearInst(layout.lane + 1); }
 }
 // BMW's bar 0x16: a plain 6WA's, at the HUD's size too (Deadlesszombie's F82 showed it in the
@@ -843,6 +847,7 @@ void hide6wa(const ClusterLayout& layout) {
     visible(layout.dist, false); visible(layout.unit, false);
     if (!layout.street) { text(k6waStreet, ""); visible(k6waStreet, false); }   // a plain 6WA's street line
     if (g_wide6wa) { visible(k6waWideA, false); visible(k6waWideB, false); }
+    if (g_narrowHud) { visible(k6waHudLaneA, false); visible(k6waHudLaneA + 1, false); }
     if (plain6waBar()) visible(plain6waBarInst(), false);
     clear6wa(layout);
 }
@@ -1117,6 +1122,63 @@ gv::Items gvLaneItems(const gv::Display& d, const std::vector<Lane>& lanes) {   
         v[i].size = (int)floor(v[i].size * f + 0.5);
     }
     return v;
+}
+// C00-C07 narrow colour HUD's dedicated 0x07 / 0x08 lane strip (x=2..205, y=117..148):
+// 3D perspective trapezoid background (0x08), solid 6 px outer edges and 2 px dividers (0x05),
+// two dashed cutout bars across inner dividers (0x08), and recommended lane arrows (0x07).
+Pt laneClampPt(double x, double y) {
+    int ix = (int)floor(x + 0.5), iy = (int)floor(y + 0.5);
+    if (ix < 2) ix = 2; else if (ix > 205) ix = 205;
+    if (iy < 117) iy = 117; else if (iy > 148) iy = 148;
+    Pt p; p.x = ix; p.y = iy; return p;
+}
+gv::Item laneQuad(uint32_t rgba, double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3) {
+    gv::Item it; it.kind = gv::kFill; it.rgba = rgba; it.colour = gv::fillIndex(rgba); it.line = 0; it.size = 0;
+    it.p.push_back(laneClampPt(x0, y0)); it.p.push_back(laneClampPt(x1, y1));
+    it.p.push_back(laneClampPt(x2, y2)); it.p.push_back(laneClampPt(x3, y3));
+    return it;
+}
+double laneLerpX(double xTop, double xBot, double y) { return xTop + (xBot - xTop) * (y - 117.0) / 31.0; }
+gv::Items narrowHudLanes(const std::vector<Lane>& lanes) {
+    gv::Items out;
+    if (lanes.empty()) return out;
+    size_t at = 0, n = lanes.size();
+    if (n > 8) {
+        size_t first = 0;
+        for (size_t i = 0; i < n; ++i) if (lanes[i].take) { first = i; break; }
+        at = first + 8 > n ? n - 8 : first;
+        n = 8;
+    }
+    const uint32_t kBg = 0x444444FFu, kLine = 0xB5B5B5FFu, kRec = 0xB7B7B7FFu;   // fillIndex: 0x08, 0x05, 0x07
+    const double cx = 103.5, yTop = 117.0, yBot = 148.0, topScale = 0.78;
+    const double wb = n <= 5 ? 38.0 : 192.0 / (double)n, wt = wb * topScale;
+    const double edgeB = 6.0, edgeT = edgeB * topScale;
+    const double roadBL = cx - (double)n * wb * 0.5, roadBR = cx + (double)n * wb * 0.5;
+    const double roadTL = cx - (double)n * wt * 0.5, roadTR = cx + (double)n * wt * 0.5;
+    const double outBL = ceil(roadBL - edgeB), outBR = floor(roadBR + edgeB);
+    const double outTL = roadTL - edgeT, outTR = roadTR + edgeT;
+    out.push_back(laneQuad(kBg, outBL, yBot, outTL, yTop, outTR, yTop, outBR, yBot));
+    out.push_back(laneQuad(kLine, outBL, yBot, outTL, yTop, roadTL, yTop, roadBL, yBot));
+    out.push_back(laneQuad(kLine, roadBR, yBot, roadTR, yTop, outTR, yTop, outBR, yBot));
+    for (size_t i = 1; i < n; ++i) {
+        const double xB = roadBL + (double)i * wb, xT = roadTL + (double)i * wt;
+        out.push_back(laneQuad(kLine, xB - 1.0, yBot, xT - topScale, yTop, xT + topScale, yTop, xB + 1.0, yBot));
+    }
+    if (n > 1) {
+        out.push_back(laneQuad(kBg, laneLerpX(roadTL, roadBL, 140.0), 140.0, laneLerpX(roadTL, roadBL, 137.0), 137.0,
+                               laneLerpX(roadTR, roadBR, 137.0), 137.0, laneLerpX(roadTR, roadBR, 140.0), 140.0));
+        out.push_back(laneQuad(kBg, laneLerpX(roadTL, roadBL, 128.0), 128.0, laneLerpX(roadTL, roadBL, 125.0), 125.0,
+                               laneLerpX(roadTR, roadBR, 125.0), 125.0, laneLerpX(roadTR, roadBR, 128.0), 128.0));
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (!lanes[at + i].take) continue;
+        const double cB = laneLerpX(roadTL + ((double)i + 0.5) * wt, roadBL + ((double)i + 0.5) * wb, 145.0);
+        const double cT = laneLerpX(roadTL + ((double)i + 0.5) * wt, roadBL + ((double)i + 0.5) * wb, 128.0);
+        gv::Item tri; tri.kind = gv::kFill; tri.rgba = kRec; tri.colour = gv::fillIndex(kRec); tri.line = 0; tri.size = 0;
+        tri.p.push_back(laneClampPt(cB - 5.0, 145.0)); tri.p.push_back(laneClampPt(cT, 128.0)); tri.p.push_back(laneClampPt(cB + 5.0, 145.0));
+        out.push_back(tri);
+    }
+    return out;
 }
 // shown again after each draw, as gvSymbol: hidden by something else, the row stayed away for the whole drive (buzzer, discussion 369)
 void gvLanes(const gv::Display& d, const std::vector<Lane>& lanes) { gvDraw(kLanes, gvLaneItems(d, lanes)); visible(kLanes, true); }
@@ -2576,11 +2638,16 @@ int main(int argc, char** argv) {
                         if (a == k6waWideA || a == k6waWideB) continue;
                         visible(a, false);
                     }
-                else if (g_narrowHud)
+                else if (g_narrowHud) {
                     visible(k6waHudBar, false);   // clear any stale bar before ph >= 3 shows it again
+                    visible(k6waWideA, false); visible(k6waWideB, false);   // hide any stale roundabout DecreasingArrow overlay
+                    clearInst(k6waHudLaneA); clearInst(k6waHudLaneA + 1);
+                    pairShown(k6waHudLaneA, k6waHudLaneA, false);
+                }
                 if (!layout.street) { text(k6waStreet, ""); visible(k6waStreet, true); }
                 shown6waStreet = "\x01";
-                cur6waBuf = g_wide6wa ? k6waWideB : layout.drawB; curLane = layout.lane + 1;
+                cur6waBuf = g_wide6wa ? k6waWideB : layout.drawB;
+                curLane = g_narrowHud ? k6waHudLaneA + 1 : layout.lane + 1;
             } else {
                 visible(kOther, false); clearInst(kDraw);
                 visible(kLanesAlt, false); clearInst(kLanes);
@@ -2721,17 +2788,21 @@ int main(int argc, char** argv) {
                                                 (ringNumber || ((kind == gv::kFar || kind == gv::kLg) &&
                                                                 gv::exitNumberAt(numberOn, kind == gv::kFar, at)));
                         const size_t laneFrom = v.size();   // the lane row is not moved by cluster-6wa-tune
-                        if (g_plain6wa && !lanes.empty()) {   // BMW's lane row in its strip, with the picture (one gvDraw:
+                        if (g_plain6wa && !g_narrowHud && !lanes.empty()) {   // BMW's lane row in its strip, with the picture (one gvDraw:
                             const gv::Items l = gvLaneItems(g_gv[0], lanes);   // a 6WA's items count from 0 in it)
                             v.insert(v.end(), l.begin(), l.end());
                         }
                         g_xf = g_hud05;   // hud-6wa-05: the same picture at the HUD's size
                         g_lower = slowSmall && kind == gv::kFar && !flag ? kSlowLower : 0;
                         gvDraw(nextBuf, v, laneFrom);
-                        // the colour layout: the lane row in its own pair
-                        if (layout.lane) {
-                            const gv::Items row = gvLaneItems(g_gv[0], lanes);
-                            gvPair(layout.lane, curLane, row); pairShown(layout.lane, curLane, !row.empty());
+                        // the colour layout and C00-C07 narrow HUD: the lane row in its own pair (unscaled)
+                        if (layout.lane || (g_narrowHud && laneText != drawnLanes && !(drawnLanes == "\x01" && lanes.empty()))) {
+                            const bool savedXf = g_xf, savedTune = g_tuneXf; const int savedLower = g_lower;
+                            g_xf = false; g_tuneXf = false; g_lower = 0;
+                            const gv::Items row = g_narrowHud ? narrowHudLanes(lanes) : gvLaneItems(g_gv[0], lanes);
+                            const unsigned laneA = g_narrowHud ? k6waHudLaneA : layout.lane;
+                            gvPair(laneA, curLane, row); pairShown(laneA, curLane, !row.empty());
+                            g_xf = savedXf; g_tuneXf = savedTune; g_lower = savedLower;
                         }
                         // where the frame lies, to see whether it meets our sign or the lane row: logged when it changes
                         int bx0 = 9999, by0 = 9999, bx1 = -9999, by1 = -9999;
@@ -2797,9 +2868,10 @@ int main(int argc, char** argv) {
                 if (plain6waBar()) {   // BMW's bar 0x16 (0x0B on a C00-C07 narrow HUD) as on the 6WB: from its MAIN point (gvBar), hidden before it and at a destination
                     const unsigned bi = plain6waBarInst();
                     if (ph >= 3 && btype != 3) {
-                        const int v = gvBar(n.dist);
-                        if (g_slowOnly && !barRanged) { barRange(bi); barRanged = true; }   // once each time we show up
-                        if (v != lastBar) { bar(v, bi); lastBar = v; }
+                        int v = gvBar(n.dist);
+                        if (g_narrowHud) { if (v < 0) v = 0; if (v > 255) v = 255; }
+                        if ((g_slowOnly || g_narrowHud) && !barRanged) { barRange(bi, g_narrowHud); barRanged = true; }   // once each time we show up
+                        if (v != lastBar) { bar(v, bi, g_narrowHud ? 0 : 2); lastBar = v; }
                         if (!barShown) { visible(bi, true); barShown = true; }
                     } else if (barShown) { visible(bi, false); barShown = false; lastBar = -1; }
                 }

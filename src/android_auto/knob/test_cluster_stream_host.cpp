@@ -551,7 +551,9 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
         if (fkt == 0x21D) {
             ++polys;
             if (d.size() < 6 || d.size() != 6 + 4 * d[5] || (d[4] != 2 && d[4] != 3) || !d[5]) ++badPolys;
-            if (label.find("sign") == std::string::npos && label.find("alert") == std::string::npos) ++strayPolys;
+            const bool narrowLane = (s.kind == host::kNarrow || s.kind == host::kNarrowHud || s.kind == host::kNarrowColourHud) &&
+                                    d.size() > 1 && d[0] == 0 && (d[1] == 0x07 || d[1] == 0x08);
+            if (!narrowLane && label.find("sign") == std::string::npos && label.find("alert") == std::string::npos) ++strayPolys;
             // the seven points of BMW's own arrow in the cluster of a 6WA with a HUD (F34, factory navigation, discussion 69)
             if (d.size() > 1 && (d[1] == 0x05 || d[1] == 0x06) &&
                 strstr(line, "00 57 00 23 00 72 00 3E 00 63 00 3E 00 63 00 70 00 4B 00 70 00 4B 00 3E 00 3C 00 3E")) ++factoryArrows;
@@ -623,9 +625,9 @@ static Area15 area15(const std::string& path) {
 // layout's 0x04 / 0x05; B a 6WB's area shown; how often "guidance active" (52/00 fkt 276) went out; and BMW's bar 0x16
 // sent while the arrows went into the wide pair, and into the small one
 // shown: how often the guidance area was shown (everything drawn again)
-struct Pairs { std::string order; int active, asked01, barWide, barSmall, barHud, barHudHide, barHudHideAfter, barColour, over, overBmw, shown, hide16, hide09, hide0A; };
+struct Pairs { std::string order; int active, asked01, barWide, barSmall, barHud, barHudTailNonZero, barHudHide, barHudHideAfter, barColour, over, overBmw, shown, hide16, hide09, hide0A; };
 static Pairs pairs(const std::string& path) {
-    Pairs r; r.active = r.asked01 = r.barWide = r.barSmall = r.barHud = r.barHudHide = r.barHudHideAfter = r.barColour = r.over = r.overBmw = r.shown = r.hide16 = r.hide09 = r.hide0A = 0;
+    Pairs r; r.active = r.asked01 = r.barWide = r.barSmall = r.barHud = r.barHudTailNonZero = r.barHudHide = r.barHudHideAfter = r.barColour = r.over = r.overBmw = r.shown = r.hide16 = r.hide09 = r.hide0A = 0;
     bool bmw = false, barHudSeen = false;
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return r;
@@ -641,7 +643,10 @@ static Pairs pairs(const std::string& path) {
         if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 16 00")) ++r.hide16;
         if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 09 00")) ++r.hide09;
         if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 0A 00")) ++r.hide0A;
-        if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 0B ")) { ++r.barHud; barHudSeen = true; }
+        if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 0B ")) {
+            ++r.barHud; barHudSeen = true;
+            if (!strstr(line, " 00\n")) ++r.barHudTailNonZero;
+        }
         if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 13 ")) ++r.barColour;
         if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 16 ") && !r.order.empty())
             ++(r.order[r.order.size() - 1] == 's' ? r.barSmall : r.barWide);
@@ -773,6 +778,66 @@ static bool bar0BHiddenAfterValue(const std::string& s) {
     const size_t hide = s.find("82/00: 00 0B 00\n", val);
     return hide != std::string::npos;
 }
+struct Lane07 { int polys, swaps, badBounds, c08, c05, c07, hideBothAfterDraw, showsOn, dupFrames, consecEmptySwaps; bool clearedBeforeDraw, endedHidden; };
+static Lane07 lane07(const std::string& path) {
+    Lane07 r; r.polys = r.swaps = r.badBounds = r.c08 = r.c05 = r.c07 = r.hideBothAfterDraw = r.showsOn = r.dupFrames = r.consecEmptySwaps = 0;
+    r.clearedBeforeDraw = false; r.endedHidden = false;
+    bool drawn = false, vis07 = false, vis08 = false, cleared07 = false, cleared08 = false, lastSwapEmpty = false;
+    std::string curFrame, lastFrame;
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return r;
+    char* line = 0; size_t cap = 0;
+    while (getline(&line, &cap, f) > 0) {
+        const char* p = strstr(line, "82/00: 00 0");
+        if (!p || (p[11] != '7' && p[11] != '8')) continue;
+        if (!drawn && !strncmp(line, "220 ", 4)) {
+            if (strstr(p, "00 07\n")) cleared07 = true;
+            else if (strstr(p, "00 08\n")) cleared08 = true;
+        }
+        if (!strncmp(line, "21B ", 4)) {
+            if (strstr(p, " 08\n")) ++r.c08;
+            else if (strstr(p, " 05\n")) ++r.c05;
+            else if (strstr(p, " 07\n")) ++r.c07;
+        }
+        if (!strncmp(line, "21D ", 4)) {
+            if (!drawn) { drawn = true; r.clearedBeforeDraw = cleared07 && cleared08; }
+            ++r.polys;
+            curFrame += p + 13;
+            std::vector<int> d;
+            for (char* q = (char*)p + 7; *q; ) { char* e; const unsigned long v = strtoul(q, &e, 16); if (e == q) break; d.push_back((int)v); q = e; }
+            for (size_t i = 6; i + 3 < d.size(); i += 4) {
+                const int x = (int)(short)(d[i] << 8 | d[i + 1]);
+                const int y = (int)(short)(d[i + 2] << 8 | d[i + 3]);
+                if (x < 2 || x > 205 || y < 117 || y > 148) ++r.badBounds;
+            }
+        }
+        if (!strncmp(line, "20E ", 4) && (strstr(p, "00 07 00 08") || strstr(p, "00 08 00 07"))) {
+            ++r.swaps;
+            if (curFrame.empty()) {
+                if (lastSwapEmpty) ++r.consecEmptySwaps;
+                lastSwapEmpty = true;
+                lastFrame.clear();
+            } else {
+                if (!lastFrame.empty() && curFrame == lastFrame) ++r.dupFrames;
+                lastFrame = curFrame;
+                curFrame.clear();
+                lastSwapEmpty = false;
+            }
+        }
+        if (!strncmp(line, "204 ", 4)) {
+            const bool was07 = vis07, was08 = vis08;
+            if (strstr(p, "00 07 01")) { vis07 = true; ++r.showsOn; }
+            else if (strstr(p, "00 07 00")) vis07 = false;
+            else if (strstr(p, "00 08 01")) { vis08 = true; ++r.showsOn; }
+            else if (strstr(p, "00 08 00")) vis08 = false;
+            if (drawn && (was07 || was08) && !vis07 && !vis08) ++r.hideBothAfterDraw;
+        }
+    }
+    r.endedHidden = !vis07 && !vis08;
+    free(line);
+    fclose(f);
+    return r;
+}
 static std::string asFast(std::string s) {
     for (size_t at = 0; (at = s.find(" tx4 ", at)) != std::string::npos; ++at) s[at + 3] = '0';
     return s;
@@ -823,6 +888,24 @@ static Range range16(const std::string& path) {
     fclose(f);
     return r;
 }
+static Range range0B(const std::string& path) {
+    Range r; r.sent = r.other = r.valuesBefore = r.shows = 0;
+    bool have = false;
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return r;
+    char* line = 0; size_t cap = 0;
+    while (getline(&line, &cap, f) > 0) {
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 01 01")) { have = false; ++r.shows; }
+        if (!strncmp(line, "229 ", 4)) {
+            have = true; ++r.sent;
+            if (!strstr(line, "82/00: 00 0B 01 00 00 00 00 00 00 00 00 FF 00 00 00 00 00 00")) ++r.other;
+        }
+        if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 0B ") && !have) ++r.valuesBefore;
+    }
+    free(line);
+    fclose(f);
+    return r;
+}
 // a stream without the pictures and BMW's bar 0x16
 static std::string noPictures(const std::string& s) {
     std::string o;
@@ -852,7 +935,8 @@ int main(int argc, char** argv) {
     std::map<std::string, Area15> found;
     std::map<std::string, Pairs> went;
     std::map<std::string, Type4> slow;
-    std::map<std::string, Range> scale;
+    std::map<std::string, Range> scale, scale0B;
+    std::map<std::string, Lane07> lanes07;
     std::map<std::string, Small> pictures;
     std::map<std::string, std::string> hudXf;
     for (size_t i = 0; i < host::kSetupCount; ++i)
@@ -879,7 +963,7 @@ int main(int argc, char** argv) {
                 check(n + ": filled shapes only, no lines", r.fills > 0 && !r.lines);
                 if (r.ownPair || r.lines || r.firstBar) printf("     %d pictures, own pair %d, bar off %d on %d, lines %d, fills %d\n", r.pictures, r.ownPair, r.barOff, r.barOn, r.lines, r.fills);
             }
-            if (!with) { found[host::kSetups[i].name] = area15(out); went[host::kSetups[i].name] = pairs(out); slow[host::kSetups[i].name] = type4(out); scale[host::kSetups[i].name] = range16(out); hudXf[host::kSetups[i].name] = hudXfOf(out); }
+            if (!with) { found[host::kSetups[i].name] = area15(out); went[host::kSetups[i].name] = pairs(out); slow[host::kSetups[i].name] = type4(out); scale[host::kSetups[i].name] = range16(out); scale0B[host::kSetups[i].name] = range0B(out); lanes07[host::kSetups[i].name] = lane07(out); hudXf[host::kSetups[i].name] = hudXfOf(out); }
             if (with || !have) pictures[host::kSetups[i].name] = smallPair(out);
             unlink(out);
         }
@@ -975,7 +1059,12 @@ int main(int argc, char** argv) {
         check(n + ": no Latin-1 text", !latin1Texts(found[n].tail) && latin1Texts(found["6wb-forced6wa"].tail) > 5);
     }
     int others = 0;
-    for (std::map<std::string, Range>::const_iterator i = scale.begin(); i != scale.end(); ++i) if (i->first.compare(0, 5, "type4")) others += i->second.sent;
+    for (std::map<std::string, Range>::const_iterator i = scale.begin(); i != scale.end(); ++i) {
+        const std::string& n = i->first;
+        const bool isNarrowHud = n == "6wa-narrow-hud" || n == "6wa-narrow-207" || n == "6wa-narrow-207-hud05" ||
+                                 n == "6wa-narrow-207-late" || n == "6wa-narrow-207-off" || n == "6wa-narrow-hud05";
+        if (n.compare(0, 5, "type4") && !isNarrowHud) others += i->second.sent;
+    }
     check("no other cluster gets the bar's scale from us", !others);
     check("the others stay on type 0", slow["6wa"].slow == 0 || slow["6wa"].fastAfter > 100);
     static const char* const kAt[] = { "at0102", "at0102-routed", "at0102-6wa", "at0102-f15" };
@@ -989,19 +1078,27 @@ int main(int argc, char** argv) {
     check("the colour layout's list, its fields refused: then the same stream as a plain 6WA's", !found["6wa-narrow"].tail.empty() &&
           found["6wa-narrow"].tail == found["6wa"].tail && found["6wa-narrow-forced"].tail == found["6wa"].tail);
     check("... the layout forced: it stays", !found["6wa-narrow-f15"].plainDist);
-    // narrow HUD (6wa-narrow-hud, 6wa-narrow-207, 6wa-narrow-207-hud05, 6wa-narrow-207-late, 6wa-narrow-hud05): bar 0x0B, no 0x13/229, UTF-16BE texts
+    // narrow HUD (6wa-narrow-hud, 6wa-narrow-207, 6wa-narrow-207-hud05, 6wa-narrow-207-late, 6wa-narrow-hud05):
+    // bar 0x0B (229 step=0 before first 227, tail=00), no 0x13, UTF-16BE texts, dedicated 0x07/0x08 lanes
     static const char* const kNarrowHudNames[] = { "6wa-narrow-hud", "6wa-narrow-207", "6wa-narrow-207-hud05", "6wa-narrow-207-late", "6wa-narrow-hud05" };
     for (size_t i = 0; i < 5; ++i) {
         const std::string n = kNarrowHudNames[i];
         const Pairs& p = went[n];
+        const Range& rb = scale0B[n];
         const std::string& tail = found[n].tail;
         const bool late = n == "6wa-narrow-207-late";
-        check(n + (late ? ": switches from 0x16 to 0x0B (hidden after value), never 0x13, no 229"
-                        : ": bar on 0x0B (hidden after value), never 0x16 or 0x13, no 229"),
-              p.barHud > 0 && p.barHudHideAfter > 0 && bar0BHiddenAfterValue(tail) &&
-              (late ? p.barWide > 0 && !p.barSmall : !p.barWide && !p.barSmall) && !p.barColour && !scale[n].sent);
+        check(n + (late ? ": switches from 0x16 to 0x0B (tail 00, hidden after value), never 0x13"
+                        : ": bar on 0x0B (tail 00, hidden after value), never 0x16 or 0x13"),
+              p.barHud > 0 && !p.barHudTailNonZero && p.barHudHideAfter > 0 && bar0BHiddenAfterValue(tail) &&
+              (late ? p.barWide > 0 && !p.barSmall : !p.barWide && !p.barSmall) && !p.barColour);
+        check(n + ": 229 on 0x0B (step 0) before first 227, at most once per show",
+              rb.sent > 0 && !rb.other && !rb.valuesBefore && rb.sent <= rb.shows);
         check(n + ": all 210 texts in UTF-16BE, no Latin-1, no 0x0C/0x10",
               !tail.empty() && !latin1Texts(tail) && utf16Texts(tail) > 5 && !instTexts(tail, "0C") && !instTexts(tail, "10"));
+        const Lane07& l = lanes07[n];
+        check(n + ": lanes drawn in 0x07/0x08 (cleared first, 08/05/07, x 2..205 y 117..148, hidden cleanly, no redundant redraws)",
+              l.polys > 0 && l.swaps > 0 && l.clearedBeforeDraw && !l.badBounds && l.c08 > 0 && l.c05 > 0 && l.c07 > 0 &&
+              l.showsOn > 0 && l.hideBothAfterDraw > 0 && l.endedHidden && !l.dupFrames && !l.consecEmptySwaps);
     }
     check("6wa-narrow-207: no 0x16 in tail", found["6wa-narrow-207"].tail.find("82/00: 00 16") == std::string::npos);
     check("6wa-narrow-207: all messages in tail sent to 0102", !found["6wa-narrow-207"].wrongAt);
@@ -1012,8 +1109,13 @@ int main(int argc, char** argv) {
           went["6wa-narrow-207-late"].hide09 > 0 && went["6wa-narrow-207-late"].hide0A > 0);
     check("6wa-narrow-207-late: switches to 0.85, 86, 64 on late 207 x 152", hudXf["6wa-narrow-207-late"] == "1 0.85 86.0 64.0" &&
           found["6wa-narrow-207-late"].tail == found["6wa-narrow-207"].tail);
-    check("6wa-narrow-207-off: switches back to 0x09/0x0A and 0x16, hides 0x0B",
-          went["6wa-narrow-207-off"].barHud > 0 && went["6wa-narrow-207-off"].barHudHideAfter > 0 &&
+    check("6wa-narrow-207-off: switches back to 0x09/0x0A and 0x16, hides 0x0B and 0x07/0x08",
+          went["6wa-narrow-207-off"].barHud > 0 && !went["6wa-narrow-207-off"].barHudTailNonZero &&
+          went["6wa-narrow-207-off"].barHudHideAfter > 0 && scale0B["6wa-narrow-207-off"].sent > 0 &&
+          !scale0B["6wa-narrow-207-off"].other && !scale0B["6wa-narrow-207-off"].valuesBefore &&
+          lanes07["6wa-narrow-207-off"].polys > 0 && lanes07["6wa-narrow-207-off"].clearedBeforeDraw &&
+          lanes07["6wa-narrow-207-off"].hideBothAfterDraw > 0 && lanes07["6wa-narrow-207-off"].endedHidden &&
+          !lanes07["6wa-narrow-207-off"].dupFrames && !lanes07["6wa-narrow-207-off"].consecEmptySwaps &&
           went["6wa-narrow-207-off"].barWide > 0 && !went["6wa-narrow-207-off"].barColour &&
           hudXf["6wa-narrow-207-off"] == "0 0.66 58.0 45.0" &&
           !found["6wa-narrow-207-off"].tail.empty() && found["6wa-narrow-207-off"].tail == found["6wa"].tail);
