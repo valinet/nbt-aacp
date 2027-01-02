@@ -246,12 +246,12 @@ void buildScript(bool brief) {
     step(8, "next manoeuvre", nav(7, 400));
     // day / night, no guidance, a stale file, the iDrive navigation drawing
     { step(8, "lights on", nav(7, 390)); g_script.back().keepNav = true; g_script.back().lights = true; }
-    // the car's own day / night: everything drawn again at each change
-    static const char* const kSignal[] = { "2\n", "1\n", "1\n" };
-    for (int i = 0; i < 3; ++i) {
-        step(14, "the car's day / night signal", nav(7, 390));
+    // the car's own day / night: everything drawn again 2 s after each change (the first step: the lights' own is over)
+    static const char* const kSignal[] = { "", "2\n", "1\n", "1\n" };
+    for (int i = 0; i < 4; ++i) {
+        step(34, "the car's day / night signal", nav(7, 390));
         g_script.back().keepNav = true;
-        if (strcmp(g_setup->name, "6wb-nosignal")) g_script.back().signal = kSignal[i];
+        if (*kSignal[i] && strcmp(g_setup->name, "6wb-nosignal")) g_script.back().signal = kSignal[i];
     }
     step(12, "guidance ended (status 0)", "status=0\ntype=0\n");
     step(8, "guidance again", nav(34, 150, "angle=90\nhas_angle=1\nexitno=1\n"));

@@ -233,7 +233,8 @@ static Child spawn(char* const args[], const char* input, const char* log)
         dup2(fd, 0);
         if (fd > 2)
             close(fd);
-        fd = open(log ? log : "/dev/null", O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
+        /* nbt_btlink's goes on in the same file: how the last one ended decides if the next can register (348) */
+        fd = open(log ? log : "/dev/null", O_WRONLY | O_CREAT | O_APPEND | (log && strstr(log, "btlink.log") ? 0 : O_TRUNC), 0600);
         if (fd < 0)
             _exit(126);
         if (log && write(fd, head, strlen(head)) < 0) {
@@ -376,6 +377,30 @@ static long long g_stick_since;
 /* No phone of the car's is ticked for wireless (Settings > Connections > Wireless, bt/<addr>.on; owner 2026-12-21, in
  * place of wifi.off and wifi-onboard.on): no stick, no own module, at once (the bridge board is not meant) */
 static int wireless_off(void) { return !nbt_bt_any(NBT_BT_DIR); }
+/* The car was switched off: neither ignition nor radio (CDS driving.keyPosition, the plugin's file) for 4 s. START pressed
+ * twice is off for 0.5 to 3.6 s in the logs. Only once the key was on: unlocking the car connects the phone before START.
+ * Asleep it says 3 for all three: still off. BMW drops the phone's Bluetooth at the switch-off and mutes our source;
+ * wireless went on till the head unit slept (discussion 453). */
+#define KEY_FILE "/fs/ram3/nbt-aa-keyposition"
+#define KEY_OFF_MS 4000
+static int car_off(void)
+{
+    static int was_on;
+    static long long since;   /* 0 = not off */
+    char t[128] = "";
+    FILE* f = fopen(KEY_FILE, "r");
+    if (f) {
+        if (!fgets(t, sizeof(t), f))
+            t[0] = 0;
+        fclose(f);
+    }
+    if (strstr(t, "\"running\":1") || strstr(t, "\"accessory\":1")) {
+        was_on = 1;
+        since = 0;
+    } else if (was_on && !since && strstr(t, "\"accessory\":0"))
+        since = ms();
+    return since && ms() - since >= KEY_OFF_MS;
+}
 /* The head unit's own Wi-Fi module (2026-12-17, nbt_wifi --onboard): the access point when nothing usable is plugged in, i.e.
  * no phone of ours, no board, no stick (it needs the car's Wi-Fi antenna: with it a phone saw -43 dBm, without it -80 to
  * -87 at the head unit on one car and no phone ever joined on another; a phone ticked for wireless is the driver's say) */
@@ -1474,6 +1499,8 @@ static void local_wifi_down(Child* wifi, Child* gate, const char* why)
     if (!alive(wifi) && !alive(gate) && !was_active)
         return;
     printf("[native] local wireless: stopping nbt_wifi and nbt_iapgate (%s)\n", why);
+    if (car_off())   /* the next session is the first after a start again (nbt_knob, "Open when connected") */
+        unlink("/fs/ram3/nbt-aa-fav-done");
     btlink_passive();   /* the gate last, it keeps BMW's iPod driver out until then */
     end_within(wifi, WIFI_GRACE);
     end(gate);
@@ -1522,7 +1549,8 @@ static long long onboard_wait(void)
 }
 
 /* after find_phone: 1 = there is an access point for the local wireless mode, g_onboard says which: the stick when one is
- * plugged in, else the head unit's own module, and only while a phone is ticked for wireless (wireless_off). The own
+ * plugged in, else the head unit's own module, and only while a phone is ticked for wireless (wireless_off) and the car
+ * is not switched off (car_off; nbt_btlink runs on, passive: the phone looks for it as soon as it is back). The own
  * module only when nothing of ours has been plugged in for 10 s (a phone is away for a moment after our USB reset); at
  * the start, as long as nothing was on USB yet, at once (WIFI_ONBOARD_WAIT: later). A phone the car has (not ticked for
  * USB) is not plugged in for this: its cable only charges it, wireless starts all the same (owner 2026-12-21). */
@@ -1530,17 +1558,18 @@ static int local_source(int type)
 {
     static long long quiet;
     static int seen;   /* something was on USB: always 10 s from then on (it may only be away for a moment) */
+    const int off = wireless_off() || car_off();
     if (type || g_phone_present || g_stick_present) {
         quiet = 0;
         seen = 1;
-        if (type || !g_stick_present || wireless_off())
+        if (type || !g_stick_present || off)
             return 0;
         g_onboard = 0;
         return 1;
     }
     if (!quiet)
         quiet = ms();
-    if (wireless_off() || ms() - quiet < (seen ? 10000 : onboard_wait()) || !onboard_there())
+    if (off || ms() - quiet < (seen ? 10000 : onboard_wait()) || !onboard_there())
         return 0;
     g_onboard = 1;
     return 1;
@@ -2095,6 +2124,7 @@ int main(int argc, char** argv)
                                wireless_off()         ? "no phone is ticked for wireless any more"
                                : t2 || g_phone_present ? "a phone or the bridge board was plugged in"
                                : g_onboard != onboard ? "a Wi-Fi stick was plugged in"
+                               : car_off()            ? "the car was switched off"
                                : onboard              ? "the own Wi-Fi module was switched off"
                                                       : "the Wi-Fi stick was unplugged",
                                session);
@@ -2103,9 +2133,10 @@ int main(int argc, char** argv)
                     g_phone_present = 1;
                     local_wifi_up(&wifi, &iapgate);   /* one that ended: again */
                 }
-                {   /* nbt_carplay waits for whichever phone comes: "CarPlay / Android Auto" until an iPhone is there */
+                {   /* nbt_carplay waits for whichever phone comes: "CarPlay / Android Auto" until an iPhone is there. One
+                     * whose Bluetooth is up already ends the wait in 10 ms, unseen here: its session says it (480) */
                     const int waits = access(NBT_CP_BT_WAIT, F_OK) == 0;
-                    const int kind = !waits && waited ? 2 : 0;
+                    const int kind = (!waits && waited) || access(NBT_CP_SESSION, F_OK) == 0 ? 2 : 0;
                     waited |= waits;
                     if (kind != g_phone_kind) {
                         g_phone_kind = kind;
@@ -2136,6 +2167,7 @@ int main(int argc, char** argv)
         } else
             local_wifi_down(&wifi, &iapgate, wireless_off()            ? "no phone is ticked for wireless"
                                                  : type || g_phone_present ? "a phone or the bridge board comes first"
+                                                 : car_off()               ? "the car was switched off"
                                                                            : "no Wi-Fi stick");
         if (!type) {
             attempts = 0;
@@ -2187,6 +2219,7 @@ int main(int argc, char** argv)
             while (!stopping && alive(&carplay) && alive(&ndec)) {
                 usleep(200000);
                 btlink_up();
+                car_off();   /* the key on and off again within this session: known once the cable is out */
                 if (type == PHONE_BRIDGE)
                     keep_wireless(session);
                 else
@@ -2424,6 +2457,7 @@ int main(int argc, char** argv)
                        (live || dmode || (alive(&decoder) && (hw || alive(&frames))))) {
                     usleep(200000);
                     btlink_up();
+                    car_off();   /* as above */
                     keep_reported(session);
                     if (sess_usb[0] && !nbt_usb_on(NBT_USB_DIR, sess_usb)) {
                         unticked = 1;

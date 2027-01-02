@@ -24,12 +24,12 @@ Used whenever `nbt_decoder` is installed, at 60 fps; no file is needed. Optional
 | `decoder.sw` | Software decoding (FFmpeg on the CPU) instead of the car's own H.264 decoder (`--hw`, see below; the default since 2026-11-27). "Decode picture in software *" in Settings > System > Developer Options; applies after a reboot. (`decoder.hw` is no longer read) |
 | `decoder.snreadback-off` | Present: readback off (on by default since 2026-12-19, owner: it works; until then opt-in with `decoder.snreadback`, now ignored). Readback (read every second): on the hardware decoder, read Waze's turn card (`decoder.screennav`) and speed-limit sign (`decoder.speedlimit`) directly from the car's decoded NVVA surface (`NVVAVideoSurfaceGetBits`, mode 0 NV12) instead of requesting key frames every second and CPU-decoding them. Automatic fallback to key frames (`/fs/ram3/nbt-aa-native/decoder.snreadfail`) if the symbol is missing or readback fails 3 times in a row |
 | `decoder.panelx`, `decoder.panely` | The box's position in Android Auto's window (default: right edge at 1259, y 96; see [Overlay placement](#overlay-placement)) |
-| `decoder.altoverlay` | "Alternative overlay position" in Advanced: the trip computer box next to the phone's navigation bar, lower (the volume popup and the frame rate box stay) (read every second, see [Overlay placement](#overlay-placement)) |
+| `decoder.altoverlay` | "Show overlay on the left side" in Display: the trip computer box next to the phone's navigation bar, lower (the volume popup and the frame rate box stay) (read every second, see [Overlay placement](#overlay-placement)) |
 | `decoder.cpbar`, `decoder.aabar` | Pixels: the width of CarPlay's dock / Android Auto's rail, in place of the provisional 140 / 110 while they are measured ([CAR_INPUTS.md](CAR_INPUTS.md#cp-navbar-width)) |
 | `decoder.fuelscale` | Microlitres of fuel per count of CDS `engine.consumption`, x1000 (default 1000), for the box's instantaneous consumption |
 | `decoder.panelbg` | The box's background as hex RRGGBBAA (default 000000B4, translucent black; FF = opaque). Text and icons are white on a dark background and black on a light one; the 1 px outline is derived from it (lighter on dark, darker on light). Grey is exact; with a coloured one red and blue may come out swapped (not traced) |
 | `decoder.panelflip` | The box's bitmap: 1 rows reversed, 2 columns reversed, 3 both (default 0) |
-| `decoder.showfps` | Frame rate overlay in the top left corner: pictures shown in the last second, updated every second, white on opaque black ("Show frame rate" in Display > Overlay; read every second; nothing drawn or uploaded while off; full width only, like the box) |
+| `decoder.showfps` | Frame rate overlay in the top left corner: pictures shown in the last second, updated every second, white on opaque black ("Show frame rate" in System > Developer Options; read every second; nothing drawn or uploaded while off; full width only, like the box) |
 | `decoder.panelsize` | The box's size, set by "Widget size" in iDrive's Android Auto page: `full` = full width (384 px); none (the default) or `small` = 256 px (same right edge, x 1003) with two pages, page 2 with `/fs/ram3/nbt-aa-panel-page2`; `trip` / `car` = 256 px with only that page. "Use large info overlay" in iDrive's Advanced settings writes `full` or removes it; read every second, the box changes size at once |
 | `decoder.args` | One line of extra arguments for `nbt_decoder` |
 | `decoder.bgvideo` | Keep decoding while the Android Auto / CarPlay page is not on screen. Default (since 2026-11-25): nothing is decoded then; Android Auto gets video focus NATIVE and pauses its video, `nbt_carplay` drops the iPhone's frames; back on the page both send a fresh key frame |
@@ -192,7 +192,8 @@ its parameters (offset 0x0c) without any copy on the CPU. With `--hw`:
   the library's layout: the offsets are those `h264BSP2NVVA` (libnmsdk 0x34d90) reads, checked by running that
   function in an emulator on what `hw_bsp_fill()` writes (every field and reference came out as VDPAU's).
 - The stream is configured for decoder type 3 (H.264, `NVVADecoderCreate` with 16 references) at the coded size with
-  20 surfaces. FFmpeg's frames carry handles 1-20; the first picture decoded into a handle takes a surface from the
+  as many surfaces as its reference count asks for, 12 to 20 (`hw_surfaces()`; always 20 until 2026-12-31, 28 MB of video memory at
+  1280x720). FFmpeg's frames carry a handle for each; the first picture decoded into a handle takes a surface from the
   library (surface `-1`: taken and kept), later ones reuse it. References are rows of a table (8 bytes per row, the
   surface first) indexed by handle. The three pictures between decoder and display hold their frames, so FFmpeg does
   not decode into a surface that may still be shown.
@@ -205,7 +206,7 @@ its parameters (offset 0x0c) without any copy on the CPU. With `--hw`:
   from the already-open hardware stream, `nbt_decoder` pauses the display thread, releases held frame references, aborts
   the subpicture, saves `CVideo + 0x15c` (the 8-bit KD frame sequence counter), calls `VideoConfigure` again on the
   existing `g_car.stream` (`CNvVideoKDWM::OnVideoConfigure` runs `CVideo::Destroy()` to replace the `NVVADecoder`,
-  20 NV24 surfaces, mixer and subpicture without touching the `kdCreateStreamNV` stream or the 1280x480 output buffers),
+  NV24 surfaces, mixer and subpicture without touching the `kdCreateStreamNV` stream or the 1280x480 output buffers),
   restores `CVideo + 0x15c`, replaces the 1-layer mixer, re-applies `SetVideoSource`/`SetVideoDestination`, and reopens
   the subpicture overlay. No head-unit reboot is needed.
 - If the car refuses the decoder at the start, the CPU path takes over in the same run. If decoding never works

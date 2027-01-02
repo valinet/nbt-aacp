@@ -38,14 +38,15 @@ our own arrows was drawn then.
 | Android (Android Auto) | Google Maps, Waze | |
 
 Waze on the iPhone (always on since 2026-12-21, an option until then): nbt_carplay gives the iPhone a second screen,
-CarPlay's instrument-cluster screen (the "AltScreen", 1280 x 200), and
+CarPlay's instrument-cluster screen (the "AltScreen", 1280 x 240), and
 asks for the turn card alone there (`src/carplay/cp_alt.c`). The navigation app draws on it the same card at every
 turn, whatever the main screen shows (another app, the CarPlay home, iDrive's own pages): the arrow, or the
 roundabout's ring with the exit's number; the distance; the street, not cut off; and on a
 bar under it the lanes (white: the lanes to take) or the next turn. nbt_carplay decodes it on the CPU (it is small, and
 the iPhone sends a picture only when something changes) and reads it (`src/carplay/cp_alt_card.h`, templates recorded
 off Waze's card) into `nav.state`. Letters with marks are read as their letter and the mark over or under it
-(Lithuanian, Latvian, Polish, Romanian, Czech, ...); ß æ ø ł đ are not known yet and left out. While something moves the
+(Lithuanian, Latvian, Polish, Romanian, Czech, ...); ß æ ø đ are not known yet and left out. Two letters that touch are
+read as two. While something moves the
 iPhone sends up to 30 pictures a second, more than the head unit can read: only the newest is read. A reading counts
 once it stood 300 ms (a new distance alone 100 ms): a card sliding in or out is not read half.
 While Waze computes its route again (it shows "Rerouting", then "Proceed to route", between the old route's card and
@@ -123,7 +124,7 @@ Seen in the logs and traces of the discussions, simulated on a PC (`test_cluster
 
   | Ends in | Cluster | Head-up display | Seen on |
   |---|---|---|---|
-  | no answer | Basic | - | a MINI F56 and one more car. The log says 6WB then, which is wrong |
+  | no answer | Basic | - | a MINI F56, an i3 and one more car. `nbt-cluster.log` says 6WB then, which is wrong; `knob.log` says `base cluster (KOMBI low)` |
   | `03 C0 A0` | 6WA-extended | no | an F31 and one more car |
   | `00 C0 70` | 6WA-full | the list doesn't tell | F10, F11, F15, F25 |
   | `01 C0 A0` | 6WB | the list doesn't tell | every one that answered. Area 0x17 tells it apart from a 6WA-extended |
