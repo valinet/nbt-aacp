@@ -59,6 +59,8 @@ enum Kind { kUsual,
             kType4,      // a 6WB's answers, coded for a 6WA; draws on transmission type 4 only (41 on 0), its state word FFFF,
                          // and area 0x17 refused on type 0 (383, 336, 428)
             kType4Quiet, // ... and that never sends the word
+            kNarrow,     // the colour layout's list, but its fields are not there: a plain 6WA's are (584, 585)
+            kNarrowHud,  // ... with its guidance on the HUD
             kMoody };    // a plain 6WA by its list (C03-C0A) that refuses its fields all the same (denisvmedia, PR 304)
 struct Setup { const char* name; const char* args[4]; const char* files[4]; bool hud, f15; int later; Kind kind; };
 // files: "name=content" in the package folder. hud: a HUD terminal 82/02 answers; f15: area 0x15 answers 286 x 150;
@@ -105,6 +107,10 @@ const Setup kSetups[] = {
     { "type4-quiet", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kType4Quiet },
     { "type4-quiet-forced", { "--6wa", 0 }, { 0 }, false, false, 0, kType4Quiet },
     { "6wa-moody", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kMoody },
+    { "6wa-narrow", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNarrow },
+    { "6wa-narrow-forced", { "--6wa", 0 }, { 0 }, false, false, 0, kNarrow },
+    { "6wa-narrow-f15", { "--6wa", "--f15-hud", 0 }, { 0 }, false, false, 0, kNarrow },   // the layout forced: it stays
+    { "6wa-narrow-hud", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNarrowHud },
     { "6wa-moves", { "--6wa", 0 }, { 0 }, false, false, 0, kMoves },
     { "6wa-navsays", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNavSays },
 };
@@ -327,12 +333,12 @@ public:
             if (kind == host::kRefuses) return true;
             uint8_t ids[] = { 0x00, 0x3C, 0x01, 0xC0, 0xA0 };   // 000..003, C01..C0A: a 6WB, a plain 6WA with a HUD
             if (kind == host::kNoHud || kind == host::kMoody) ids[2] = 0x03;   // C03..C0A
-            if (kind == host::kWide || kind == host::kElsewhere || kind == host::kRouted) { ids[2] = 0x00; ids[4] = 0x70; }   // C00..C07
+            if (kind == host::kWide || kind == host::kNarrow || kind == host::kNarrowHud || kind == host::kElsewhere || kind == host::kRouted) { ids[2] = 0x00; ids[4] = 0x70; }   // C00..C07
             answer(m, 0xC, std::vector<uint8_t>(ids, ids + 5));
             return true;
         }
         if (m.fblock == 0x82 && m.inst == 0 && m.fkt == 0xC01 && m.opType == 1 &&
-            (kind == host::kOnHud || kind == host::kInCluster || kind == host::kHudOff || kind == host::kOldSize ||
+            (kind == host::kOnHud || kind == host::kNarrowHud || kind == host::kInCluster || kind == host::kHudOff || kind == host::kOldSize ||
              kind == host::kSizeOnly || kind == host::kSizeStays || kind == host::kSizeAsked)) {
             const bool inCluster = kind == host::kInCluster || (kind == host::kSizeAsked && host::g_iter >= 100);
             const uint8_t word[] = { (uint8_t)(kind == host::kHudOff ? 0x1C : 0x5C), (uint8_t)(inCluster ? 0x7C : 0x78) };
@@ -358,6 +364,15 @@ public:
             (m.fkt == 0x210 || m.fkt == 0x204 || m.fkt == 0x220) && (m.data[1] == 2 || m.data[1] == 3 || (m.data[1] == 5 && m.fkt == 0x220))) {
             answer(m, 0x9, d);
             return true;
+        }
+        if ((kind == host::kNarrow || kind == host::kNarrowHud) && !hud && m.data.size() >= 2 && m.data[0] == 0) {   // as in both logs
+            const unsigned a = m.data[1];
+            if ((m.fkt == 0x210 && (a == 0x0C || a == 0x0D || a == 0x10)) || ((m.fkt == 0x220 || m.fkt == 0x21D) && a == 4) ||
+                (m.fkt == 0x227 && a == 0x13) || (m.fkt == 0x204 && a == 0x11)) {
+                d.push_back(m.fkt == 0x227 || m.fkt == 0x204 ? 0x07 : 0x06); d.push_back(0x01);
+                answer(m, 0x9, d);
+                return true;
+            }
         }
         if (m.fkt == 0xC04 && m.data.size() >= 2) {   // ImageGetSize: [inst][w][h], or refused (a 6WA: Error 05)
             const unsigned area = (m.data[0] << 8) | m.data[1];
@@ -814,6 +829,7 @@ int main(int argc, char** argv) {
         { "6wa-found", "w", true }, { "6wa-nohud", "w", true }, { "6wa-wide", "c", false }, { "6wa-wide-forced", "c", false },
         { "6wa-wide-off", "w", true }, { "6wa-wide-forced-off", "w", true }, { "6wa-f15-off", "w", true },
         { "6wa-refuses-off", "w", true }, { "6wa-moody", "w", true },
+        { "6wa-narrow", "cw", true }, { "6wa-narrow-forced", "cw", true }, { "6wa-narrow-f15", "c", false }, { "6wa-narrow-hud", "cs", true },
         { "type4", "Bs", true }, { "type4-forced", "s", true }, { "type4-quiet", "Bs", true }, { "type4-quiet-forced", "ws", true },
         { "at0102", "c", false }, { "at0102-routed", "c", false }, { "at0102-6wa", "c", false }, { "at0102-f15", "c", false },
         { "at0102-6wb", "B", false },
@@ -892,6 +908,11 @@ int main(int argc, char** argv) {
           found["at0102-6wb"].tail == found["6wb"].tail);
     check("guidance over: sent at our hide, not once the iDrive navigation drew", went["6wa"].over > 0 && !went["6wa"].overBmw);
     check("a plain list and refused fields: the plain layout stays", !found["6wa-moody"].colourDist);
+    check("the colour layout's list, its fields refused: then the same stream as a plain 6WA's", !found["6wa-narrow"].tail.empty() &&
+          found["6wa-narrow"].tail == found["6wa"].tail && found["6wa-narrow-forced"].tail == found["6wa"].tail);
+    check("... with the guidance on the HUD: that one's stream", !found["6wa-narrow-hud"].tail.empty() &&
+          found["6wa-narrow-hud"].tail == found["6wa-onhud"].tail);
+    check("... the layout forced: it stays", !found["6wa-narrow-f15"].plainDist);
     printf("%d checks, %d failed\n", g_n, g_bad);
     return g_bad ? 1 : 0;
 }

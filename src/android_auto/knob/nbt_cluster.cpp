@@ -96,7 +96,8 @@ const unsigned k6waWideA = 0x09, k6waWideB = 0x0A, k6waWideBar = 0x16, k6waStree
 const int k6waStreetCols = 18;
 const uint8_t k6waWhite = 0x04, k6waBlack = 0x0A, k6waRed = 0x0B;
 bool g_plain6wa = false;  // a 6WA with the plain layout (k6wa): BMW's pictures as made for its wide area 0x09 / 0x0A
-bool g_wide6wa = false;   // ... drawn into that area (else into 0x05 / 0x06: scaled for the HUD, unscaled with cdetect::besideHud)
+bool g_colour6wa = false; // ... with the colour layout (kF15Hud)
+bool g_wide6wa = false;   // a plain one drawn into that area (else into 0x05 / 0x06: scaled for the HUD, unscaled with cdetect::besideHud)
 bool g_small6wa = false;  // ... a 6WB forced to 6WA (cdetect::has17): BMW draws into 0x05 / 0x06 there, unscaled
 const unsigned kHudSubs[] = { 0x09, 0x0A, 0x0B, 0x0F, 0x11, 0x13, 0x14 };
 bool g_6wa = false;
@@ -119,7 +120,7 @@ volatile bool g_probe15Later = false;                // ... a refusal that may b
 volatile unsigned g_listStart = 0;                   // which 6WA its function list says (cdetect::listStart)
 volatile bool g_has17 = false;                       // a 6WB's area 0x17 is there (cdetect::has17)
 volatile bool g_hudSame = false;                     // ... and the HUD's terminal says the same size: a 6WB in the old layout
-volatile unsigned g_refused = 0;                     // our commands to a plain 6WA's fields refused (cdetect::plainRefused)
+volatile unsigned g_refused = 0;                     // our commands to the 6WA layout's fields refused (cdetect::plainRefused, colourRefused)
 volatile int g_navW = 0, g_navH = 0;                 // the drawing area's size told to the navigation (cdetect::navSize)
 volatile int g_state6wa = -1;                        // a 6WA's state word C01, the bits that move the guidance (0x4004)
 volatile int g_sizeNewer = 0, g_askState = 0;        // the size changed after that word last did: it counts (placeWord); ask for the word
@@ -681,7 +682,8 @@ void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
                    m.len > 3 ? m.data[3] : 0, hudErrs);
         }
     }
-    if (g_plain6wa && m.fblock == kFb && m.src == g_kombi && m.inst == 0 && m.op == 0x9 && cdetect::plainRefused(m.fkt, m.data, m.len)) {
+    if (m.fblock == kFb && m.src == g_kombi && m.inst == 0 && m.op == 0x9 &&
+        ((g_plain6wa && cdetect::plainRefused(m.fkt, m.data, m.len)) || (g_colour6wa && cdetect::colourRefused(m.fkt, m.data, m.len)))) {
         const long long te = nowMs();   // ours only: the iDrive navigation's own refusals say nothing about our layout
         pthread_mutex_lock(&g_mx);
         for (unsigned i = 0; i < kPend; ++i) {
@@ -2050,7 +2052,8 @@ int main(int argc, char** argv) {
     // as the detection's; cluster-f15-hud (--f15-hud) forces the layout without asking. No answer, or an ErrorAck: asked
     // again in the main loop (ask15)
     bool ask15 = false;
-    const bool plainOnly = g_6wa && !f15 && access(kF15Off, F_OK) == 0;
+    const bool colourForced = f15;
+    bool plainOnly = g_6wa && !f15 && access(kF15Off, F_OK) == 0;   // also once the colour layout was refused (colourRefused)
     if (plainOnly) printf("[cluster] cluster-f15-hud-off: the plain layout stays\n");
     if (g_6wa && !f15 && !plainOnly && g_listStart == cdetect::kWideList) {
         printf("[cluster] its function list ends in C00-C07: the colour HUD layout\n");
@@ -2407,6 +2410,15 @@ int main(int argc, char** argv) {
             layout = kF15Hud; colourHud = true;
             ask15 = false; shown = false;
         }
+        // ... and the other way round, whatever its list and area 0x15 say (584, 585): the plain layout, for good. Where the
+        // guidance shows (the HUD or the cluster) is asked for now, the colour layout does not need it. g_colour6wa: shown since, so the refusals
+        // are not the ones that brought this layout (above)
+        if (g_6wa && colourHud && g_colour6wa && !colourForced && !bmw && g_refused >= cdetect::kRefusals) {
+            printf("%9.3f [cluster] the colour HUD layout's fields are refused (%u times): the plain layout from here on\n", t / 1000.0, g_refused);
+            if (shown) { hide6wa(layout); visible(layout.area, false); }
+            layout = k6wa; colourHud = false; plainOnly = true;
+            ask15 = false; shown = false; g_askState = 1;
+        }
         // cluster-6wa on a cluster that has the 6WB's area: a 6WB whose navigation draws a 6WA's areas (cdetect::has17)
         if (forceCluster == 1 && g_has17 && !g_small6wa && !colourHud) {
             printf("%9.3f [cluster] forced 6WA on a 6WB: the arrows into 0x05 / 0x06\n", t / 1000.0);
@@ -2540,7 +2552,7 @@ int main(int argc, char** argv) {
                 }
                 g_refused = 0;
                 // a plain 6WA: BMW's pictures' whole field 0x09 / 0x0A (above), the small pair left empty
-                g_plain6wa = !colourHud;
+                g_plain6wa = !colourHud; g_colour6wa = colourHud;
                 g_wide6wa = g_plain6wa && !g_hud05 && !g_small6wa && !cdetect::besideHud(place6wa());
                 // the small pair hidden too: it lies over the big one, and once swapped in it stayed on, its right edge
                 // (about x 190 of 0x09) shading our sign there (car 2026-12-18, also with the cluster's bar never used)

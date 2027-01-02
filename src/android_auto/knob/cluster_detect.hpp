@@ -121,6 +121,16 @@ inline bool plainRefused(unsigned fkt, const uint8_t* d, size_t len) {
     return (d[1] >= 0x02 && d[1] <= 0x06) || d[1] == 0x09 || d[1] == 0x0A;
 }
 enum { kRefusals = 3 };   // so many in one guidance: the other layout
+// The same the other way round: a refused command to a field that only the colour layout has, or to its arrow 0x04, with the
+// code for an instance that is not there (06 or 07, parameter 1). An F15 (584) and an F07 (585) list C00-C07 like the
+// colour layout's cars and refuse those all the time; their iDrive navigation writes a plain 6WA's street 0x02. Of the 23
+// logs with this layout's guidance only theirs have a refusal at all
+inline bool colourRefused(unsigned fkt, const uint8_t* d, size_t len) {
+    if (len < 4 || d[0] != 0x00 || (d[2] != 0x06 && d[2] != 0x07) || d[3] != 0x01) return false;
+    const unsigned a = d[1];
+    return fkt == 0x210 ? a == 0x0C || a == 0x0D || a == 0x10 : fkt == 0x227 ? a == 0x13 : fkt == 0x204 ? a == 0x11 :
+           (fkt == 0x220 || fkt == 0x21D) && a == 0x04;
+}
 
 // The size of the drawing area the cluster tells the navigation (52/00 fkt CFF, [01][h][w][..]) whenever the guidance
 // moves between the head-up display (184 x 94) and the cluster (226 x 160) (Deadlesszombie's F82, discussion 268). Only the
