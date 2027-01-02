@@ -445,6 +445,18 @@ setting for it. Until 2026-12-28 there were three (page 64, `decoder.volpill`, `
   Auto's wide layout at the top of the map; a 16 px track with a filled part, a thin handle and an empty part with a stop
   dot at its end. Night: light blue (168,199,250), blue-grey (62,71,89), a white handle and icon on near-black. Day
   (Material's light scheme): blue (11,87,208), pale blue (211,227,253), a near-black icon and handle on white.
+- Around Android Auto's pill (not CarPlay's) lies a shadow, a little more below than beside and above. Android casts its
+  shadows from one light at the top of the screen, in the middle of its width: Android Auto's buttons at the left edge have
+  theirs down and to the left, the bar near the top centre gets a short, nearly even one. The screen shows only four
+  opacities (none, a third, two thirds, opaque), so every pixel of it is a third of a palette entry, thinned out in a
+  checker pattern that moves with the bar. Day, below: the first row grey (11) and light grey (12) in turn, the second light
+  grey, the third and fourth light grey on every other pixel; beside the bar one full column of light grey and one on every
+  other pixel, above it one row on every other. Night, near-black (10, the panel's): below, every other pixel of the first
+  row and every fourth of the second; beside it every fourth pixel of one column, above it nothing. The earlier form's
+  alphas 1 and 2 of 15 were not drawn by the car at all (seen in a car, F10); this one was drawn on a PC with the screen's
+  four opacities first and then seen in a car by day (F10); its night form is not driven yet. It reaches 2 px to the
+  sides, 1 px up and 4 px down (348x61 drawn), never into the navigation bar's columns; the pill's own pixels and place
+  do not depend on it.
 - Android Auto's day is what the session tells the phone (`day_night.h`, the same rule as `aa_video_capture.cpp` `car_night`: "Suggested
   Appearance" Always Light / Always Dark, else the headlights in Automatic), read from `color-scheme` and
   `/fs/ram3/nbt-aa-night` each time the popup comes in; night, no answer or no file is the dark look. It follows what the

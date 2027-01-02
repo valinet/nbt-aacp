@@ -334,6 +334,9 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   With CarPlay it is a bar that fills up like the iPhone's own, with the percentage in it, easy to see on a light and on a dark
   map (ghreyy59, after mecombat's photos and ideas, discussion 386): host. The big imitation of BMW's bar is gone, and so is Sound >
   "Show volume changes": there is nothing left to choose, so a car that had it on "Disabled" gets the bar too.
+- **Android Auto's volume bar has a soft shadow around it,** a little more below, so it stands out from a light map, drawn in what
+  the car's screen can show (zikson, #374): car (F10, by eye, by day, on 2026.12.30.210's code), its night form host; the
+  first form's faint shadow was not drawn by the car at all (F10).
 - **The picture takes 7 to 11 MB less of the car's video memory.** We always asked for 20 pictures' worth and use 4 to 8. In
   CamelotActual's X3 (discussion 537) there wasn't enough left once: the car refused to decode, the picture stuttered and a few
   seconds later the head unit restarted. Now it's as many as the phone's video needs: host.
