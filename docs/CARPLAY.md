@@ -138,7 +138,7 @@ natp can come later still: a WhatsApp call answered while the ring's connection 
 2026-12-31) had the raw microphones to its end, and the caller heard their echo. So the shim counts `wants` in
 `/dev/shmem/nbt-cp-mic` up right before natp opens the bus and waits, 400 ms at most, until `mic_open` in
 `/dev/shmem/nbt-cp-call` says that our capture is closed; cp_mic.c closes it, sends silence until natp's sound comes and
-opens it again after 1.5 s without any (host test `test_mic_yield_host.c`; not car-tested).
+opens it again after 1.5 s without any (host test `test_mic_yield_host.c`; car: an F16, build 218).
 
 Siri (not car-tested, 2026-12-02; from a reader's notes on the decompiled NBT): natp can put out the microphones noise
 reduced (no echo cancelling) on `/output_mono_MIC_Prepro` (44.1 kHz mono) when handsfreed runs its scenario
