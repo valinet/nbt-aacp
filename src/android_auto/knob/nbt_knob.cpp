@@ -123,6 +123,7 @@
 
 // knob.log: every line begins with the time since the head unit started (log_stamp.hpp). Off for --trace (those lines
 // carry their own time) and for --probe.
+#include "bt_record.hpp"
 #include "log_stamp.hpp"
 #include "call_after_ring.hpp"
 #include "panel_keys.hpp"
@@ -1309,15 +1310,12 @@ void btCdIfNeeded(nbt::most::Client& most) {
            handle, ok ? "sent" : "FAILED");
 }
 
-void btWriteMarker(const uint8_t a[6], unsigned sel) {
-    uint8_t kept[6];
-    unsigned keptSel = 0;
-    if (readBtAddr(kBtRestore, kept, &keptSel) && !memcmp(kept, a, 6) && keptSel == sel) return;   // no flash write
-    if (FILE* f = fopen(kBtRestore, "w")) {
-        if (sel) fprintf(f, "%02x:%02x:%02x:%02x:%02x:%02x %02x\n", a[0], a[1], a[2], a[3], a[4], a[5], sel);
-        else fprintf(f, "%02x:%02x:%02x:%02x:%02x:%02x\n", a[0], a[1], a[2], a[3], a[4], a[5]);
-        fclose(f);
-    }
+// Do not send Audio off if the restore record could not be synced.
+bool btWriteMarker(const uint8_t a[6], unsigned sel) {
+    char line[32];
+    const int n = snprintf(line, sizeof(line), sel ? "%02x:%02x:%02x:%02x:%02x:%02x %02x\n" :
+                            "%02x:%02x:%02x:%02x:%02x:%02x\n", a[0], a[1], a[2], a[3], a[4], a[5], sel);
+    return n > 0 && n < (int)sizeof(line) && btRecordWrite(kBtRestore, line);
 }
 
 // the request is over (done, or taken as already so)
@@ -1388,8 +1386,12 @@ void btAudioIfNeeded(nbt::most::Client& most) {
             g_btOffSel = btUserSelFor(want);
         } else
             g_btOffSel = g_btOnSel;                                         // the same phone, still to go back
+        if (!btWriteMarker(want, g_btOffSel)) {                             // no confirmed record, no Audio off
+            printf("[BT] restore record unconfirmed: skipping Audio off, retry in 5 s\n");
+            g_btNextMs = now + 5000;
+            return;
+        }
         g_btOn = false;                                                     // the same phone: off instead of on
-        btWriteMarker(want, g_btOffSel);
         btSend(most, want, g_btSelOff, true);
         if (g_telMode && !g_btDiscDone && !(g_btCdWant && g_btCdFkt == 0xC12))   // with it, not after its answer
             btCdQueue(want, false, 0x03);
