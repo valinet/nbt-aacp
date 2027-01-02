@@ -53,7 +53,11 @@ only this one ticked the port answers SSH and closes a browser's connection.
   `src/ssh`, written by hand in place of their `configure`.
 - **Tried** on the emulator (2026-12-23): `ssh`, `scp` and `sftp` of OpenSSH 10.6 and Paramiko, a shell in a
   pseudo-terminal, 1 MiB up and down unchanged, a wrong password and `root` refused, the page still served, the box
-  unticked. The emulator gets `/dev/urandom`, `/etc/passwd` and `devc-pty` for it, which the car has. Not tried in the car.
+  unticked. The emulator gets `/dev/urandom`, `/etc/passwd` and `devc-pty` for it, which the car has.
+- **Tested on a 2014 X5 F15** (build `2026.12.30.210-8335a3a7`,
+  installed via USB): an interactive SSH session with Windows 11
+  OpenSSH and **Save diagnostic logs** in the installer both worked
+  over ENET on port 8000 without unlocking the original SSH service.
 
 ## Over the car's Wi-Fi
 
