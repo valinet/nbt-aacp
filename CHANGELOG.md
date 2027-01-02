@@ -185,6 +185,8 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 
 ### Phone and Wi-Fi
 
+- **Wireless CarPlay: voice messages (WeChat) play while music is on.** A message pauses the music and comes in the same stream, and
+  after a pause we threw away everything in it till the music played again (justdoit-beep, discussion 617): host.
 - **CarPlay with "Resume playback when session starts" off leaves the radio on.** We told the iPhone it may take the sound whenever
   it likes, and it did, a few seconds after connecting. With the option off it's told to wait until you start something
   (angelospathis12, discussion 424): host, not yet with an iPhone.

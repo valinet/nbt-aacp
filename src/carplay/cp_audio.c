@@ -321,15 +321,11 @@ void audio_set_playing(int playing)
         else if (g_quiet.on == QUIET_PAUSE && playing && g_quiet.saw_paused)
             quiet_end("playing again");
         else if (g_opt.wireless && !g_quiet.on && was && !playing) {
-            /* Paused via CarPlay screen / iPhone: flush buffered audio at once and ignore the ~7 s of trailing
-             * packets the iPhone sends before TEARDOWN so pause is responsive and the queue does not balloon. */
-            const unsigned n = g_q[Q_MEDIA].count;
-            media_flush();
-            g_quiet.on = QUIET_PAUSE;
-            g_quiet.saw_paused = 1;
-            g_quiet.since = ms_now();
-            g_quiet.ignored = 0;
-            say("audio: paused on iPhone / screen: %u queued media frames dropped", n);
+            /* Paused on the CarPlay screen / iPhone: the music stopped coming about 0.5 s before this report (129 pauses in
+             * our logs: nothing after it in 105). What still comes is another app's sound, which paused the music and plays
+             * on in its stream: WeChat's voice messages were not heard (discussion 617). So nothing is dropped here. */
+            g_q[Q_MEDIA].start_reserve = RATE / 2;   /* the music after it, as in media_flush */
+            say("audio: paused on iPhone / screen: %u media frames queued", g_q[Q_MEDIA].count);
         }
     }
     pthread_mutex_unlock(&g_m);

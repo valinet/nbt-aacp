@@ -62,6 +62,7 @@ static long long g_due;
 static int g_wired;
 static long long g_teardown_ms, g_teardown_at;   /* the TEARDOWN this long after the last packet (0: 1 s, unmeasured) */
 
+static unsigned g_pause_at;   /* the iPhone reports "paused" at this packet and goes on sending (0: it does not) */
 static int g_lot;   /* 17 packets in a row are lost; 2: and the queue has run dry when the next one comes */
 
 static int lost(unsigned seq) { return g_lot ? seq >= 30 && seq < 47 : g_packets > 120 ? seq == 20 || seq == 650 : seq == 20 || seq == 50 || seq == 51 || seq == 90; }
@@ -148,6 +149,8 @@ int net_recvfrom(int s, void* b, int n, int t, struct net_addr* from)
     if (g_clock < g_due)
         g_clock = g_due;
     g_due += 23;
+    if (g_pause_at && g_sent == g_pause_at)
+        audio_set_playing(0);
     return rtp(p, g_sent++);
 }
 
@@ -235,6 +238,14 @@ int main(void)
         check(g_clock - g_teardown_at <= 50, g_wired ? "a TEARDOWN 5 ms after the last packet: closed within 50 ms (wired)"
                                                      : "... and over Wi-Fi");
     }
+    /* a WeChat voice message pauses the music and plays on in its stream (two F10s, discussion 617) */
+    g_wired = g_teardown_ms = 0;
+    g_pause_at = 15;
+    audio_set_playing(1);
+    play(1);
+    for (i = wrong = 0; i < q->count; ++i)
+        wrong += q->buf[2 * i] != (i ? tone_at(i - 1) : 0);
+    check(q->count == g_packets * 1024 && !wrong, "another app's sound after the music was paused for it: all of it is played");
     free(g_q[Q_MEDIA].buf);
     q_init(&g_q[Q_MEDIA], "media", RATE * 4, RATE / 4);   /* as audio_start */
     audio_set_playing(1);
