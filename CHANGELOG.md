@@ -109,7 +109,7 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   showed `?` for the rest. They now come without the mark it doesn't know: "Đường số 1" is "Đuong sô 1" (found by
   ntstudioads-source, discussion 422): host.
 - **6WA and its head-up display: the same for Vietnamese street names.** They still showed `?` there.
-  "Đường Nguyễn Huệ" is "Đuong Nguyên Huê" now (found by KardNguyen, discussion 612): host.
+  "Đường Nguyễn Huệ" is "Đuong Nguyên Huê" now (found by KardNguyen, discussion 612): car (F10, the cluster).
 - **Cluster and head-up display: a street with "ć" no longer shows "c?".** Google Maps on Android Auto sends that letter as two
   characters, a c and its accent, and the cluster drew the accent alone as `?`. They now go as the one letter they make: car (F10,
   6WB, streets with č, ć, š, ž and đ). The same in the cluster's lists (song titles, names): host.
