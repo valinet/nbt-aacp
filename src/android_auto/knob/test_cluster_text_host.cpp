@@ -137,7 +137,7 @@ int main() {
           bytes("00 00 50 00 65 00 74 00 72 00 6f 00 76 00 69 01 07 00 61 00 00"));
     check("C\xcc\x81" "ira", ctext::street("C\xcc\x81" "ira"), bytes("00 01 06 00 69 00 72 00 61 00 00"));
     check("Cafe\xcc\x81: Latin-1 again", ctext::street("Cafe\xcc\x81"), bytes("01 43 61 66 e9 00"));
-    check("two accents on a letter", ctext::street("Nguye\xcc\x82\xcc\x83n"),
+    check("two accents on a letter", ctext::coded(ctext::compose(ctext::codePoints("Nguye\xcc\x82\xcc\x83n"))),
           bytes("00 00 4e 00 67 00 75 00 79 1e c5 00 6e 00 00"));
     check("Cyrillic \xd0\xb8 + breve", ctext::street("\xd0\xb8\xcc\x86"), bytes("00 04 39 00 00"));
     check("no such letter: the accent left out", ctext::street("Aq\xcc\x81" "b"), bytes("01 41 71 62 00"));
@@ -209,6 +209,14 @@ int main() {
         check(what, ctext::coded(got), ctext::coded(ctext::codePoints(fits[i].want)));
         check(what, ctext::width(got, got.size(), ctext::px6wb) <= fits[i].px ? "fits" : "too wide", "fits");
     }
+    // a 6WA's street (18 columns) and the colour HUD's (22): ư, ờ and ố came as '?' on both (discussion 612)
+    for (int cols = 18; cols <= 22; cols += 4) {
+        check("6WA: Đường Nguyễn Huệ", ctext::coded(ctext::fitStreet(ctext::codePoints("Đường Nguyễn Huệ"), cols)), ctext::coded(ctext::codePoints("Đuong Nguyên Huê")));
+        check("6WA: its accents as characters of their own", ctext::coded(ctext::fitStreet(ctext::codePoints("Đu\xcc\x9bo\xcc\x9b\xcc\x80ng Nguye\xcc\x82\xcc\x83n Hue\xcc\xa3\xcc\x82"), cols)),
+              ctext::coded(ctext::codePoints("Đuong Nguyên Huê")));
+        check("6WA: Romanian as before", ctext::coded(ctext::fitStreet(ctext::codePoints("Șos. Olteniței"), cols)), ctext::coded(ctext::codePoints("Șos. Olteniței")));
+    }
+    check("6WA: Latin-1 letters only, one byte each", ctext::street("Tạ Quang Bửu", 18), std::string("\x01") + "Ta Quang Buu" + '\0');
     check("Cyrillic kept", ctext::coded(ctext::fitStreet(ctext::codePoints("\xd0\x9b\xd0\xb5\xd0\xbd\xd0\xb8\xd0\xbd\xd0\xb0"), 18)),
           ctext::coded(ctext::codePoints("\xd0\x9b\xd0\xb5\xd0\xbd\xd0\xb8\xd0\xbd\xd0\xb0")));
     check("wide()", std::string(ctext::wide(ctext::street("\xe4\xb8\xad")) ? "1" : "0") +
