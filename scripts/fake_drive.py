@@ -41,9 +41,16 @@ ACCEL, DECEL = 1.5, 2.0   # m/s^2
 
 def coords(text):
     lat, lon = (float(v) for v in text.replace(' ', '').split(','))
-    if abs(lat) > 89 or abs(lon) > 180:
+    if not (-89 <= lat <= 89 and -180 <= lon <= 180):
         raise argparse.ArgumentTypeError('LAT,LON in degrees, for example 45.6427,25.5887')
     return lat, lon
+
+
+def positive_number(text):
+    value = float(text)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError('expected a positive finite number')
+    return value
 
 
 def osrm(start, end):
@@ -152,8 +159,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--to', type=coords, help='destination LAT,LON')
     p.add_argument('--from', dest='start', type=coords, help='start LAT,LON (default: where the car stands)')
-    p.add_argument('--factor', type=float, default=1.0, help="OSRM's speeds times this (default 1)")
-    p.add_argument('--kmh', type=float, help='one speed everywhere instead of OSRM\'s')
+    p.add_argument('--factor', type=positive_number, default=1.0, help="OSRM's speeds times this (default 1)")
+    p.add_argument('--kmh', type=positive_number, help='one speed everywhere instead of OSRM\'s')
     p.add_argument('--host', default='169.254.199.99')
     p.add_argument('--no-upload', action='store_true', help='only write the file')
     p.add_argument('--stop', action='store_true', help='remove the drive from the car: its own position again')
