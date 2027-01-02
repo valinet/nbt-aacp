@@ -19,12 +19,12 @@ index 6541e94..b0142c7 100644
      focus_cb_ = NULL;
      focus_user_data_ = NULL;
      mic_cb_ = NULL;
-@@ -170,6 +173,27 @@ void AASession::postNightMode(bool night) {
+@@ -170,6 +173,28 @@ void AASession::postNightMode(bool night) {
      }
  }
  
 +void AASession::postLocation(int32_t lat_e7, int32_t lon_e7, int32_t speed_e3, int32_t bearing_e6, bool has_bearing,
-+                             int32_t alt_e2, bool has_alt) {
++                             int32_t alt_e2, bool has_alt, uint32_t accuracy_e3) {
 +    pthread_mutex_lock(&touch_mutex_);
 +    gps_fix_.valid = true;
 +    gps_fix_.lat_e7 = lat_e7;
@@ -34,6 +34,7 @@ index 6541e94..b0142c7 100644
 +    gps_fix_.has_bearing = has_bearing;
 +    gps_fix_.alt_e2 = alt_e2;
 +    gps_fix_.has_alt = has_alt;
++    gps_fix_.accuracy_e3 = accuracy_e3;
 +    if (gps_started_) pending_gps_ = true;
 +    const bool wake = pending_gps_;
 +    pthread_mutex_unlock(&touch_mutex_);
@@ -47,7 +48,7 @@ index 6541e94..b0142c7 100644
  void AASession::setMicRequestCallback(MicRequestCallback cb, void* user_data) {
      mic_cb_ = cb;
      mic_user_data_ = user_data;
-@@ -408,6 +432,8 @@ bool AASession::start(int client_fd) {
+@@ -408,6 +433,8 @@ bool AASession::start(int client_fd) {
      pending_bye_ = false;
      night_started_ = false;
      pending_night_ = false;
@@ -56,7 +57,7 @@ index 6541e94..b0142c7 100644
      mic_open_ = false;
      mic_queue_.clear();
      pthread_mutex_unlock(&touch_mutex_);
-@@ -721,6 +747,8 @@ void AASession::drainTouch() {
+@@ -721,6 +748,8 @@ void AASession::drainTouch() {
      pending_bye_ = false;
      bool night = pending_night_ && night_started_;
      pending_night_ = false;
@@ -65,7 +66,7 @@ index 6541e94..b0142c7 100644
      std::vector<std::vector<uint8_t> > mic;
      mic.swap(mic_queue_);
      pthread_mutex_unlock(&touch_mutex_);
-@@ -738,6 +766,7 @@ void AASession::drainTouch() {
+@@ -738,6 +767,7 @@ void AASession::drainTouch() {
          printf("[AASession] ByeByeRequest -> phone: %s\n", ok ? "sent" : "not sent (no encrypted session)");
      }
      if (night && !sendSensorEvent(10)) printf("[AASession] NIGHT_MODE event: SEND FAILED\n");
@@ -73,7 +74,7 @@ index 6541e94..b0142c7 100644
      if (focus) {
          bool ok = sendVideoFocusIndication(6, focus == 1, true);
          printf("[AASession] video focus -> phone: %s (unrequested) %s\n", focus == 1 ? "FOCUSED/projected" : "UNFOCUSED/native", ok ? "sent" : "SEND FAILED");
-@@ -843,6 +872,7 @@ bool AASession::sendServiceDiscoveryResponse() {
+@@ -843,6 +873,7 @@ bool AASession::sendServiceDiscoveryResponse() {
                 ident.btAdapterAddress.empty() ? "none" : ident.btAdapterAddress.c_str());
          patchMainVideo(sdr);
          patchTouchConfig(sdr);
@@ -81,7 +82,7 @@ index 6541e94..b0142c7 100644
          dropSdrChannels(sdr);
          retypeGuidanceSink(sdr);
          addSystemAudioSink(sdr);
-@@ -852,6 +882,7 @@ bool AASession::sendServiceDiscoveryResponse() {
+@@ -852,6 +883,7 @@ bool AASession::sendServiceDiscoveryResponse() {
          std::vector<uint8_t> sdr(kDhuSdpProtobuf, kDhuSdpProtobuf + kDhuSdpProtobufLen);
          patchMainVideo(sdr);
          patchTouchConfig(sdr);
@@ -89,7 +90,7 @@ index 6541e94..b0142c7 100644
          dropSdrChannels(sdr);
          retypeGuidanceSink(sdr);
          addSystemAudioSink(sdr);
-@@ -978,7 +1009,22 @@ bool AASession::sendSensorStartResponse(uint8_t channel, bool ok) {
+@@ -978,7 +1010,24 @@ bool AASession::sendSensorStartResponse(uint8_t channel, bool ok) {
  bool AASession::sendSensorEvent(uint32_t sensor_type) {
      std::vector<uint8_t> plain;
      plain.push_back(0x80); plain.push_back(0x03);
@@ -99,11 +100,13 @@ index 6541e94..b0142c7 100644
 +        GpsFix fix = gps_fix_;
 +        pthread_mutex_unlock(&touch_mutex_);
 +        if (!fix.valid) return true;
++        struct timespec now;
++        clock_gettime(CLOCK_REALTIME, &now);
 +        std::vector<uint8_t> loc;
-+        loc.push_back(0x08); putVar(loc, (uint64_t)time(NULL) * 1000000ULL);
++        loc.push_back(0x08); putVar(loc, (uint64_t)now.tv_sec * 1000000ULL + (uint64_t)now.tv_nsec / 1000);
 +        loc.push_back(0x10); putVar(loc, (uint64_t)(int64_t)fix.lat_e7);
 +        loc.push_back(0x18); putVar(loc, (uint64_t)(int64_t)fix.lon_e7);
-+        loc.push_back(0x20); putVar(loc, 5000ULL);
++        loc.push_back(0x20); putVar(loc, fix.accuracy_e3);
 +        if (fix.has_alt) { loc.push_back(0x28); putVar(loc, (uint64_t)(int64_t)fix.alt_e2); }
 +        if (fix.speed_e3 >= 0) { loc.push_back(0x30); putVar(loc, (uint64_t)(int64_t)fix.speed_e3); }
 +        if (fix.has_bearing) { loc.push_back(0x38); putVar(loc, (uint64_t)(int64_t)fix.bearing_e6); }
@@ -113,7 +116,7 @@ index 6541e94..b0142c7 100644
          const char* e = getenv("NBT_NIGHT_MODE");
          uint8_t night;
          const char* src;
-@@ -1203,6 +1249,11 @@ void AASession::sessionLoop() {
+@@ -1203,6 +1252,11 @@ void AASession::sessionLoop() {
                      night_started_ = true;
                      pending_night_ = false;
                      pthread_mutex_unlock(&touch_mutex_);
@@ -135,11 +138,11 @@ index d6e4550..f0996da 100644
      void postNightMode(bool night);
 +    // The car's position (NBT_CAR_GPS=1): sent on ch 1 once the phone starts SENSOR_TYPE_LOCATION (1). Thread-safe.
 +    void postLocation(int32_t lat_e7, int32_t lon_e7, int32_t speed_e3, int32_t bearing_e6, bool has_bearing,
-+                      int32_t alt_e2, bool has_alt);
++                      int32_t alt_e2, bool has_alt, uint32_t accuracy_e3);
      // Car microphone PCM (16 kHz mono S16LE) for the phone. Thread-safe (capture thread); queued and sent on
      // ch 14 by the session thread while the phone has the mic open, dropped otherwise.
      void postMicData(const uint8_t* pcm, size_t len);
-@@ -130,6 +133,14 @@ private:
+@@ -130,6 +133,15 @@ private:
      int night_state_;                              // guarded by touch_mutex_: -1 unknown, 0 day, 1 night (car)
      bool night_started_;                           // guarded by touch_mutex_: phone started sensor 10 this session
      bool pending_night_;                           // guarded by touch_mutex_: send a NIGHT_MODE event on next drain
@@ -147,6 +150,7 @@ index d6e4550..f0996da 100644
 +        bool valid;
 +        int32_t lat_e7, lon_e7, speed_e3, bearing_e6, alt_e2;
 +        bool has_bearing, has_alt;
++        uint32_t accuracy_e3;                      // mm
 +    };
 +    GpsFix gps_fix_;                               // guarded by touch_mutex_
 +    bool gps_started_;                             // guarded by touch_mutex_: phone started sensor 1 this session

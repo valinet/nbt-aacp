@@ -564,8 +564,12 @@ def compile_all(b, work, out, hmi_libs):
                 "oneplus_aoa.c", "-o", (w / "oneplus_aoa.o").as_posix()), a)
     b.must(b.cxx("-O2", "-Wc,-msse2", "-Wc,-mfpmath=sse", "-Wc,-mstackrealign", "-Wc,-fomit-frame-pointer",
                  *aainc, "-c", "aa_media_out.cpp", "-o", (w / "aa_media_out.o").as_posix()), a)
+    # nbt_carplay's: the car's records and its wheel counters, for aa_track.h
+    track = [(w / ("aa_%s.o" % name)).as_posix() for name in ("cp_location", "cp_dr")]
+    b.must_all([(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", "-c", "../carplay/%s.c" % name, "-o", obj), a)
+                for name, obj in zip(("cp_location", "cp_dr"), track)])
     b.must(b.cxx(*aainc, "aa_video_capture.cpp", (w / "aa_media_out.o").as_posix(), "aa_mic.cpp", "tls_usb_probe.cpp",
-                 (w / "oneplus_aoa.o").as_posix(), (w / "core/aa_cryptor.o").as_posix(),
+                 (w / "oneplus_aoa.o").as_posix(), *track, (w / "core/aa_cryptor.o").as_posix(),
                  (w / "libnbt_aa_core.a").as_posix(), *aa_wifi_objs, *tlslibs, "-lsocket", "-lm", "-lusbdi",
                  "-o", o("oneplus_native")), a)
 

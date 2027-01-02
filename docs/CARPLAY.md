@@ -299,19 +299,21 @@ only while standing) the map jumped away whenever the car stood and was back on 
 2 degrees off on average against the way driven, reverse is recognized, dead reckoning learned in one drive and is 6 m off
 after 500 m. CarPlay works with it over the cable and wirelessly. Not tested yet: a real tunnel.
 
-**Where it comes from** (nothing new is asked of the car's GPS: no DSI client, no tap on `/dev/nav/gps`)
+**Where it comes from** (no DSI client, no tap on `/dev/nav/gps`; for CarPlay nothing new is asked of the car's GPS, for
+Android Auto nbt_knob asks the navigation on the MOST bus for the GPS receiver's position)
 
 | File in `/fs/ram3` | Written by | Content |
 | --- | --- | --- |
 | `nbt-aa-gps` | the plugin, at each change of the car's GPS | the line Android Auto uses: latitude, longitude x 1e7, speed mm/s (-1 unknown), heading x 1e6, has heading, altitude cm, has altitude |
 | `nbt-aa-vehicle` | the plugin, at each change (`src/idrive/vehicle_feed.hpp`) | one record a line, times are CLOCK_MONOTONIC ms: `p <ms>` the GPS line was written, `g <ms> <P/R/N/D/?>` the gear (`driving.gear`), `s <ms> <mm/s>` the last 16 changes of `driving.speedActual`. A file of its own, so Android Auto's line stays as it is |
-| `nbt-aa-motion` | nbt_knob, 5 times a second while nbt_carplay runs (`src/android_auto/knob/motion_feed.hpp`) | the last 1.5 s heard on the MOST bus (and the last direction), at most 25 a second of each: `f` / `r <ms> <left> <right>` wheel counters front / rear, `d <ms> <1 forward, 2 reverse>`, `y <ms> <millidegrees/s>` the yaw rate |
+| `nbt-aa-motion` | nbt_knob, 5 times a second while nbt_carplay or an Android Auto session with the car's GPS runs (`src/android_auto/knob/motion_feed.hpp`) | the last 1.5 s heard on the MOST bus (and the last direction), at most 25 a second of each: `f` / `r <ms> <left> <right>` wheel counters front / rear, `d <ms> <1 forward, 2 reverse>`, `y <ms> <millidegrees/s>` the yaw rate; for Android Auto only, `n <ms> <latitude x 1e7> <longitude x 1e7> <cm/s> <heading> <DOP x 10> <its UTC time, seconds of the day>` the GPS receiver's position |
 | `nbt-aa-location-status` | nbt_carplay, every 10 s | what was found and what is sent, never a position; also in nbt_carplay's log once a minute |
+| `nbt-aa-track-status` | the Android Auto session, every 10 s | where the position comes from (GPS receiver, wheels and yaw rate, BMW's navigation), how much is learned, never a position; also as `AA_GPS` in its log when that changes |
 
 The MOST messages are FBlock 05/00 Status CA1, CA2, 626, 22C and 624, from 3002 (the test car: the wheels and the yaw
 rate 10 times a second each, 626 only when it changes, no 22C). The wheel counters are two
-big endian u16 (left, right), the yaw rate is (raw - 32768) x 5 millidegrees a second. nbt_knob only listens (nothing is
-sent) and logs after 30 s which of them this car has
+big endian u16 (left, right), the yaw rate is (raw - 32768) x 5 millidegrees a second. nbt_knob only listens to these (nothing
+is sent for them) and logs after 30 s which of them this car has
 (`[Motion] MOST 05/00: ...`). The plugin logs after 30 s which of the CDS properties answered. No CDS property with a
 yaw rate is known.
 

@@ -15,6 +15,7 @@
 //   AASession navigation callback --> nav_status() --> /fs/ram3/nbt-aa-native/nav.state
 #include "aa_video_capture.h"
 #include "aa_heading.h"
+#include "aa_track.h"
 #include "aa_nav_hold.h"
 #include "aa_session.hpp"
 #include "aa_media_out.hpp"
@@ -902,7 +903,7 @@ int car_night()
     return nbt_day_night(0, b);
 }
 
-// The car's position for Android Auto (Features "Use the car's GPS for Android Auto *": boot.sh sets NBT_CAR_GPS=1;
+// The car's position without its GPS receiver (car_position, below; Features "Use the car's GPS for Android Auto *": boot.sh sets NBT_CAR_GPS=1;
 // Rainer Tok's, discussion 56, 2026-12-14): the plugin's line in /fs/ram3/nbt-aa-gps (aa_entry_plugin.cpp gpsLine)
 // goes to the session once a second while it is at most 30 s old; patches/nbt-aad-zz-sensor-gps.patch declares the
 // LOCATION sensor and sends it once the phone has started it. The line's heading is the car's number taken as degrees:
@@ -918,7 +919,7 @@ struct CarHeading {
 };
 CarHeading g_heading;
 
-void car_position(nbt::AASession& session)
+void map_position(nbt::AASession& session)
 {
     const int fd = open("/fs/ram3/nbt-aa-gps", O_RDONLY);
     if (fd < 0)
@@ -948,7 +949,67 @@ void car_position(nbt::AASession& session)
             printf("AA_GPS %s\n", t);
     } else
         has = aa_heading_bearing(&g_heading.h, &bearing) != 0;
-    session.postLocation(v[0], v[1], v[2], bearing, has, v[5], v[6] != 0);
+    session.postLocation(v[0], v[1], v[2], bearing, has, v[5], v[6] != 0, 5000);
+}
+
+// The car's position, once a second: from its GPS receiver, and from wheels and yaw rate while that has none (aa_track.h; both
+// from nbt_knob's /fs/ram3/nbt-aa-motion, read five times a second as it only has the last 1.5 s). In a car whose receiver
+// never answers: the plugin's line (map_position). With no GPS and the wheels not able to go on: nothing, then the phone goes
+// on by its own GPS (Waze, car 2027-01-02). The log and /fs/ram3/nbt-aa-track-status (nbt_knob writes nbt-aa-motion while
+// that is fresh) say where it comes from, never a position.
+size_t read_text(const char* path, char* b, size_t size)
+{
+    const int fd = open(path, O_RDONLY);
+    const ssize_t n = fd >= 0 ? read(fd, b, size - 1) : 0;
+    if (fd >= 0)
+        close(fd);
+    b[n > 0 ? n : 0] = 0;
+    return n > 0 ? (size_t)n : 0;
+}
+
+struct CarPosition {
+    aa_track track;
+    int from;
+    long long start, post_at, status_at;
+    CarPosition() : from(-1), start(now_ms()), post_at(0), status_at(0) { aa_track_init(&track); }
+};
+
+void car_position(nbt::AASession& session)
+{
+    static const char* const text[] = {"BMW's navigation: the GPS receiver has not answered", "nowhere: no GPS, and the way since is not known",
+                                       "the GPS receiver", "wheels and yaw rate: no GPS"};
+    static CarPosition p;
+    static char b[16384];
+    const long long now = now_ms();
+    if (read_text("/fs/ram3/nbt-aa-motion", b, sizeof(b)))
+        aa_track_records(&p.track, b);
+    if (read_text("/fs/ram3/nbt-aa-vehicle", b, sizeof(b)))
+        aa_track_records(&p.track, b);
+    if (now < p.post_at)
+        return;
+    p.post_at = now + 1000;
+    at_out o = at_out();
+    const at_from from = aa_track_out(&p.track, now, &o);
+    if ((int)from != p.from || now >= p.status_at) {
+        const dr& d = p.track.car.dr;
+        char t[300];
+        const int n = snprintf(t, sizeof(t), "position from %s; %u positions of the receiver, wheels and yaw rate %d %% learned, %.0f m off "
+                               "after %.0f m without GPS\n", text[from], p.track.fixes, dr_percent(&d), d.gone_off, d.gone_m);
+        const int fd = open("/fs/ram3/nbt-aa-track-status", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        const bool written = fd >= 0 && write(fd, t, (size_t)n) == n;
+        if (fd >= 0)
+            close(fd);
+        p.status_at = now + (written ? 10000 : 1000);
+        if ((int)from != p.from)
+            printf("AA_GPS %s", t);
+        p.from = from;
+    }
+    if (from == AT_NEVER) {
+        if (now - p.start >= 3000)   // nbt_knob only writes once the status is there
+            map_position(session);
+    } else if (from != AT_LOST)
+        session.postLocation((int)floor(o.lat * 1e7 + 0.5), (int)floor(o.lon * 1e7 + 0.5), (int)(o.speed * 1000),
+                             (int)(o.course * 1e6), true, 0, false, (unsigned)(o.accuracy * 1000));
 }
 
 bool allowed_key(unsigned k)
@@ -1100,7 +1161,7 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
         session.postNightMode(night_posted != 0);
         printf("AA_NIGHT car is in %s mode at session start\n", night_posted ? "night" : "day");
     }
-    long long next_night_check = 0;
+    long long next_night_check = 0, next_position = 0;
     unsigned alive_at = 0;
     const char* own = getenv("NBT_AA_DECODER");   // native_service: nbt_decoder reads the FIFO, not the stock player
     const bool keep_still = c.live && own && !strcmp(own, "1");
@@ -1197,8 +1258,10 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
                 session.postNightMode(n != 0);
                 printf("AA_NIGHT car switched to %s mode: Android Auto %s\n", n ? "night" : "day", n ? "dark" : "light");
             }
-            if (car_gps)
-                car_position(session);
+        }
+        if (!bye_until && car_gps && now_ms() >= next_position) {
+            next_position = now_ms() + 200;
+            car_position(session);
         }
         if (!bye_until && bg_focus && now_ms() >= next_focus_check && now_ms() - start >= 2000) {
             next_focus_check = now_ms() + 250;

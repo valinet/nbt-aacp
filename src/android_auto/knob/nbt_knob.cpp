@@ -4734,21 +4734,71 @@ void finish(nbt::most::Client& most) {
 }  // namespace kl
 }  // namespace
 
-// ---- the car's wheel counters and yaw rate for CarPlay's location (NBT_CAR_GPS=1 only: Features "Use the car's GPS in
+// ---- the car's wheel counters and yaw rate for the phone's location (NBT_CAR_GPS=1 only: Features "Use the car's GPS in
 // CarPlay / Android Auto"; motion_feed.hpp). Only listened to, through the message tap (it sees every message without a
-// route of its own; the --trace copy uses it otherwise). The DSI thread only notes them; the main loop writes
-// /fs/ram3/nbt-aa-motion five times a second while nbt_carplay's status file is there and fresh (it writes it every 10 s).
+// route of its own; the --trace copy uses it otherwise); the GPS receiver's position is asked for (gpsNotification). The
+// DSI thread only notes them; the main loop writes /fs/ram3/nbt-aa-motion five times a second while nbt_carplay's or the
+// Android Auto session's status file is there and fresh (they write it every 10 s).
 bool g_motionOn = false;
 pthread_mutex_t g_motionMx = PTHREAD_MUTEX_INITIALIZER;
 motion::Feed g_motion;
 unsigned g_motionNew = 0;   // kinds heard for the first time, for the main loop's log
+uint16_t g_navDev = 0x2030; // the navigation: who sends 52/00
 
 void onMotionTap(const nbt::most::View& m, nbt::most::MsgClass c, void*) {
-    if (m.fblock != 0x05 || m.inst != 0x00 || m.op != nbt::most::kOpStatus ||
+    if ((m.fblock != 0x05 && m.fblock != 0x52) || m.inst != 0x00 || m.op != nbt::most::kOpStatus ||
         (c != nbt::most::kNormal && c != nbt::most::kNoInfo)) return;
     pthread_mutex_lock(&g_motionMx);
+    if (m.fblock == 0x52) {
+        g_navDev = m.src;
+        if (m.fkt == 0x440) motion::takeFix(g_motion, m.data, m.len, nowMs());
+        pthread_mutex_unlock(&g_motionMx);
+        return;
+    }
     if (motion::take(g_motion, m.fkt, m.src, m.dst, m.data, m.len, nowMs())) g_motionNew |= 1u << motion::kindOf(m.fkt);
     pthread_mutex_unlock(&g_motionMx);
+}
+
+// The navigation sends the GPS receiver's position (52/00 fkt 440, motion_feed.hpp) only to who asked for it, as iDrive's
+// service menu does at "GPS status" (car 2026-12-31: 2022 -> 2030 52/00 fkt 001 op 0, 01 20 22 04 40). The same for our own
+// device, so nobody has to open that menu; 03 takes only this one back.
+bool gpsNotification(nbt::most::Client& most, bool set) {
+    const uint16_t me = (uint16_t)most.deviceId();
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 1; m.varVal = 0;
+    pthread_mutex_lock(&g_motionMx);
+    m.dst = g_navDev;
+    pthread_mutex_unlock(&g_motionMx);
+    m.src = me; m.fblock = 0x52; m.inst = 0x00; m.fkt = 0x001; m.opType = 0x0; m.hdrTag = 0xFFFFu;
+    const uint8_t d[5] = { (uint8_t)(set ? 0x01 : 0x03), (uint8_t)(me >> 8), (uint8_t)me, 0x04, 0x40 };
+    m.data.assign(d, d + 5);
+    return most.send(m);
+}
+
+// asked again while nothing comes: the navigation may start after us, or start again
+void gpsReceiverIfNeeded(nbt::most::Client& most) {
+    static long long next = 0;
+    static unsigned asks = 0;
+    static int said = -1;
+    const long long now = nowMs();
+    if (!g_motionOn || most.state() != nbt::most::kUp || now < next) return;
+    next = now + 1000;
+    pthread_mutex_lock(&g_motionMx);
+    const motion::Fix f = g_motion.fix;
+    const unsigned nav = g_navDev;
+    pthread_mutex_unlock(&g_motionMx);
+    if (f.ms && now - f.ms < 10000) {
+        asks = 0;
+        if (said != (int)f.kind) printf("[Motion] the GPS receiver's position comes from %04X, fix %u\n", nav, f.kind);
+        said = (int)f.kind;
+        return;
+    }
+    const bool ok = gpsNotification(most, true);
+    if (++asks == 1 || asks == 6)
+        printf("[Motion] GPS receiver's position asked for at %04X: %s%s\n", nav, ok ? "sent" : "FAILED",
+               asks == 6 ? ", no answer so far, from now on once a minute" : "");
+    said = -1;
+    next = now + (asks < 6 ? 10000 : 60000);
 }
 
 void motionIfNeeded() {
@@ -4774,7 +4824,8 @@ void motionIfNeeded() {
         reportAt = now + 600000;
     }
     struct stat st;
-    if (stat("/fs/ram3/nbt-aa-location-status", &st) != 0 || time(0) - st.st_mtime > 30) return;
+    if ((stat("/fs/ram3/nbt-aa-location-status", &st) != 0 || time(0) - st.st_mtime > 30) &&
+        (stat("/fs/ram3/nbt-aa-track-status", &st) != 0 || time(0) - st.st_mtime > 30)) return;
     pthread_mutex_lock(&g_motionMx);
     const size_t n = motion::text(g_motion, b, sizeof(b), now);
     pthread_mutex_unlock(&g_motionMx);
@@ -5046,6 +5097,7 @@ int main(int argc, char** argv) {
         if (!trace) callSourceIfNeeded(most);
         callIfNeeded();
         motionIfNeeded();
+        gpsReceiverIfNeeded(most);
         clock_gettime(CLOCK_MONOTONIC, &t);
         long el = (long)(t.tv_sec - t0.tv_sec);
         if (seconds && el >= seconds) break;
@@ -5060,6 +5112,7 @@ int main(int argc, char** argv) {
     if (!trace) unlink(kOutWant);
     if (g_promptBuilt) { connectionCmd(most, 0x054, g_promptConn); unlink(kPromptReady); usleep(200000); }
     if (subscribed) { sourceNotification(most, false); usleep(200000); }
+    if (g_motionOn && most.state() == nbt::most::kUp) { gpsNotification(most, false); usleep(200000); }
     if (trace && g_notify_n) { notifyAll(most, false); usleep(200000); }
     if (!trace) { kl::finish(most); usleep(200000); }
     printf("nbt_knob: end forwarded=%u dropped=%u\n", g_sent, g_dropped);

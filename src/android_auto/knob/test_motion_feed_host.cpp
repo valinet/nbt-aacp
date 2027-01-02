@@ -38,6 +38,22 @@ int main() {
     check("another function", !motion::take(f, 0x621, 0x200C, 0x3002, yaw, 2, 1500) && f.other == 1);
     motion::report(f, b, sizeof(b), 1000);
     check("report", strstr(b, "front wheels CA1 1.0/s (200C -> 2021)") && strstr(b, "some not valid") && strstr(b, "1 other"));
+    uint8_t fix[23] = {0x07, 0xD2, 0x7D, 0x28, 0x22, 0x22, 0x22, 0x22, 4, 9, 14, 1, 0xE2, 0x7C, 0, 0, 7, 235, 1, 1, 18, 4, 8};   // 11, 48 degrees: made up
+    check("the receiver's message, one of another length", motion::takeFix(f, fix, 23, 900100) && !motion::takeFix(f, fix, 22, 900200));
+    fix[0] = 0;
+    motion::takeFix(f, fix, 23, 900200);   // a copy for another receiver
+    motion::text(f, b, sizeof(b), 900300);
+    check("the receiver's record", !strcmp(b, "d 1400 2\nn 900100 480000000 110000000 482 124 14 65048\n"));
+    fix[22] = 9;
+    motion::takeFix(f, fix, 23, 900250);   // the one before was late
+    motion::text(f, b, sizeof(b), 900300);
+    check("right after a late one", strstr(b, "n 900250 ") && strstr(b, " 65049\n"));
+    motion::text(f, b, sizeof(b), 902000);
+    check("an old one: gone", !strstr(b, "n "));
+    fix[8] = 1;
+    motion::takeFix(f, fix, 23, 903000);
+    motion::text(f, b, sizeof(b), 903100);
+    check("no fix: no record", !strstr(b, "n ") && f.fix.kind == 1);
     static motion::Feed e;
     motion::report(e, b, sizeof(b), 1000);
     check("report without any", strstr(b, "yaw rate 624 not seen") && strstr(b, "front wheels CA1 not seen"));
