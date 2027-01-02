@@ -121,7 +121,7 @@ inline bool plainRefused(unsigned fkt, const uint8_t* d, size_t len) {
     return (d[1] >= 0x02 && d[1] <= 0x06) || d[1] == 0x09 || d[1] == 0x0A;
 }
 enum { kRefusals = 3 };   // so many in one guidance: the other layout
-// The same the other way round: a refused command to a field that only the colour layout has, or to its arrow 0x04, with the
+// A refused command to a field that only the colour layout has, or to its arrow 0x04 or distance bar 0x0B, with the
 // code for an instance that is not there (06 or 07, parameter 1). An F15 (584) and an F07 (585) list C00-C07 like the
 // colour layout's cars and refuse those all the time; their iDrive navigation writes a plain 6WA's street 0x02. Of the 23
 // logs with this layout's guidance only theirs have a refusal at all
@@ -129,7 +129,7 @@ inline bool colourRefused(unsigned fkt, const uint8_t* d, size_t len) {
     if (len < 4 || d[0] != 0x00 || (d[2] != 0x06 && d[2] != 0x07) || d[3] != 0x01) return false;
     const unsigned a = d[1];
     return fkt == 0x210 ? a == 0x0C || a == 0x0D || a == 0x10 : fkt == 0x227 ? a == 0x13 : fkt == 0x204 ? a == 0x11 :
-           (fkt == 0x220 || fkt == 0x21D) && a == 0x04;
+           (fkt == 0x220 || fkt == 0x21D || fkt == 0x219 || fkt == 0x21B) && (a == 0x04 || a == 0x0B);
 }
 
 // The size of the drawing area the cluster tells the navigation (52/00 fkt CFF, [01][h][w][..]) whenever the guidance
@@ -144,6 +144,9 @@ inline bool navSize(const uint8_t* d, size_t len, int& w, int& h) {
     return true;
 }
 inline bool hudSized(int w, int h) { return w > 0 && w <= 200 && h > 0 && h <= 120; }
+// The 207 x 152 drawing area a C00-C07 narrow colour HUD reports on 52/00 fkt CFF: smaller than a 6WA cluster (226 x 160)
+// and larger than an F3x mono HUD (184 x 94).
+inline bool colourHudSized(int w, int h) { return w > 200 && w < 220 && h > 120 && h < 156; }
 // Whether a 6WA's guidance shows on its head-up display. The size comes only when the guidance moves, so at the start it is
 // not known, or an old one: the arrow came cut off until the HUD was switched off and on (mecombat's F33, discussion 268).
 // The cluster's state word (82/00 C01) can be asked for at any time: 0x4000 the HUD is on, 0x0004 the guidance is in the

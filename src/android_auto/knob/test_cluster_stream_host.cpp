@@ -60,7 +60,8 @@ enum Kind { kUsual,
                          // and area 0x17 refused on type 0 (383, 336, 428)
             kType4Quiet, // ... and that never sends the word
             kNarrow,     // the colour layout's list, but its fields are not there: a plain 6WA's are (584, 585)
-            kNarrowHud,  // ... with its guidance on the HUD
+            kNarrowHud,  // ... with its guidance on the HUD (state word 5C78)
+            kNarrowColourHud, // ... at 0102 with C01=1218 and 52/00 CFF 207 x 152
             kMoody };    // a plain 6WA by its list (C03-C0A) that refuses its fields all the same (denisvmedia, PR 304)
 struct Setup { const char* name; const char* args[4]; const char* files[4]; bool hud, f15; int later; Kind kind; };
 // files: "name=content" in the package folder. hud: a HUD terminal 82/02 answers; f15: area 0x15 answers 286 x 150;
@@ -111,6 +112,11 @@ const Setup kSetups[] = {
     { "6wa-narrow-forced", { "--6wa", 0 }, { 0 }, false, false, 0, kNarrow },
     { "6wa-narrow-f15", { "--6wa", "--f15-hud", 0 }, { 0 }, false, false, 0, kNarrow },   // the layout forced: it stays
     { "6wa-narrow-hud", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNarrowHud },
+    { "6wa-narrow-207", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNarrowColourHud },
+    { "6wa-narrow-207-hud05", { "--seconds", "99999", 0 }, { "hud-6wa-05=0.70,75,55\n", 0 }, false, false, 0, kNarrowColourHud },
+    { "6wa-narrow-207-late", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNarrowColourHud },
+    { "6wa-narrow-207-off", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNarrowColourHud },
+    { "6wa-narrow-hud05", { "--seconds", "99999", 0 }, { "hud-6wa-05=", 0 }, false, false, 0, kNarrow },
     { "6wa-moves", { "--6wa", 0 }, { 0 }, false, false, 0, kMoves },
     { "6wa-navsays", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNavSays },
 };
@@ -281,7 +287,9 @@ int fakeStat(const char* p, struct stat* st) {
     }
     return r;
 }
+void (*g_atExit)() = 0;
 void fakeExit(int code) {
+    if (g_atExit) g_atExit();
     if (g_out) fclose(g_out);
     fflush(stdout);
     if (g_root.compare(0, 5, "/tmp/") == 0 && system(("rm -rf '" + g_root + "'").c_str()) != 0) code = code ? code : 2;
@@ -316,7 +324,7 @@ public:
         for (size_t i = 0; i < m.data.size(); ++i) fprintf(host::g_out, " %02X", m.data[i]);
         fputc('\n', host::g_out);
         const host::Kind kind = host::g_setup->kind;
-        if (kind == host::kElsewhere || kind == host::kRouted) {
+        if (kind == host::kElsewhere || kind == host::kRouted || kind == host::kNarrowColourHud) {
             if (m.fblock != 0x82) return true;
             if (kind == host::kRouted && m.txType == 4 && m.dst == 0x0101) m.dst = 0x0102;
             if (m.dst != 0x0102) {   // "no such block"
@@ -333,8 +341,14 @@ public:
             if (kind == host::kRefuses) return true;
             uint8_t ids[] = { 0x00, 0x3C, 0x01, 0xC0, 0xA0 };   // 000..003, C01..C0A: a 6WB, a plain 6WA with a HUD
             if (kind == host::kNoHud || kind == host::kMoody) ids[2] = 0x03;   // C03..C0A
-            if (kind == host::kWide || kind == host::kNarrow || kind == host::kNarrowHud || kind == host::kElsewhere || kind == host::kRouted) { ids[2] = 0x00; ids[4] = 0x70; }   // C00..C07
+            if (kind == host::kWide || kind == host::kNarrow || kind == host::kNarrowHud || kind == host::kNarrowColourHud ||
+                kind == host::kElsewhere || kind == host::kRouted) { ids[2] = 0x00; ids[4] = 0x70; }   // C00..C07
             answer(m, 0xC, std::vector<uint8_t>(ids, ids + 5));
+            return true;
+        }
+        if (m.fblock == 0x82 && m.inst == 0 && m.fkt == 0xC01 && m.opType == 1 && kind == host::kNarrowColourHud) {
+            const uint8_t word[] = { 0x12, 0x18 };
+            answer(m, 0xC, std::vector<uint8_t>(word, word + 2));
             return true;
         }
         if (m.fblock == 0x82 && m.inst == 0 && m.fkt == 0xC01 && m.opType == 1 &&
@@ -365,10 +379,12 @@ public:
             answer(m, 0x9, d);
             return true;
         }
-        if ((kind == host::kNarrow || kind == host::kNarrowHud) && !hud && m.data.size() >= 2 && m.data[0] == 0) {   // as in both logs
+        if ((kind == host::kNarrow || kind == host::kNarrowHud || kind == host::kNarrowColourHud) && !hud && m.data.size() >= 2 && m.data[0] == 0) {
             const unsigned a = m.data[1];
-            if ((m.fkt == 0x210 && (a == 0x0C || a == 0x0D || a == 0x10)) || ((m.fkt == 0x220 || m.fkt == 0x21D) && a == 4) ||
-                (m.fkt == 0x227 && a == 0x13) || (m.fkt == 0x204 && a == 0x11)) {
+            const bool colourOnly = (m.fkt == 0x210 && (a == 0x0C || a == 0x0D || a == 0x10)) ||
+                                    ((m.fkt == 0x220 || m.fkt == 0x21D || m.fkt == 0x219 || m.fkt == 0x21B) && (a == 4 || a == 0x0B)) ||
+                                    (m.fkt == 0x227 && a == 0x13) || (m.fkt == 0x204 && a == 0x11);
+            if (colourOnly) {
                 d.push_back(m.fkt == 0x227 || m.fkt == 0x204 ? 0x07 : 0x06); d.push_back(0x01);
                 answer(m, 0x9, d);
                 return true;
@@ -411,7 +427,7 @@ public:
     // results nobody here asked for: the iDrive navigation drawing (a cursor, C06)
     void foreign() {
         const host::Kind k = host::g_setup->kind;
-        Msg q; q.txType = 0; q.dst = k == host::kElsewhere || k == host::kRouted ? 0x0102 : 0x0101; q.fblock = 0x82; q.inst = 0; q.fkt = 0xC06;
+        Msg q; q.txType = 0; q.dst = (k == host::kElsewhere || k == host::kRouted || k == host::kNarrowColourHud) ? 0x0102 : 0x0101; q.fblock = 0x82; q.inst = 0; q.fkt = 0xC06;
         std::vector<uint8_t> d; d.push_back(0); d.push_back(0x1F);
         for (int i = 0; i < 5; ++i) answer(q, 0xD, d);
     }
@@ -447,9 +463,22 @@ private:
 #undef _exit
 
 static void foreignResults() { g_most.foreign(); }
+static void dumpHudXf() {
+    if (host::g_out) fprintf(host::g_out, "# hud_xf %d %.2f %.1f %.1f\n", g_hud05 ? 1 : 0, g_hudScale, g_hudCx, g_hudCy);
+}
 // as in the cars' traces: 268 (C01 5C7C / 5C78, then CFF), 156 (22B 00 01 00 05)
 static void injected(long iter) {
     const host::Kind k = host::g_setup->kind;
+    if (k == host::kNarrowColourHud) {
+        if (!strcmp(host::g_setup->name, "6wa-narrow-207-off")) {
+            if (iter == 2) g_most.size(0x0102, 0x2, 207, 152);
+            if (iter == 100) g_most.size(0x0102, 0x2, 226, 160);
+            return;
+        }
+        const long at = !strcmp(host::g_setup->name, "6wa-narrow-207-late") ? 100 : 2;
+        if (iter == at) g_most.size(0x0102, 0x2, 207, 152);
+        return;
+    }
     if (k == host::kIs6wb && iter == 3) g_most.says(0x0101, 0x82, 0x22B, 0xD, 0x0001, 0x0005);
     if (k == host::kNavSays && (iter == 2 || iter == 100)) g_most.size(0x202A, 0xC, 184, 94);
     if (iter == 2 && !strcmp(host::g_setup->name, "6wb-forced6wa-hud")) g_most.says(0x0101, 0x82, 0xC01, 0xC, 0x5C79, 0);
@@ -471,6 +500,7 @@ static int runSetup(const host::Setup& s, const std::string& shapes, const std::
     host::g_setup = &s;
     host::g_foreign = &foreignResults;
     host::g_inject = &injected;
+    host::g_atExit = &dumpHudXf;
     host::mkdirs(host::g_root + "/fs/ram3/nbt-aa-native/x");
     host::mkdirs(host::g_root + host::kPkg + "x");
     host::mkdirs(host::g_root + "/fs/sda0/opt/nav/region/x");
@@ -579,8 +609,9 @@ static Area15 area15(const std::string& path) {
         }
         // asked together with it while the function list is not known
         const bool qList = !strncmp(line, "000 op1", 7) && strstr(line, "82/00:");
-        if (tail && strstr(line, " 0101 82/")) ++r.wrongAt;          // of interest for a cluster at 0102
+        if (tail && (strstr(line, " 0101 82/") || strstr(line, " 0101 52/"))) ++r.wrongAt;          // of interest for a cluster at 0102
         if (char* at = strstr(line, " 0102 82/")) at[4] = '1';       // the same stream, whatever its address
+        if (char* at = strstr(line, " 0102 52/")) at[4] = '1';
         if (tail && !q15 && !q17 && !qList) r.tail += line;
     }
     free(line);
@@ -592,10 +623,10 @@ static Area15 area15(const std::string& path) {
 // layout's 0x04 / 0x05; B a 6WB's area shown; how often "guidance active" (52/00 fkt 276) went out; and BMW's bar 0x16
 // sent while the arrows went into the wide pair, and into the small one
 // shown: how often the guidance area was shown (everything drawn again)
-struct Pairs { std::string order; int active, asked01, barWide, barSmall, over, overBmw, shown; };
+struct Pairs { std::string order; int active, asked01, barWide, barSmall, barHud, barHudHide, barHudHideAfter, barColour, over, overBmw, shown, hide16, hide09, hide0A; };
 static Pairs pairs(const std::string& path) {
-    Pairs r; r.active = r.asked01 = r.barWide = r.barSmall = r.over = r.overBmw = r.shown = 0;
-    bool bmw = false;
+    Pairs r; r.active = r.asked01 = r.barWide = r.barSmall = r.barHud = r.barHudHide = r.barHudHideAfter = r.barColour = r.over = r.overBmw = r.shown = r.hide16 = r.hide09 = r.hide0A = 0;
+    bool bmw = false, barHudSeen = false;
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return r;
     char* line = 0; size_t cap = 0;
@@ -606,6 +637,12 @@ static Pairs pairs(const std::string& path) {
         if (!strncmp(line, "276 ", 4) && strstr(line, "52/00: 00")) ++(bmw ? r.overBmw : r.over);
         if (!strncmp(line, "C01 op1", 7)) ++r.asked01;
         if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 01 01")) ++r.shown;
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 0B 00")) { ++r.barHudHide; if (barHudSeen) ++r.barHudHideAfter; }
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 16 00")) ++r.hide16;
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 09 00")) ++r.hide09;
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 0A 00")) ++r.hide0A;
+        if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 0B ")) { ++r.barHud; barHudSeen = true; }
+        if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 13 ")) ++r.barColour;
         if (!strncmp(line, "227 ", 4) && strstr(line, "82/00: 00 16 ") && !r.order.empty())
             ++(r.order[r.order.size() - 1] == 's' ? r.barSmall : r.barWide);
         if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 17 01")) c = 'B';
@@ -698,6 +735,44 @@ static int latin1Texts(const std::string& s) {
     }
     return n;
 }
+static int utf16Texts(const std::string& s) {
+    int n = 0;
+    for (size_t at = 0; (at = s.find("210 op6", at)) != std::string::npos; ++at) {
+        const size_t d = s.find(" 82/00: ", at);
+        if (d != std::string::npos && d < s.find('\n', at) && !s.compare(d + 14, 2, "00")) ++n;
+    }
+    return n;
+}
+static int instTexts(const std::string& s, const char* instHex) {
+    int n = 0;
+    const std::string needle = std::string("82/00: 00 ") + instHex + " ";
+    for (size_t at = 0; (at = s.find("210 op6", at)) != std::string::npos; ++at) {
+        const size_t nl = s.find('\n', at);
+        const size_t d = s.find(needle, at);
+        if (d != std::string::npos && d < nl) ++n;
+    }
+    return n;
+}
+static std::string hudXfOf(const std::string& path) {
+    std::string res;
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return res;
+    char* line = 0; size_t cap = 0;
+    while (getline(&line, &cap, f) > 0)
+        if (!strncmp(line, "# hud_xf ", 9)) {
+            res = line + 9;
+            while (!res.empty() && (res[res.size() - 1] == '\n' || res[res.size() - 1] == '\r')) res.erase(res.size() - 1);
+        }
+    free(line);
+    fclose(f);
+    return res;
+}
+static bool bar0BHiddenAfterValue(const std::string& s) {
+    const size_t val = s.find("82/00: 00 0B 00 00 00 ");
+    if (val == std::string::npos) return false;
+    const size_t hide = s.find("82/00: 00 0B 00\n", val);
+    return hide != std::string::npos;
+}
 static std::string asFast(std::string s) {
     for (size_t at = 0; (at = s.find(" tx4 ", at)) != std::string::npos; ++at) s[at + 3] = '0';
     return s;
@@ -779,6 +854,7 @@ int main(int argc, char** argv) {
     std::map<std::string, Type4> slow;
     std::map<std::string, Range> scale;
     std::map<std::string, Small> pictures;
+    std::map<std::string, std::string> hudXf;
     for (size_t i = 0; i < host::kSetupCount; ++i)
         for (int with = have ? 1 : 0; with >= 0; --with) {
             char out[] = "/tmp/nbt-cluster-stream-out-XXXXXX";
@@ -803,7 +879,7 @@ int main(int argc, char** argv) {
                 check(n + ": filled shapes only, no lines", r.fills > 0 && !r.lines);
                 if (r.ownPair || r.lines || r.firstBar) printf("     %d pictures, own pair %d, bar off %d on %d, lines %d, fills %d\n", r.pictures, r.ownPair, r.barOff, r.barOn, r.lines, r.fills);
             }
-            if (!with) { found[host::kSetups[i].name] = area15(out); went[host::kSetups[i].name] = pairs(out); slow[host::kSetups[i].name] = type4(out); scale[host::kSetups[i].name] = range16(out); }
+            if (!with) { found[host::kSetups[i].name] = area15(out); went[host::kSetups[i].name] = pairs(out); slow[host::kSetups[i].name] = type4(out); scale[host::kSetups[i].name] = range16(out); hudXf[host::kSetups[i].name] = hudXfOf(out); }
             if (with || !have) pictures[host::kSetups[i].name] = smallPair(out);
             unlink(out);
         }
@@ -830,6 +906,8 @@ int main(int argc, char** argv) {
         { "6wa-wide-off", "w", true }, { "6wa-wide-forced-off", "w", true }, { "6wa-f15-off", "w", true },
         { "6wa-refuses-off", "w", true }, { "6wa-moody", "w", true },
         { "6wa-narrow", "cw", true }, { "6wa-narrow-forced", "cw", true }, { "6wa-narrow-f15", "c", false }, { "6wa-narrow-hud", "cs", true },
+        { "6wa-narrow-207", "cs", true }, { "6wa-narrow-207-hud05", "cs", true }, { "6wa-narrow-207-late", "cws", true },
+        { "6wa-narrow-207-off", "csw", true }, { "6wa-narrow-hud05", "cs", true },
         { "type4", "Bs", true }, { "type4-forced", "s", true }, { "type4-quiet", "Bs", true }, { "type4-quiet-forced", "ws", true },
         { "at0102", "c", false }, { "at0102-routed", "c", false }, { "at0102-6wa", "c", false }, { "at0102-f15", "c", false },
         { "at0102-6wb", "B", false },
@@ -910,9 +988,37 @@ int main(int argc, char** argv) {
     check("a plain list and refused fields: the plain layout stays", !found["6wa-moody"].colourDist);
     check("the colour layout's list, its fields refused: then the same stream as a plain 6WA's", !found["6wa-narrow"].tail.empty() &&
           found["6wa-narrow"].tail == found["6wa"].tail && found["6wa-narrow-forced"].tail == found["6wa"].tail);
-    check("... with the guidance on the HUD: that one's stream", !found["6wa-narrow-hud"].tail.empty() &&
-          found["6wa-narrow-hud"].tail == found["6wa-onhud"].tail);
     check("... the layout forced: it stays", !found["6wa-narrow-f15"].plainDist);
+    // narrow HUD (6wa-narrow-hud, 6wa-narrow-207, 6wa-narrow-207-hud05, 6wa-narrow-207-late, 6wa-narrow-hud05): bar 0x0B, no 0x13/229, UTF-16BE texts
+    static const char* const kNarrowHudNames[] = { "6wa-narrow-hud", "6wa-narrow-207", "6wa-narrow-207-hud05", "6wa-narrow-207-late", "6wa-narrow-hud05" };
+    for (size_t i = 0; i < 5; ++i) {
+        const std::string n = kNarrowHudNames[i];
+        const Pairs& p = went[n];
+        const std::string& tail = found[n].tail;
+        const bool late = n == "6wa-narrow-207-late";
+        check(n + (late ? ": switches from 0x16 to 0x0B (hidden after value), never 0x13, no 229"
+                        : ": bar on 0x0B (hidden after value), never 0x16 or 0x13, no 229"),
+              p.barHud > 0 && p.barHudHideAfter > 0 && bar0BHiddenAfterValue(tail) &&
+              (late ? p.barWide > 0 && !p.barSmall : !p.barWide && !p.barSmall) && !p.barColour && !scale[n].sent);
+        check(n + ": all 210 texts in UTF-16BE, no Latin-1, no 0x0C/0x10",
+              !tail.empty() && !latin1Texts(tail) && utf16Texts(tail) > 5 && !instTexts(tail, "0C") && !instTexts(tail, "10"));
+    }
+    check("6wa-narrow-207: no 0x16 in tail", found["6wa-narrow-207"].tail.find("82/00: 00 16") == std::string::npos);
+    check("6wa-narrow-207: all messages in tail sent to 0102", !found["6wa-narrow-207"].wrongAt);
+    check("6wa-narrow-207: no redundant 300ms double show after fallback", went["6wa-narrow-207"].shown == went["6wa"].shown + 1);
+    check("6wa-narrow-207: default transform is 0.85, 86, 64 (not F3x 0.66, 58, 45)", hudXf["6wa-narrow-207"] == "1 0.85 86.0 64.0");
+    check("6wa-narrow-207-hud05: hud-6wa-05 overrides default transform", hudXf["6wa-narrow-207-hud05"] == "1 0.70 75.0 55.0");
+    check("6wa-narrow-207-late: hides 0x16, 0x09, 0x0A on switch", went["6wa-narrow-207-late"].hide16 > 0 &&
+          went["6wa-narrow-207-late"].hide09 > 0 && went["6wa-narrow-207-late"].hide0A > 0);
+    check("6wa-narrow-207-late: switches to 0.85, 86, 64 on late 207 x 152", hudXf["6wa-narrow-207-late"] == "1 0.85 86.0 64.0" &&
+          found["6wa-narrow-207-late"].tail == found["6wa-narrow-207"].tail);
+    check("6wa-narrow-207-off: switches back to 0x09/0x0A and 0x16, hides 0x0B",
+          went["6wa-narrow-207-off"].barHud > 0 && went["6wa-narrow-207-off"].barHudHideAfter > 0 &&
+          went["6wa-narrow-207-off"].barWide > 0 && !went["6wa-narrow-207-off"].barColour &&
+          hudXf["6wa-narrow-207-off"] == "0 0.66 58.0 45.0" &&
+          !found["6wa-narrow-207-off"].tail.empty() && found["6wa-narrow-207-off"].tail == found["6wa"].tail);
+    check("6wa-narrow-hud05: empty hud-6wa-05 keeps 0.63, 60, 51 with bar 0x0B and UTF-16BE", hudXf["6wa-narrow-hud05"] == "1 0.63 60.0 51.0");
+    check("6wa-narrow-hud: keeps F3x transform 0.66, 58, 45", hudXf["6wa-narrow-hud"] == "1 0.66 58.0 45.0");
     printf("%d checks, %d failed\n", g_n, g_bad);
     return g_bad ? 1 : 0;
 }

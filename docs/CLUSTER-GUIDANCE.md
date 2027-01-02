@@ -133,8 +133,11 @@ Seen in the logs and traces of the discussions, simulated on a PC (`test_cluster
 - A cluster that answers nothing at the start is asked again, up to nine times (287).
 - A 6WA whose list is not known and that refuses area 0x15 with an ErrorAck is asked again while a phone is connected (102). One that refuses the
   6WA-extended's own fields gets the 6WA-full's layout (102, 287): no 6WA-extended refused them in any log.
-- A 6WA-full by its list that says the 6WA-full's fields are not there gets the 6WA-extended's layout, until the next restart: an
-  F15 (584) and an F07 (585). No other 6WA-full refused them in any log. `cluster-f15-hud` keeps the 6WA-full's layout.
+- A 6WA-full by its list that reports the 6WA-full's fields (`0x0C`, `0x0D`, `0x10`, `0x13`, `0x11`, `0x04`, or `0x0B`) as missing
+  switches to the 6WA-extended's layout until the next restart (584, 585). `cluster-f15-hud` keeps the 6WA-full's layout.
+  On a `C00-C07` cluster in that fallback whose HUD shows the guidance (state word or a `207 x 152` `52/00` `CFF` drawing area),
+  pictures go into `0x05 / 0x06` (default `0.85,86,64` for `207 x 152`; `hud-6wa-05` overrides), the distance bar uses `0x0B`,
+  and `0x210` texts are sent in UTF-16BE (`0x00`).
 - With `cluster-6wa` a cluster is asked for a 6WB's area 0x17 as well, in turns with 0x15, until it answers (every 5 s for two
   minutes, then every 30 s, while a phone is connected): r56jar's F11 refused every area at one start and answered 0x17 at another
   (383). Its answer puts the arrow into 0x05 / 0x06. Not asked again when the function list names a 6WA.

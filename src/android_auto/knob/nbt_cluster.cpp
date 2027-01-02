@@ -92,13 +92,15 @@ const ClusterLayout kF15Hud = { 0x01, 0x10, 0x0D, 0x04, 0x05, 0x0C, 0x13, 0x08, 
 // a text line of 18 capitals ("ABCDEFGHIJKLMNOPQR"). Its palette: 0x04 white, 0x0A black, 0x0B red.
 // 0x16: BMW's bar again (owner 2026-12-18) once the strips over the big area turned out to be other areas left on, switched
 // off at each show now; for a day it was drawn by us into the big area instead
-const unsigned k6waWideA = 0x09, k6waWideB = 0x0A, k6waWideBar = 0x16, k6waStreet = 0x02;
+const unsigned k6waWideA = 0x09, k6waWideB = 0x0A, k6waWideBar = 0x16, k6waHudBar = 0x0B, k6waStreet = 0x02;
 const int k6waStreetCols = 18;
 const uint8_t k6waWhite = 0x04, k6waBlack = 0x0A, k6waRed = 0x0B;
-bool g_plain6wa = false;  // a 6WA with the plain layout (k6wa): BMW's pictures as made for its wide area 0x09 / 0x0A
-bool g_colour6wa = false; // ... with the colour layout (kF15Hud)
+volatile bool g_plain6wa = false;  // a 6WA with the plain layout (k6wa): BMW's pictures as made for its wide area 0x09 / 0x0A
+volatile bool g_colour6wa = false; // ... with the colour layout (kF15Hud)
 bool g_wide6wa = false;   // a plain one drawn into that area (else into 0x05 / 0x06: scaled for the HUD, unscaled with cdetect::besideHud)
 bool g_small6wa = false;  // ... a 6WB forced to 6WA (cdetect::has17): BMW draws into 0x05 / 0x06 there, unscaled
+bool g_narrowC00 = false; // a C00-C07 cluster that fell back from the colour layout to the plain layout (colourRefused)
+bool g_narrowHud = false; // ... currently drawn for its HUD (0x05 / 0x06, bar 0x0B, UTF-16BE texts)
 const unsigned kHudSubs[] = { 0x09, 0x0A, 0x0B, 0x0F, 0x11, 0x13, 0x14 };
 bool g_6wa = false;
 volatile bool g_fastTx = false;       // the cluster's commands on transmission type 0 (sendTo) ...
@@ -111,6 +113,8 @@ double g_hudScale = 0.63, g_hudCx = 60, g_hudCy = 51;
 // ... when the cluster says so itself: the line that fits for the owners of an F34, an F82 and two F32s
 // (discussions 69, 70, 240, 45); BMW's far arrow at x 41..77
 const double kHudFoundScale = 0.66, kHudFoundCx = 58, kHudFoundCy = 45;
+// C00-C07 narrow colour HUD (52/00 fkt CFF = 207 x 152): keeps eceusa/bin view 1201/1401 inside x=50..127, y=0..103.
+const double k6waColourHudScale = 0.85, k6waColourHudCx = 86.0, k6waColourHudCy = 64.0;
 const double k6waCx = 86, k6waCy = 72;
 bool g_xf = false;                                   // polyline(): map the 6WA cluster geometry onto the HUD surface
 volatile int g_probeFktDone = 0, g_probeFktHasC01 = 0, g_probeC04 = -1, g_probeC04Op = -1;
@@ -486,8 +490,8 @@ void sendTo(uint16_t dst, uint8_t inst, uint16_t fkt, const std::vector<uint8_t>
     // a 6WB's cluster and HUD take a line colour (218) only as a Start, as BMW's navigation sends it: as a StartResultAck
     // they answer error 04 and keep the last one or white (car logs 2026-12-18 and 2026-12-22; KOMBI 16E6 0x802F09D4)
     m.dst = dst; m.src = 0; m.fblock = kFb; m.inst = inst; m.fkt = fkt; m.opType = fkt == 0x218 ? 0 : 6; m.hdrTag = 0xFFFFu;
-    // the clusters that want type 4 get their texts in UTF-16 (336: boxes for letters)
-    m.data = !hud && g_slowOnly && fkt == 0x210 ? ctext::inUtf16(data) : data;
+    // the clusters that want type 4 and C00-C07 narrow HUDs get their texts in UTF-16 (336: boxes for letters)
+    m.data = !hud && (g_slowOnly || g_narrowHud) && fkt == 0x210 ? ctext::inUtf16(data) : data;
     if (track) {
         pthread_mutex_lock(&g_mx);
         Pending& p = g_pend[g_pendNext++ % kPend];
@@ -787,7 +791,7 @@ void streetText(unsigned inst, const std::string& coded) {
     static bool said = false;
     if (ctext::wide(coded)) {
         if (!said) { printf("[cluster] street outside Latin-1: sent in UTF-16\n"); said = true; }
-        text(inst, "");
+        if (!g_narrowHud || g_slowOnly) text(inst, "");
     }
     std::vector<uint8_t> b; put16(b, inst); b.insert(b.end(), coded.begin(), coded.end()); send(0x210, b);
 }
@@ -825,8 +829,10 @@ void clear6wa(const ClusterLayout& layout) {
 // HUD without hud-6wa-05, PR 304). Not on a 6WB forced to 6WA: which area BMW's bar has there is not known
 // the clusters on type 4 have it too, small area or not: BMW's navigation shows it on r56jar's (383), ours on bforecast's (428)
 bool plain6waBar() { return g_plain6wa && (!g_small6wa || g_slowOnly); }
+unsigned plain6waBarInst() { return g_narrowHud ? k6waHudBar : k6waWideBar; }
 // a 6WB forced to 6WA draws into its cluster with the HUD on as well: its word does not count
 int place6wa() { return cdetect::placeWord(g_state6wa, g_sizeNewer != 0, g_navW, g_navH); }
+bool narrowOnColourHud() { return g_narrowC00 && cdetect::colourHudSized(g_navW, g_navH); }
 bool guidanceOnHud() { return cdetect::onHud(g_small6wa ? -1 : place6wa(), g_navW, g_navH); }
 // everything of ours in a 6WA layout but its area (the caller hides that last)
 void hide6wa(const ClusterLayout& layout) {
@@ -837,7 +843,7 @@ void hide6wa(const ClusterLayout& layout) {
     visible(layout.dist, false); visible(layout.unit, false);
     if (!layout.street) { text(k6waStreet, ""); visible(k6waStreet, false); }   // a plain 6WA's street line
     if (g_wide6wa) { visible(k6waWideA, false); visible(k6waWideB, false); }
-    if (plain6waBar()) visible(k6waWideBar, false);
+    if (plain6waBar()) visible(plain6waBarInst(), false);
     clear6wa(layout);
 }
 
@@ -2416,7 +2422,7 @@ int main(int argc, char** argv) {
         if (g_6wa && colourHud && g_colour6wa && !colourForced && !bmw && g_refused >= cdetect::kRefusals) {
             printf("%9.3f [cluster] the colour HUD layout's fields are refused (%u times): the plain layout from here on\n", t / 1000.0, g_refused);
             if (shown) { hide6wa(layout); visible(layout.area, false); }
-            layout = k6wa; colourHud = false; plainOnly = true;
+            layout = k6wa; colourHud = false; g_colour6wa = false; plainOnly = true; g_narrowC00 = true;
             ask15 = false; shown = false; g_askState = 1;
         }
         // cluster-6wa on a cluster that has the 6WB's area: a 6WB whose navigation draws a 6WA's areas (cdetect::has17)
@@ -2429,14 +2435,14 @@ int main(int argc, char** argv) {
         // (Deadlesszombie's F82, discussion 268), and the two differ in size. Drawn again 300 ms later (the cluster may need a
         // moment)
         if (g_6wa) {
-            static int state = -1; static bool small = false; static long long at = 0;
+            static int state = -1; static int small = 0; static long long at = 0;
             if (g_askState) {   // a car that does not send the word by itself (mecombat's F33): asked for after a move
                 g_askState = 0;
                 if (!colourHud && g_probeFktHasC01) mostGet(g_kombi, kFb, 0xC01);
             }
-            const int now = place6wa(); const bool hud = guidanceOnHud();
+            const int now = place6wa(); const int hud = narrowOnColourHud() ? 2 : guidanceOnHud() ? 1 : 0;
             if (now != state || hud != small) {
-                if (state != -1 || hud != small) at = t + 300;
+                if (shown && (state != -1 || hud != small)) at = t + 300;
                 state = now; small = hud;
             }
             if (at && t >= at) {
@@ -2537,6 +2543,8 @@ int main(int argc, char** argv) {
                     pairShown(layout.dec, layout.dec, false); pairShown(layout.lane, layout.lane, false);
                     visible(layout.bar, false);   // until 320 m (below)
                 }
+                g_refused = 0;
+                g_plain6wa = !colourHud; g_colour6wa = colourHud;
                 if (FILE* f = fopen(k6waHud05Flag, "r")) {
                     double s = 0, cx = 0, cy = 0;
                     g_hudScale = 0.63; g_hudCx = 60; g_hudCy = 51;   // an empty file, as before
@@ -2545,14 +2553,15 @@ int main(int argc, char** argv) {
                     g_hud05 = true;
                 } else {   // without the file: when the cluster says that the guidance shows on the HUD
                     const bool was = g_hud05;
-                    g_hud05 = !colourHud && guidanceOnHud();
-                    g_hudScale = kHudFoundScale; g_hudCx = kHudFoundCx; g_hudCy = kHudFoundCy;
+                    const bool chud = g_plain6wa && narrowOnColourHud();
+                    g_hud05 = g_plain6wa && (guidanceOnHud() || chud);
+                    if (chud) { g_hudScale = k6waColourHudScale; g_hudCx = k6waColourHudCx; g_hudCy = k6waColourHudCy; }
+                    else { g_hudScale = kHudFoundScale; g_hudCx = kHudFoundCx; g_hudCy = kHudFoundCy; }
                     if (g_hud05 != was) printf("[cluster] 6WA picture at the %s size (word %04X, area %d x %d)\n", g_hud05 ? "HUD's" : "cluster's",
                                                 (unsigned)(place6wa() & 0xFFFF), g_navW, g_navH);
                 }
-                g_refused = 0;
+                g_narrowHud = g_plain6wa && g_narrowC00 && g_hud05;
                 // a plain 6WA: BMW's pictures' whole field 0x09 / 0x0A (above), the small pair left empty
-                g_plain6wa = !colourHud; g_colour6wa = colourHud;
                 g_wide6wa = g_plain6wa && !g_hud05 && !g_small6wa && !cdetect::besideHud(place6wa());
                 // the small pair hidden too: it lies over the big one, and once swapped in it stayed on, its right edge
                 // (about x 190 of 0x09) shading our sign there (car 2026-12-18, also with the cluster's bar never used)
@@ -2567,6 +2576,8 @@ int main(int argc, char** argv) {
                         if (a == k6waWideA || a == k6waWideB) continue;
                         visible(a, false);
                     }
+                else if (g_narrowHud)
+                    visible(k6waHudBar, false);   // clear any stale bar before ph >= 3 shows it again
                 if (!layout.street) { text(k6waStreet, ""); visible(k6waStreet, true); }
                 shown6waStreet = "\x01";
                 cur6waBuf = g_wide6wa ? k6waWideB : layout.drawB; curLane = layout.lane + 1;
@@ -2783,13 +2794,14 @@ int main(int argc, char** argv) {
                 if (layout.street) {   // colour HUD: the top line, about 22 columns
                     if (topText != shownStreet) { hudText(layout.street, ctext::fitStreet(ctext::codePoints(topText), 22)); shownStreet = topText; }
                 }
-                if (plain6waBar()) {   // BMW's bar 0x16 as on the 6WB: from its MAIN point (gvBar), hidden before it and at a destination
+                if (plain6waBar()) {   // BMW's bar 0x16 (0x0B on a C00-C07 narrow HUD) as on the 6WB: from its MAIN point (gvBar), hidden before it and at a destination
+                    const unsigned bi = plain6waBarInst();
                     if (ph >= 3 && btype != 3) {
                         const int v = gvBar(n.dist);
-                        if (g_slowOnly && !barRanged) { barRange(k6waWideBar); barRanged = true; }   // once each time we show up
-                        if (v != lastBar) { bar(v, k6waWideBar); lastBar = v; }
-                        if (!barShown) { visible(k6waWideBar, true); barShown = true; }
-                    } else if (barShown) { visible(k6waWideBar, false); barShown = false; lastBar = -1; }
+                        if (g_slowOnly && !barRanged) { barRange(bi); barRanged = true; }   // once each time we show up
+                        if (v != lastBar) { bar(v, bi); lastBar = v; }
+                        if (!barShown) { visible(bi, true); barShown = true; }
+                    } else if (barShown) { visible(bi, false); barShown = false; lastBar = -1; }
                 }
                 if (!layout.street) {   // a plain 6WA's street line 0x02, 18 columns (none: empty)
                     const std::string street = ctext::street(topText, k6waStreetCols);
