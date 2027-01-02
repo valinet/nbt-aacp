@@ -19,6 +19,17 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   head-up display, mcskillet7797, discussion 363).
 - **The roller works again after a phone call.** On cars whose list of sound sources always holds a few extra ones, the first
   call never counted as over, and the roller stayed with iDrive until a restart (samcastello-png, 480): car.
+- **The installer logs in as `admin` when it finds SSH on port 8000 by itself,** and as `root` on the others. A user you typed in
+  stays (EricSongXinLe, #581): car (F15).
+- **The installer no longer says "not found" when the gateway is silent and SSH is on port 31 or 8000.** It gave up after port 22:
+  Windows needs a little over a second to say that a port is closed, and it waited one (CamelotActual, 501): host.
+- **The installer finds the car on the cable after a wireless ENET adapter.** With the window left open it kept the address the
+  head unit had behind the adapter, so on the cable the car was "not found", and restart and logs failed (501): host.
+- **MODE to the radio with our song list still open in the cluster:** the radio's list stays there. Ours went over it and closed
+  it, so the roller moved in a list nobody could see (samcastello-png, 480): host.
+- **MODE back to CarPlay or Android Auto says so in the cluster and the head-up display,** for 3 seconds. iDrive shows a line of its
+  own on the way to the radio but none on the way back, so it stayed empty there (JoelOnTheNet, 495, fixed by logisk): car (F07),
+  half a second later than it comes now.
 - **A quick turn of the roller moves as many rows as you turned.** Anything faster than one step at a time was thrown away
   (480, #313): host.
 - **Wireless CarPlay that came back very quickly is CarPlay for the roller too.** With the iPhone's Bluetooth connected already,
@@ -28,6 +39,15 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 - **Waze's arrows with Bold Text on.** With that setting (Accessibility > Display & Text Size on the iPhone) the letters on Waze's
   card are thicker than the ones our reader knew, so it threw the whole card away. It reads both now (lukkrudog and
   bogdann16, discussions 443 and 454): host, with the cards of both phones.
+- **Waze's straight arrow with a small 2 over it is shown.** The reader only knew the smaller straight arrow, so the cluster and the
+  head-up display had the distance but no arrow there (ghreyy59): host, with the cards of two cars.
+- **Waze's street names at turns with lanes.** With the lanes under it, the picture the iPhone draws for us had no room left for the
+  street at a roundabout, a tall arrow or a road sign, so the iPhone left it out, and the cluster and the head-up display stayed empty there.
+  We ask for a taller picture now. Letters that touch each other are no longer dropped ("Vytenio g." was "Venio g."), nor the 5 in
+  "D750" or the Polish ł (ghreyy59): host, with the cards kept in cars; the taller picture not yet with an iPhone.
+- **6WB cluster: the big arrow has the right colour after a change to Eco Pro, Sport or back.** At night it stayed in the colour of the
+  mode before while everything else changed: the cluster takes its new colours half a second after the change, and we had drawn
+  the arrow again before that. It comes right about three seconds after the change now (ghreyy59): host.
 - **The basic cluster (KOMBI low, no 6WA/6WB; e.g. an F30 316d with NBT) shows the steering wheel's lists.** Track, phone
   list, call screens and overlay menu put their focused row on the cluster's one line in place of "Not available".
   nbt_knob finds the cluster type by itself at start, also when the cluster sits at 0102 (stanislavnastasiu-dev, #251,
@@ -138,6 +158,9 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   stayed black for 18 s, as the camera was closed again at once; the phone is asked for a new picture then too, and when it
   connects while they are open: host.
 
+- **No restart of the head unit when the side cameras open.** BMW's video driver leaves a pointer unset when a picture starts, and
+  closing that picture can crash on it. We cleared it for every picture but the first, and making room for the cameras is what
+  closes the first one (Selberg666's log, #408): host.
 - **The picture is back about half a second sooner after the side cameras, and at the start** (0.7 s with the large info box).
   The info box's round corners were worked out for every pixel each time, and the picture waited for it (logs of an F10 and of
   harryberlin's F11): host.
@@ -154,6 +177,8 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 - **NAV, MEDIA and TEL over the rear camera, set to go to CarPlay or Android Auto, bring it up.** They did nothing: iDrive no
   longer got the press, and we never took the rear camera off the screen. Now the button closes it, as MENU does (found by
   wolffire201, discussion 495): host.
+- **No blank page after NAV or PHONE with the ignition off.** iDrive doesn't open them then, so our page stayed with its picture
+  off. The picture comes back after 3 seconds now (TomasTomce, discussion 600): host.
 - **BACK out of a camera brings CarPlay or Android Auto back,** the rear camera, the side view and night vision. Since 199 the rear
   camera ignored it: iDrive only goes back to a page that counts at least as much as the camera, and ours didn't (found by
   wolffire201, discussion 495): host.
@@ -162,7 +187,10 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 
 - **No echo for the caller when you answer a WhatsApp call (CarPlay).** The car's echo cancelling sometimes came seconds after the
   answer; our microphone was open by then and it got nothing for the whole call. Now ours closes the moment the car's wants to
-  open (allexxm2003-crypto's log, #249): host.
+  open (allexxm2003-crypto's log, #249): car (F16, build 218).
+- **CarPlay with "Resume playback when session starts" off leaves the radio on.** We told the iPhone it may take the sound whenever
+  it likes, and it did, a few seconds after connecting. With the option off it's told to wait until you start something
+  (angelospathis12, discussion 424): host, not yet with an iPhone.
 - **Wireless CarPlay and Android Auto end when you switch the car off.** They went on till the head unit slept, over 5 minutes in
   one log, with the phone on our Wi-Fi and its sound going to a car that is muted. Now they end about 5 s after ignition and radio
   are both off, and come back with either; pressing START twice doesn't count. After that it is like a start: "Bring session to
@@ -198,7 +226,7 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   to 3 % slower than the car plays it. It goes out at the music's rate now, so nothing is converted twice (tofandao-stack's logs,
   OrpheeGT's idea, logisk, #405): car (F10). And the next bit of sound is due from when the last one was due, not from when we were
   done with it, as Android Auto has had it since 21 December: host.
-- **How loud the music stays during a navigation prompt is a setting now.** Settings > Navigation > "Music in navigation",
+- **How loud the music stays during a navigation prompt is a setting now.** Settings > Sound > "Music in navigation",
   0 to 100 % in 5 % steps, 25 % (as before) by default, greyed out while the music is muted instead. With "Audio gain"
   above 0 dB the music still dips a little under a prompt (the limiter works on the mix) (cosminr86, #464): car (F10, Android Auto),
   not driven with CarPlay yet.
@@ -290,8 +318,20 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
   Bluetooth) came along, because our page had been put under that list (found by cosminr86, #464): emulator.
 - **A short BACK on CarPlay's home screen stays in CarPlay.** With nothing to go back to, the iPhone asks for the car's own screen,
   and we took that for a push on the BMW icon and opened iDrive. Holding BACK, or the BMW icon, goes to iDrive (ghreyy59's F10): host.
-- **MENU can open the phone's home screen.** Tick "MENU button" under Interaction > Forward controller buttons; hold BACK for iDrive
-  then. Off unless you tick it (ghreyy59): host.
+- **MENU can open the phone's home screen.** Tick "MENU button" under Interaction > Controller and steering wheel buttons; hold BACK
+  for iDrive then. Off unless you tick it (ghreyy59): car (F10).
+- **MENU and the long press of the controller go to CarPlay's Dashboard with one press,** whatever is on the screen, and stay there.
+  It took two, and on the Dashboard a press opened the page with the icons: the iPhone's own home key only swaps the two
+  (ghreyy59's F10): host.
+- **The first turn of the controller after MENU goes the way you turned it.** iDrive gives the controller a new starting point on MENU,
+  and we took the turn from the old one, up to 45 steps the wrong way (JoelOnTheNet, 495, fixed by logisk): car (F07).
+- **MEDIA out of CarPlay or Android Auto leaves nothing of our page over iDrive's list.** At the first press after a start its edge and
+  the round icon stayed there (S1rWellingt0n, #580): car (F82, parked, on an older version).
+- **The Settings are tidied up: every option is there once, where it belongs** (ghreyy59). The long press of BACK and of the voice
+  button are under Interaction > Controller and steering wheel buttons, with the others; both navigation sound options are under Sound; Overlay
+  opens with one push less; its side, the rounded corners and Android Auto's DPI are under Display, the frame rate under
+  Developer Options. Gone, as nobody used them: "Hide image" and "Phone button shows Favourites first" (hold PHONE for the
+  favourites). What you had set stays set: host.
 - **One small volume bar at the top, in the phone's own style.** With Android Auto it is after Material 3's slider, light by day and
   dark at night, between the turn banner and the media card (zikson, #374): car (F10, by eye, on 2026.12.24.150's code).
   With CarPlay it is a bar that fills up like the iPhone's own, with the percentage in it, easy to see on a light and on a dark

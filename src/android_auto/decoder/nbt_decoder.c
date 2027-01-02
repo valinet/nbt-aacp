@@ -454,7 +454,6 @@ static void display_sync(void);
  * picture); out_h = the height of those buffers (the window shows a whole buffer), h for the whole picture */
 static void car_release(int streamed);
 static unsigned long g_turn;       /* the stream's buffer for the next picture */
-static int g_handed_back;          /* a stream of this process was closed before */
 enum { CVIDEO_CAPTURE_AT = 0x5c };
 
 static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, const struct rect* source,
@@ -471,10 +470,9 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
         say("video: VideoOpen failed 0x%08x", r);
         return -1;
     }
-    /* VideoOpen leaves this field as the heap had it and VideoClose destroys what it points to: in a second stream that
-     * ended the program and the head unit reset (PCichowczyc's F11, discussion 120) */
-    if (g_handed_back)
-        *(void**)((uint8_t*)g_car.stream + CVIDEO_CAPTURE_AT) = 0;
+    /* VideoOpen leaves this field as the heap had it and VideoClose destroys what it points to: that ended the program and the
+     * head unit reset (PCichowczyc's F11, discussion 120; the first stream too: Selberg666's F10, issue 408) */
+    *(void**)((uint8_t*)g_car.stream + CVIDEO_CAPTURE_AT) = 0;
     g_turn = 0;
     const struct conf_video conf = {(uint32_t)w, (uint32_t)h, 1.0f, (float)STREAM_FPS, 0, decoder, 0, 0, 0, 50000000u, 0,
                                     surfaces, STREAM_ID};
@@ -588,7 +586,6 @@ static void car_release(int streamed)
     nv_unlock(nvl);
     g_car.stream = 0;
     g_car.ready = 0;
-    g_handed_back = 1;
     say("video: stream closed (stream 0x%08x, buffers 0x%08x, close 0x%08x)", r1, r2, r3);
 }
 
@@ -3461,23 +3458,6 @@ static int session_running(long long now)
     return g_win.running;
 }
 
-/* "Debug interaction" in iDrive's Advanced settings (user 2026-11-28): decoder.debuginteraction in the package keeps
- * the picture hidden (the session, sound and input go on), so what iDrive does on our pages can be seen. Looked at
- * once a second. */
-static int debug_interaction(long long now)
-{
-    static long long at;
-    static int on;
-    if (now >= at) {
-        at = now + 1000;
-        const int v = access(RT_DIR "/decoder.debuginteraction", F_OK) == 0;
-        if (v != on)
-            say("debug interaction %s: picture %s", v ? "on" : "off", v ? "kept hidden" : "as usual");
-        on = v;
-    }
-    return on;
-}
-
 /* 2: reverse just engaged (for 1 s), 1: parking assistant on, 0: neither.
  * Our picture has to stop at once: the window server needs about 0.25 s of silence from our stream before the
  * camera's stream starts, otherwise it asserts when the camera closes and the head unit resets (DECODER.md). */
@@ -3518,7 +3498,7 @@ static void window_policy_locked(void)
     /* a picture of this session first: the stream still holds the previous session's last one */
     const int page = access(HIDDEN_FILE, F_OK) != 0;
     const int behind = !camera && access(BEHIND_FILE, F_OK) == 0, was_behind = g_win.behind;
-    int show = g_win.last_picture && (page || behind) && session_running(now) && !debug_interaction(now) && camera != 2;
+    int show = g_win.last_picture && (page || behind) && session_running(now) && camera != 2;
     if (!page && !behind)
         g_win.away_at = now;
     /* a still screen: the phone's keep-alive (CP_ALIVE) counts as its picture once one has come */
