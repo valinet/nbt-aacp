@@ -31,7 +31,6 @@ enum {
     AT_LATE_MS = 5000,     /* further off: another clock, not a late message */
     AT_LATE_MIN_MS = 300,  /* as much is a late message or another clock, less is how they come */
     AT_LATE_ROW = 3,       /* more late ones in a row: another clock */
-    AT_MAP_MS = 5000,      /* no position for so long: BMW's navigation is better than none */
     AT_STILL_MS = 1000     /* before the yaw rate's zero is taken (cp_dr.c, STILL_MS) */
 };
 #define AT_M_PER_DEG 111194.93
@@ -48,7 +47,6 @@ struct aa_track {
     int utc;               /* of the last position, seconds of the day */
     double due;            /* when a position comes after its own time, ms: the usual, not the late ones */
     int late;              /* late ones in a row */
-    long long out_at;      /* aa_track_out last had a position */
     /* the heading and what the yaw rate's zero is off while driving, from the receiver's course */
     int heading_known, moving, still_known;
     long long heading_at;
@@ -56,7 +54,7 @@ struct aa_track {
 };
 
 struct at_out { double lat, lon, course, speed, accuracy; };   /* degrees, m/s, metres */
-enum at_from { AT_NEVER, AT_LOST, AT_GPS, AT_WHEELS, AT_MAP };
+enum at_from { AT_NEVER, AT_LOST, AT_GPS, AT_WHEELS };
 
 static inline void aa_track_init(struct aa_track* t)
 {
@@ -188,7 +186,7 @@ static inline void aa_track_records(struct aa_track* t, const char* text)
 }
 
 /* where the car is; AT_NEVER: the receiver never gave a position, AT_LOST: it did, but where the car went since is not
- * known, AT_MAP: so for AT_MAP_MS; *o only for the other two */
+ * known; *o only for the other two */
 static inline enum at_from aa_track_out(struct aa_track* t, long long now, struct at_out* o)
 {
     struct loc* l = &t->car;
@@ -204,15 +202,13 @@ static inline enum at_from aa_track_out(struct aa_track* t, long long now, struc
         o->lon = p.lon;
         o->course = p.course;
         o->speed = p.speed;
-        t->out_at = now;
         if (age <= AT_FRESH_MS)
             return AT_GPS;
         o->accuracy += 0.03 * l->dr.since_m;
         return AT_WHEELS;
     }
     if (age > AT_FRESH_MS && state != LOC_HELD)
-        return now - t->out_at > AT_MAP_MS ? AT_MAP : AT_LOST;
-    t->out_at = now;
+        return AT_LOST;
     o->lat = l->fix.lat_e7 * 1e-7;
     o->lon = l->fix.lon_e7 * 1e-7;
     o->course = l->fix.course;

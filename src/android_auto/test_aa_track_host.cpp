@@ -196,13 +196,7 @@ int main()
         d.run(200, 12);
         d.clear();
         d.run(100, 12);
-        check("neither GPS nor wheels: no position of ours, soon BMW's navigation", !d.outs && d.from[AT_MAP] == d.seconds);
-        d.gps = d.wheels = true;
-        d.run(50, 12);
-        d.clear();
-        d.gps = d.wheels = false;
-        d.run(300, 12);
-        check("... but not at once: it may be far off", d.from[AT_LOST] >= 4 && d.from[AT_LOST] <= 6 && d.from[AT_MAP] > 10);
+        check("neither GPS nor wheels: no position, the phone has its own", !d.outs && d.from[AT_LOST] == d.seconds);
         d.gps = true;
         d.run(30, 12);
         d.clear();
