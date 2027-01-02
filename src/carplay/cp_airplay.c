@@ -474,11 +474,14 @@ static const unsigned char PHONE_DESCRIPTOR[] = {
 
 static struct bp* resource(int id)
 {
+    /* the sound (2) with "Resume playback" unticked: the iPhone takes it only when the driver starts something (500), not by
+     * itself (100), which ended the radio at every connection (angelospathis12, 424). Calls and Siri borrow it. In no car yet */
+    const int ask = id == 2 && access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/resume-off", F_OK) == 0;
     struct bp* r = bp_dict();
     bp_set(r, "resourceID", bp_int(id));
     bp_set(r, "transferType", bp_int(1));
     bp_set(r, "transferPriority", bp_int(100));
-    bp_set(r, "takeConstraint", bp_int(100));
+    bp_set(r, "takeConstraint", bp_int(ask ? 500 : 100));
     bp_set(r, "borrowConstraint", bp_int(100));
     bp_set(r, "unborrowConstraint", bp_int(100));
     return r;
@@ -937,7 +940,7 @@ static struct bp* info_plist(const struct session* s)
     g_alt = s && s->alt_decided ? s->alt_on : alt_wanted();
     if (g_alt)
         alt_display(displays);
-    say("airplay: /info AltScreen (turn card for the cluster): %s", g_alt ? "1280x200 declared" : "not declared");
+    say("airplay: /info AltScreen (turn card for the cluster): %s", g_alt ? "1280x240 declared" : "not declared");
     list = bp_set(d, "hidDevices", bp_array());
     bp_add(list, hid_device(HID_KNOB, "BMW iDrive Controller", KNOB_DESCRIPTOR, sizeof(KNOB_DESCRIPTOR)));
     bp_add(list, hid_device(HID_MEDIA, "BMW Media Keys", MEDIA_DESCRIPTOR, sizeof(MEDIA_DESCRIPTOR)));
@@ -1425,6 +1428,7 @@ void airplay_request_ui(const char* url)
     if (url && *url)
         bp_set(p, "url", bp_str(url));
     send_simple(show ? "showUI" : "requestUI", p);
+    input_dashboard(0);
     say("airplay: %s %s", show ? "showUI" : "requestUI", url && *url ? url : "(CarPlay's home)");
 }
 
@@ -2187,10 +2191,12 @@ static void handle_command(struct session* s, const struct bp* body)
         }
     } else if (!strcmp(type, "requestUI")) {   /* the car's icon pressed (oem_icon): the car's action, nbt_knob */
         const char* url = params ? bp_text(params, "url") : 0;
-        /* "oem:back": a short BACK on CarPlay's home, where the iPhone has nothing to go back to. BACK for iDrive is the
+        /* "oem:back": a BACK on CarPlay's Dashboard, where the iPhone has nothing to go back to. BACK for iDrive is the
          * long one (nbt_knob; owner 2026-12-30: a short press on the home left CarPlay) */
         const int back = url && !strcmp(url, "oem:back");
-        if (!back)
+        if (back)
+            input_dashboard(1);
+        else
             flag_set("/fs/ram3/nbt-aa-oem", "carplay\n");
         say("airplay: the iPhone asks for the car's own screen (requestUI%s%s): %s", url ? " " : "", url ? url : "",
             back ? "BACK on its home, CarPlay stays" : "the car's icon");
