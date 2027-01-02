@@ -207,6 +207,8 @@ const char* const kStepFile="/fs/ram3/nbt-aa-step";
 //     Interaction (68): Controller and steering wheel buttons (50, kForwards: MEDIA, TEL, NAV, MENU, the long presses:
 //       nbt_knob; see redirectJump), Use controller touchpad (touchpad: nbt_knob), BMW app should (76, bmw-app)
 //     Navigation (58): Show directions in cluster / HUD (no cluster-nav-off), Show speed limit (decoder.speedlimit),
+//       Arrival time and distance in the cluster (cluster-arrival: the Android Auto session adds the destination's metres
+//       to nav.state beside its seconds and nbt_cluster sends them with the cluster's clock to its on-board computer),
 //       the car's GPS (car-gps-on, see CdsSubscribe; after a reboot), Dead reckoning (61, see kDrState)
 //     System (42): Developer Options (77: Logging, 56; the web server, web-server: web-server.sh of the slot starts
 //       nbt_remote or ends it; software decoding and 30 FPS, after a reboot; the frame rate), Reset (44: every setting to its
