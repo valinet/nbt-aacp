@@ -133,6 +133,8 @@ Seen in the logs and traces of the discussions, simulated on a PC (`test_cluster
 - A cluster that answers nothing at the start is asked again, up to nine times (287).
 - A 6WA whose list is not known and that refuses area 0x15 with an ErrorAck is asked again while a phone is connected (102). One that refuses the
   6WA-extended's own fields gets the 6WA-full's layout (102, 287): no 6WA-extended refused them in any log.
+- A 6WA-full by its list that says the 6WA-full's fields are not there gets the 6WA-extended's layout, until the next restart: an
+  F15 (584) and an F07 (585). No other 6WA-full refused them in any log. `cluster-f15-hud` keeps the 6WA-full's layout.
 - With `cluster-6wa` a cluster is asked for a 6WB's area 0x17 as well, in turns with 0x15, until it answers (every 5 s for two
   minutes, then every 30 s, while a phone is connected): r56jar's F11 refused every area at one start and answered 0x17 at another
   (383). Its answer puts the arrow into 0x05 / 0x06. Not asked again when the function list names a 6WA.
