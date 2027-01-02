@@ -18,7 +18,15 @@ static int g_failed, g_checks;
 void say(const char* fmt, ...) { (void)fmt; }
 long long ms_now(void) { return g_clock; }
 void sleep_ms(unsigned ms) { g_clock += ms; }
-int file_read(const char* path, void* buf, unsigned size) { (void)path; (void)buf; (void)size; return -1; }
+static const char* g_skip_file;   /* what /fs/ram3/nbt-cp-skip-ms holds; 0: no such file */
+int file_read(const char* path, void* buf, unsigned size)
+{
+    const unsigned n = g_skip_file && !strcmp(path, SKIP_FILE) ? (unsigned)strlen(g_skip_file) : 0;
+    if (!n || n > size)
+        return -1;
+    memcpy(buf, g_skip_file, n);
+    return (int)n;
+}
 void flag_clear(const char* path) { (void)path; }
 void flag_set(const char* path, const char* text) { (void)path; (void)text; }
 unsigned get16(const unsigned char* p) { return (unsigned)(p[0] << 8 | p[1]); }
@@ -244,8 +252,22 @@ int main(void)
     audio_media_pause();
     audio_media_resume();
     check(!dry_after_start(), "... after the pause key");
+    for (i = 0; i < 1000; ++i)
+        q_push(&g_q[Q_MEDIA], 1, 1);
+    i = q->count;
     audio_media_skip();
-    check(!dry_after_start(), "... after next / previous");
+    check(i >= 1000 && q->count == i && !media_quiet(), "next / previous: nothing queued is dropped, nothing arriving ignored");
+    g_skip_file = "50\n";
+    audio_media_skip();
+    check(q->count == i && !media_quiet(), "... nor with a time in the file that is too short");
+    g_skip_file = "1000\n";
+    audio_media_skip();
+    check(!q->count && media_quiet(), "... with 1000 in the file: queued media dropped, arriving media ignored");
+    g_clock += 999;
+    wrong = !media_quiet();
+    g_clock += 1;
+    check(!wrong && !media_quiet(), "... for 1000 ms");
+    check(!dry_after_start(), "... and no drop-out when packets come 150 ms late after it");
     free(g_q[Q_MEDIA].buf);
     printf("%d checks, %s\n", g_checks, g_failed ? "FAILED" : "all passed");
     return g_failed != 0;

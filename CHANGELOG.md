@@ -222,6 +222,9 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 - **Wireless CarPlay: music doesn't drop out for a moment after a pause any more.** The iPhone sends it in lots of 0.4 s and we
   started again with 0.25 s in reserve, so one lot a little late was a gap (38 of the 47 in our logs). It starts with 0.5 s now, as
   at the start of a drive, so it comes back up to 0.4 s later: host.
+- **Wireless CarPlay: a skip from the steering wheel no longer cuts the start of the next song.** We went quiet for a second then,
+  so that nothing of the old song was heard, and up to half a second of the new one went with it. The old song plays on for about
+  a second now until the new one starts, as with a skip on the screen (Dougal22, 602, fixed by logisk): host.
 - **CarPlay's music no longer has a hole of about half a second right after it starts.** The iPhone says "not playing" once on
   every connection, also while music plays, and we took it for a pause: host.
 - **A traffic announcement pauses the phone's music.** The radio takes the speakers for it (TP), and the phone went on playing

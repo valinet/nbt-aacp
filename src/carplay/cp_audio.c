@@ -218,11 +218,13 @@ static volatile unsigned g_call_gen;      /* +1 at each call's start */
  * little after it paused (car 2026-11-24: a short burst after the pause). So: the queue is dropped and arriving media
  * ignored until the iPhone plays again (NowPlaying after it reported the pause, or a play key); if it does not report
  * the pause within 1.5 s (the key did not pause), media is taken again (the iPhone also sends FLUSH on a pause).
- * After next / previous: no request comes and nothing in the stream marks the new track (car 2026-11-24: timestamps
- * and sequence numbers run on, no marker bit, nothing on the control port); NowPlaying reports it after 0.6 s while the
- * old one still arrives, and 2.5 s cut the new one's start. Stream 102 is buffered audio sent ahead by its
- * audioLatencyMs (1000): the quiet lasts that long, or the milliseconds in /fs/ram3/nbt-cp-skip-ms (100-3000, read at
- * each key: for tuning). A timestamp jump, if one comes, ends it earlier. Ignored packets are counted in the log;
+ * After next / previous the old track plays on until the iPhone changes it, as over the cable and as with a skip on the
+ * screen. No request comes and nothing in the stream marks the new track (car 2026-11-24: timestamps and sequence
+ * numbers run on, no marker bit, nothing on the control port); NowPlaying reports it after 0.6 s while the old one still
+ * arrives. Media was ignored for 1 s there until 2027-01-02: that cut up to half a second off the new track's start
+ * (discussion 602), and 0.8 s still let a bit of the old one through. The milliseconds in /fs/ram3/nbt-cp-skip-ms
+ * (100-3000, read at each key: for tuning) bring that quiet back; a timestamp jump, if one comes, ends it earlier.
+ * Ignored packets are counted in the log;
  * timestamp jumps, marker bits and control port packets are logged too. All of this only wireless (--wireless):
  * over the cable the media is LPCM sent as it plays, and pause / next / previous behave as before. */
 #define SKIP_FILE "/fs/ram3/nbt-cp-skip-ms"
@@ -283,8 +285,15 @@ void audio_media_skip(void)
         b[n] = 0;
         ms = atoi(b);
     }
-    /* Match iOS's audioLatencyMs (1000 ms) so no tail of the previous track leaks through */
-    g_quiet.skip_ms = ms >= 100 && ms <= 3000 ? (unsigned)ms : 1000;
+    if (ms < 100 || ms > 3000) {   /* nothing says where the new track starts: nothing is dropped, so it is whole */
+        unsigned queued;
+        pthread_mutex_lock(&g_m);
+        queued = g_q[Q_MEDIA].count;
+        pthread_mutex_unlock(&g_m);
+        say("audio: next / previous key: %u media frames queued, all played", queued);
+        return;
+    }
+    g_quiet.skip_ms = (unsigned)ms;
     quiet_start(QUIET_SKIP, "next / previous");
 }
 
