@@ -46,14 +46,15 @@ static int sn_same(const struct sn_result* a, const struct sn_result* b, int dow
  * SN_SIGN_KEY_MS = 2 s while Waze guides): each one (1500 < 2000), and at once (0: reader.key, the next asked for now)
  * one to confirm a new sign (ask: --hw, the last one not asked for). With readback (on unless decoder.snreadback-off, and working: nothing
  * decoded for a read): 150 ms to confirm, else 500 ms (owner 2026-12-19: the sign came late; was 250 / 1000 ms). Each
- * read there takes the whole picture with its colour, about 58 ms on the car (2026-12-16), at priority 8. */
-static int sn_gap_ms(int pending, int ask, int readback)
+ * read there takes the whole picture with its colour, about 58 ms on the car (2026-12-16), at priority 8. Android
+ * Auto's picture has 720 rows, CarPlay's 480, and the display waits for the copy: 1000 ms there. */
+static int sn_gap_ms(int pending, int ask, int readback, int android)
 {
     if (pending && ask)
         return 0;
     if (!readback)
         return 1500;
-    return pending ? 150 : 500;
+    return pending ? 150 : android ? 1000 : 500;
 }
 
 /* A card that stands still while the car drives on is no guidance any more (car 2026-12-15: Waze hung on the iPhone, its

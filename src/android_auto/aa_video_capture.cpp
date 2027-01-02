@@ -256,7 +256,7 @@ long long now_ms();
 
 void nav_write()
 {
-    char buf[768];
+    char buf[800];
     const int go = aa_nav_hold_write(&g_nav_hold, now_ms());
     if (!go)
         return;
@@ -266,7 +266,7 @@ void nav_write()
     }
     ++g_nav.seq;
     int n = snprintf(buf, sizeof(buf),
-                     "seq=%u\nstatus=%d\ntype=%d\nangle=%lld\nhas_angle=%d\ndist_m=%lld\ndist_text=%s\nunit=%d\nroad=%s\n"
+                     "seq=%u\nstatus=%d\nsrc=android\ntype=%d\nangle=%lld\nhas_angle=%d\ndist_m=%lld\ndist_text=%s\nunit=%d\nroad=%s\n"
                      "type2=%d\nroad2=%s\nlanes=%s\nexitno=%d\neta_text=%s\neta_sec=%lld\ndest_dist=%s\ndest_unit=%d\n",
                      g_nav.seq, g_nav.status, g_nav.type, g_nav.exit_angle, g_nav.has_angle ? 1 : 0, g_nav.dist_m,
                      g_nav.dist_text.c_str(), g_nav.unit, g_nav.road.substr(0, 120).c_str(), g_nav.type2,

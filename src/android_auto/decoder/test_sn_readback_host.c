@@ -63,6 +63,13 @@ static void fake_unref(void* frame_p)
 
 static void test_switches(void)
 {
+    /* whose guidance nav.state is */
+    check(sn_text_guides("seq=1\nstatus=1\nsrc=android\n", "src=android\n"), "nav.state: Android Auto guides");
+    check(!sn_text_guides("seq=1\nstatus=2\nsrc=android\n", "src=android\n"), "nav.state: Android Auto, no route");
+    check(!sn_text_guides("seq=1\nstatus=1\nsrc=screen\n", "src=android\n"), "nav.state: Waze's card is not Android Auto");
+    check(!sn_text_guides("seq=1\nstatus=1\nroad=\n", "src=android\n"), "nav.state: the iPhone's own guidance is not");
+    check(sn_text_guides("seq=1\nstatus=1\nsrc=screen\n", "src=screen\n"), "nav.state: Waze's card on CarPlay");
+
     /* nbt_decoder state decisions */
     check(sn_rb_decide(0, 0, 0) == SN_RB_OFF, "decoder: flag absent -> OFF (no symbol)");
     check(sn_rb_decide(0, 1, 0) == SN_RB_OFF, "decoder: flag absent -> OFF (with symbol)");
@@ -85,14 +92,13 @@ static void test_switches(void)
     check(sn_cp_need_reader_keyframe(1, 0, 1, 1, 1, 1, 1, 1) == 0, "cp_screen: hwfail + snreadfail -> no key frame");
     check(SN_SIGN_KEY_MS == 2000, "cp_screen: a key frame each 2 s for the sign");
 
-    /* Strict gating of g_nv_lock / readback: only when CarPlay + hw + reader_on + snreadback + symbol + !failed */
-    check(sn_rb_want_active(1, 1, 0, 1, 1, 1) == 1, "active: all conditions met -> ON");
-    check(sn_rb_want_active(0, 1, 0, 1, 1, 1) == 0, "active: flag absent -> OFF");
-    check(sn_rb_want_active(1, 1, 0, 0, 1, 1) == 0, "active: screennav/speedlimit off -> OFF");
-    check(sn_rb_want_active(1, 1, 0, 1, 0, 1) == 0, "active: Android Auto (not CarPlay) -> OFF");
-    check(sn_rb_want_active(1, 1, 0, 1, 1, 0) == 0, "active: CPU decoder (not hw) -> OFF");
-    check(sn_rb_want_active(1, 0, 0, 1, 1, 1) == 0, "active: symbol missing -> OFF");
-    check(sn_rb_want_active(1, 1, 1, 1, 1, 1) == 0, "active: failed -> OFF");
+    /* Strict gating of g_nv_lock / readback: only when hw + reader_on + snreadback + symbol + !failed, either phone */
+    check(sn_rb_want_active(1, 1, 0, 1, 1) == 1, "active: all conditions met -> ON");
+    check(sn_rb_want_active(0, 1, 0, 1, 1) == 0, "active: flag absent -> OFF");
+    check(sn_rb_want_active(1, 1, 0, 0, 1) == 0, "active: screennav/speedlimit off -> OFF");
+    check(sn_rb_want_active(1, 1, 0, 1, 0) == 0, "active: CPU decoder (not hw) -> OFF");
+    check(sn_rb_want_active(1, 0, 0, 1, 1) == 0, "active: symbol missing -> OFF");
+    check(sn_rb_want_active(1, 1, 1, 1, 1) == 0, "active: failed -> OFF");
 
     /* Decoupled speed-sign full-frame cadence */
     check(sn_rb_want_full_frame(0, 0, 5000, 0, SN_RB_SLI_MS) == 0, "full_frame: sign off -> luma-only");
@@ -300,6 +306,66 @@ static void test_canary(void)
     check(sn_rb_canary_written(buf, 64, 1) == 0, "canary: top_rows < 2 fails");
 }
 
+/* the car's surface: each field's rows on their own, luma then colour; nvvaMemfetch2D as we call it */
+enum { LW = 320, LH = 480, LFIRST = 216 };
+static uint8_t g_field[4][LW * LH / 2];
+static void fake_fetch(int plane, int x, int y, int w, int rows, int pitch, uint8_t* dst)
+{
+    for (int r = 0; r < rows; ++r)
+        memcpy(dst + r * pitch, g_field[plane] + (y + r) * LW + x, (size_t)w);
+}
+
+static void test_low_rows(void)
+{
+    static uint8_t whole[LW * LH * 3 / 2], low[LW * LH * 3 / 2];
+    check(sn_rb_low_first(480) == LFIRST && sn_rb_low_first(720) % 4 == 0, "low rows: the last 264 of 480");
+    check(sn_rb_low_first(240) < 0 && sn_rb_low_first(482) < 0, "low rows: not for a height that does not suit");
+    for (int i = 0; i < LW * LH * 3 / 2; ++i)
+        whole[i] = (uint8_t)(i * 7 + i / LW * 13);
+    for (int r = 0; r < LH; ++r)
+        memcpy(g_field[r & 1] + r / 2 * LW, whole + r * LW, LW);
+    for (int r = 0; r < LH / 2; ++r)
+        memcpy(g_field[2 + (r & 1)] + r / 2 * LW, whole + (LH + r) * LW, LW);
+
+    struct sn_rb_fetch f[4];
+    sn_rb_low_fetches(LW, LH, LFIRST, LH, f);
+    memset(low, 0x77, sizeof(low));
+    sn_rb_low_blank(low, low + LW * LH, LW, LFIRST);
+    size_t bytes = 0;
+    int inside = 1;
+    for (int i = 0; i < 4; ++i) {
+        inside &= f[i].first + f[i].rows <= f[i].surf_rows && f[i].surf_rows == (f[i].chroma ? LH / 4 : LH / 2);
+        fake_fetch(f[i].chroma * 2 + f[i].bottom, 0, (int)f[i].first, LW, (int)f[i].rows, LW * 2,
+                   low + (f[i].chroma ? LW * LH : 0) + f[i].dst);
+        bytes += (size_t)f[i].rows * LW;
+    }
+    check(inside, "low rows: every fetch inside its plane");
+    check(bytes == LW * (LH - LFIRST) * 3 / 2, "low rows: 264 rows with colour copied, no more");
+    check(!memcmp(low + LFIRST * LW, whole + LFIRST * LW, (LH - LFIRST) * LW), "low rows: luma as in the whole picture");
+    check(!memcmp(low + (LH + LFIRST / 2) * LW, whole + (LH + LFIRST / 2) * LW, (LH - LFIRST) / 2 * LW),
+          "low rows: colour as in the whole picture");
+    check(low[0] == 16 && low[LFIRST * LW - 1] == 16 && low[LH * LW] == 128 && low[(LH + LFIRST / 2) * LW - 1] == 128,
+          "low rows: blank above, no older sign");
+
+    uint8_t piece[SN_RB_PROBE * SN_RB_PROBE];
+    fake_fetch(0, 0, LFIRST / 2, SN_RB_PROBE, SN_RB_PROBE, SN_RB_PROBE, piece);
+    check(sn_rb_probe_is(piece, whole, LW, LFIRST / 2) == 1, "low rows: the small piece from its row on is right");
+    fake_fetch(0, LFIRST / 2, 0, SN_RB_PROBE, SN_RB_PROBE, SN_RB_PROBE, piece);
+    check(sn_rb_probe_is(piece, whole, LW, LFIRST / 2) == 0, "low rows: x and y the other way round is seen");
+    memset(low, 16, sizeof(low));
+    memset(piece, 16, sizeof(piece));
+    check(sn_rb_probe_is(piece, low, LW, LFIRST / 2) == -1, "low rows: one colour all over tells nothing");
+    memset(piece, 0xa5, sizeof(piece));
+    check(sn_rb_probe_is(piece, whole, LW, LFIRST / 2) == 0, "low rows: nothing copied is seen");
+
+    const uint64_t y[2] = {0x10000, 0x60000}, rel_y[2] = {0, 0x50000}, rel_c[2] = {0xa0000, 0xc0000};
+    const uint64_t abs_c[2] = {0xb0000, 0xd0000}, other[2] = {0, 0x40000}, none[2] = {0, 0};
+    uint64_t c[2];
+    check(sn_rb_chroma_at(y, rel_y, rel_c, c) && c[0] == abs_c[0] && c[1] == abs_c[1], "low rows: colour by offsets");
+    check(sn_rb_chroma_at(y, y, abs_c, c) && c[0] == abs_c[0] && c[1] == abs_c[1], "low rows: colour by addresses");
+    check(!sn_rb_chroma_at(y, other, rel_c, c) && !sn_rb_chroma_at(y, y, none, c), "low rows: a layout that does not fit");
+}
+
 int main(void)
 {
     test_switches();
@@ -307,6 +373,7 @@ int main(void)
     test_chroma_and_luma();
     test_stats();
     test_canary();
+    test_low_rows();
     printf("%d of %d checks failed\n", g_bad, g_n);
     return g_bad != 0;
 }

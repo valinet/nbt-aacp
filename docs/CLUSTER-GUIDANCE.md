@@ -204,20 +204,35 @@ Street names over road numbers (always since 2026-12-21, an option until then; R
 Auto session appends a step's cue to its road in `nav.state` ("Road 45 / Pärnu mnt") and the street lines show the first
 part that is more than a road number (`ctext::preferStreet` in `cluster_text.hpp`).
 
-With `decoder.speedlimit` ("Show speed limit" in the menu: the file's word `both`; `cluster` / `hud` by hand, an empty
-file is both; Rainer Tok's, discussion 56) nbt_decoder writes the speed
+With `decoder.speedlimit` ("Show speed limit" in the menu: no file for Off, the word `both` for On route, `always` for
+Always; `cluster` / `hud` by hand, an empty file is both; Rainer Tok's, discussion 56) nbt_decoder writes the speed
 limit sign and alert badge it reads off Waze's map to `/fs/ram3/nbt-aa-speedlimit`, and while the Waze reader guides
-(`src=screen`) they show where the word says. The alert: Waze's amber badge in the top left, its report card (a pothole,
+(`src=screen`) they show where the word says. With `always` (Android Auto only) nbt_decoder reads without a route too, and
+nbt_cluster then shows the sign alone in the HUD, with no arrow, distance or street, while a limit is read. Where the picture is in the
+cluster it stays with a route: without one it would take the middle away from the trip computer (PR 387); a 6WB with a HUD
+keeps its cluster free for the time. The alert: Waze's amber badge in the top left, its report card (a pothole,
 police, a hazard: the vivid blue of its "Still there" button, a fifth of the picture wide, 20 rows or more, in the left
 half below the turn card; the owner's screenshot, 2026-12-19), and Waze's pulse of a new limit, held 4 s after the last
 read of it (so the driver notices the new limit). The sign and the pulse are looked for only in the top half of the
 picture, all its width (Waze's sign: top right on the map, elsewhere on CarPlay's home screen): the whole picture was
 searched, and red with white digits low on the map read as a limit (car log 2026-12-19: 90 read as 50 and 5 right
-after recalculations). Waze's only, never for Apple Maps or Google Maps. In the cluster: on a 6WB in the road sign
+after recalculations). On CarPlay Waze's only, never for Apple Maps or Google Maps. On Android Auto (`src=android`, seen in the HUD of a 2015 F10 with 6WA-full, 2026-12-28)
+the phone does not say which app guides, so the sign is known by its place: a ring in the lower half of the picture, right
+on top of the circle Waze shows the speed in (`sli_on_speed`), so that a second sign on the map, as an alert may show, is
+no limit. Read once a second, without the alert and the pulse. In the cluster: on a 6WB in the road sign
 picture 0x18 / 0x19 after the shield; on a 6WA as filled polygons after the picture in its buffers. In the HUD: on a
 6WB's as filled polygons after the arrow on its plane, the sign left of the arrow's box and the alert under it (x 9..45,
-y 34..98 of 176 x 116); with `hud-6wa-05` at 18,49 and 102,49; on the colour HUD at the bottom left (ring and triangle
-colour 0x02, digits 0x04). A 6WA drawing into 0x09 / 0x0A has the sign at 168,96 (radius 28, 64 sides: a
+y 34..98 of 176 x 116); with `hud-6wa-05` at 18,49 and 102,49; on the colour HUD in its area's bottom left corner, as near to the speed as the
+area goes and as tall as the speed's digits (radius 23 at 23,92), as BMW's own: a red rim (0x03), a white disc (0x07, white with the
+lights on too), black digits (0x09) and the unit under them, "km/h" or "mph": the route's own (nav.state's `unit`), without a route the
+car's average speed's (`/fs/ram3/nbt-aa-trip`); BMW's bar (to x 14) hidden while the sign shows (the triangle colour 0x02). Where
+area 0x15 answers 286 x 150 (asked while the option is on) the same sign goes there as a picture instead: 48 x 48 at 24,102, nearer to
+the speed than the arrows' area goes and 34 px higher than its digits, the lowest a whole sign gets. The area belongs to frame 0x03,
+BMW's junction view, which lies over the arrows' frame 0x01, see-through but for a black strip over BMW's bar: the bar stays hidden for
+as long as a sign may come, and that frame's own unit, distance and bar (0x0F, 0x12, 0x14) are off. C05 takes the whole area at once, with the header `00 15 00 00 00 00 01 01 01 01` and on transmission type 3; a
+new picture replaces the old one, an all clear one takes the sign away. Both frames have to be off for about a second first, then 20E
+16 to 15, 20E 01 to 03 and 204 01 on: off and on again within a third of a second, frame 0x03 stayed dark (2015 F10, 2026-12-29). A
+cluster that refuses the picture gets the sign beside the arrow until the next start. A 6WA drawing into 0x09 / 0x0A has the sign at 168,96 (radius 28, 64 sides: a
 white disc, a red ring 0x0B, black digits 0x0A) and the alert above it at 168,49 (radius 28), the picture moved 13 right
 and drawn at 80 % (the owner's values from the Cluster page, 2026-12-21; until then the sign at 175,34 r 25, the alert
 at 175,88 r 16, the picture as it comes).

@@ -2145,9 +2145,10 @@ static void layout_poll(void)
  * and is read off the iPhone's second screen (AltScreen) by nbt_carplay now (cp_alt.c, owner 2026-12-19: the same card
  * at every turn there, whatever the main screen shows), into nav.state with src=screen. What stays here is Waze's speed
  * limit sign and alert badge (decoder.speedlimit, nbt_sli.h, Rainer Tok's, discussion 56, 2026-12-14), which only the
- * main screen shows: with the Waze arrows on (decoder.screennav), CarPlay, and only while Waze guides (sn_waze_guiding:
- * nav.state is its AltScreen card), never for Apple Maps or Google Maps (owner 2026-12-15), into /fs/ram3/nbt-aa-speedlimit
- * for nbt_cluster. Twice a second at most the picture goes to a thread of its own (the decoder never waits for it), at
+ * main screen shows: on CarPlay only while Waze guides (sn_waze_guiding: nav.state is its AltScreen card), never for
+ * Apple Maps or Google Maps (owner 2026-12-15), on Android Auto while any app does (sn_android_guiding) or, with the
+ * word "always", without a route too, into
+ * /fs/ram3/nbt-aa-speedlimit for nbt_cluster. Twice a second at most the picture goes to a thread of its own (the decoder never waits for it), at
  * priority 8: below every thread of iDrive (HmiMain3D 9 to 12, car 2026-12-14). With the car's hardware decoder (the
  * default) there is no CPU picture:
  * - with readback (the default since 2026-12-19; off with decoder.snreadback-off in RT_DIR, nbt_sn_readback.h): the newest hardware-decoded
@@ -2164,8 +2165,9 @@ static void layout_poll(void)
 #include "nbt_sli.h"
 enum sn_work { SN_WORK_NONE = 0, SN_WORK_CPU = 1, SN_WORK_AU = 2, SN_WORK_HW = 3 };
 static struct {
-    int on;                 /* decoder.screennav, CarPlay (settings_poll) */
+    int on;                 /* the arrows not off (settings_poll) */
     int sign;               /* decoder.speedlimit with the reader on (settings_poll) */
+    int always;             /* its word "always": on Android Auto without a route too (settings_poll) */
     uint8_t* uv;            /* with the sign: the picture's U then V (uv_cap bytes, zeroed when allocated) */
     size_t uv_cap;
     uint8_t* uv_raw;        /* readback (mode 0, NV12): interleaved UV buffer for GetBits planes[1] */
@@ -2192,6 +2194,8 @@ static struct {
     int rb_fail_file;       /* 1 if this process wrote decoder.snreadfail */
     int rb_reset_streak;    /* 1: sn_thread resets fail_streak on next wake (new session / re-enabled) */
     int rb_unavail_logged;  /* 1 after logging "readback unavailable" once */
+    int rb_low;             /* the sign's rows alone (sn_readback_low): 1 as in the whole picture, -1 not, 0 not known */
+    int rb_low_w, rb_low_h; /* the surface that is about */
     int rb_layout_logged;   /* 1 after logging _NVVAVideoSurfaceGetLayout once */
     int rb_first_logged;    /* 1 after logging first successful readback once */
     int rb_sign_logged;     /* 1 after logging first chroma de-interleave once */
@@ -2269,12 +2273,12 @@ static void sn_readback_session_reset(void)
 }
 
 /* once a second (settings_poll, under g_ui): gate g_nv_lock and readback strictly on active Waze/speed-limit usage
- * on CarPlay hardware decoding, and keep decoder.snreadfail in sync for nbt_carplay */
+ * on hardware decoding, and keep decoder.snreadfail in sync for nbt_carplay */
 static void sn_readback_poll(int reader_on)
 {
     const int flag = sn_readback_on();
     const enum sn_rb_state st = sn_rb_decide(flag, g_car.get_bits != 0, g_sn.rb_failed);
-    const int want = sn_rb_want_active(flag, g_car.get_bits != 0, g_sn.rb_failed, reader_on, g_carplay, g_hw.active);
+    const int want = sn_rb_want_active(flag, g_car.get_bits != 0, g_sn.rb_failed, reader_on, g_hw.active);
     if (st == SN_RB_OFF) {
         if (g_sn.rb_enabled)
             say("screen-nav: readback off (decoder.snreadback-off): key frames again");
@@ -2289,7 +2293,7 @@ static void sn_readback_poll(int reader_on)
         }
         g_sn.rb_first_logged = 0;
         g_sn.rb_sign_logged = 0;
-    } else if (st == SN_RB_NO_SYM && reader_on && g_carplay && g_hw.active) {
+    } else if (st == SN_RB_NO_SYM && reader_on && g_hw.active) {
         if (!g_sn.rb_fail_file)
             sn_rb_write_fail_file();
         if (!g_sn.rb_unavail_logged) {
@@ -2460,15 +2464,94 @@ static int sn_have_fast_luma(void)
     return g_car.memfetch2d && g_car.sem_acq && g_car.sem_rel && g_car.kickoff;
 }
 
+/* the four field addresses for sn_rb_low_fetches: luma top, bottom, colour top, bottom. 0: not known */
+static int sn_low_addresses(void* surface, uint64_t at[4])
+{
+    if (!sn_have_fast_luma() || !g_car.get_layout)
+        return 0;
+    uint32_t dev_f = 0, f30 = 0, flags = 0;
+    uint64_t f2c = 0, base = 0, f78 = 0, lay_y[2] = {0, 0}, lay_c[2] = {0, 0};
+    void* f80 = 0;
+    g_car.get_layout(surface, &dev_f, &f30, &f2c, &base, &f78, &f80, &flags, &lay_y[0], &lay_y[1], &lay_c[0], &lay_c[1]);
+    memcpy(at, (const uint8_t*)surface + 0x4c, 2 * sizeof(at[0]));
+    return at[0] && at[1] && at[0] != at[1] && sn_rb_chroma_at(at, lay_y, lay_c, at + 2);
+}
+
+/* reader thread: rows first..out_h - 1 of the surface into y and uv (NV12, both sw wide, a whole picture's size) */
+static int sn_readback_low(void* surface, const uint64_t at[4], int sw, int sh, int first, int out_h, uint8_t* y,
+                           uint8_t* uv)
+{
+    void* const dev = *(void* const*)((const uint8_t*)surface + 0x18);
+    void* const ch = dev ? *(void* const*)((const uint8_t*)dev + 0x534) : 0;
+    if (!ch)
+        return 0;
+    void* const sem = (uint8_t*)surface + 0x70;
+    const uint8_t flags = *(const uint8_t*)((const uint8_t*)surface + 0x48);
+    struct sn_rb_fetch f[4];
+    sn_rb_low_fetches(sw, sh, first, out_h, f);
+    sn_rb_low_blank(y, uv, sw, first);
+    uint8_t* const y_low = y + (size_t)sw * (size_t)first;
+    uint8_t* const uv_low = uv + (size_t)sw * (size_t)(first / 2);
+    sn_rb_canary_fill(y_low, sw, out_h - first);
+    sn_rb_canary_fill(uv_low, sw, (out_h - first) / 2);
+    for (int i = 0; i < 4; ++i) {   /* the lock for each one: a picture can be shown in between (ghreyy59, PR 387) */
+        pthread_mutex_lock(&g_nv_lock);
+        const uint32_t seq = g_car.sem_acq(ch, sem);
+        g_car.memfetch2d(ch, at[i], flags, (uint32_t)sw, f[i].surf_rows, 0, f[i].first, (uint32_t)sw, f[i].rows,
+                         (uint32_t)sw * 2, (f[i].chroma ? uv : y) + f[i].dst);
+        g_car.sem_rel(ch, sem, seq);
+        g_car.kickoff(ch);
+        pthread_mutex_unlock(&g_nv_lock);
+    }
+    return sn_rb_canary_written(y_low, sw, out_h - first) && sn_rb_canary_written(uv_low, sw, (out_h - first) / 2);
+}
+
+/* reader thread, once for a surface size, after a whole copy of the same surface into g_sn.y and g_sn.uv_raw: are the
+ * sign's rows alone the same bytes? First a small piece (sn_rb_probe_is). Sets g_sn.rb_low */
+static void sn_low_check(void* surface, const uint64_t at[4], int sw, int sh, int first, int out_h)
+{
+    uint8_t piece[SN_RB_PROBE * SN_RB_PROBE];
+    void* const dev = *(void* const*)((const uint8_t*)surface + 0x18);
+    void* const ch = dev ? *(void* const*)((const uint8_t*)dev + 0x534) : 0;
+    if (!ch) {
+        g_sn.rb_low = -1;
+        return;
+    }
+    memset(piece, 0xa5, sizeof(piece));
+    pthread_mutex_lock(&g_nv_lock);
+    const uint32_t seq = g_car.sem_acq(ch, (uint8_t*)surface + 0x70);
+    g_car.memfetch2d(ch, at[0], *(const uint8_t*)((const uint8_t*)surface + 0x48), (uint32_t)sw, (uint32_t)sh / 2, 0,
+                     (uint32_t)first / 2, SN_RB_PROBE, SN_RB_PROBE, SN_RB_PROBE, piece);
+    g_car.sem_rel(ch, (uint8_t*)surface + 0x70, seq);
+    g_car.kickoff(ch);
+    pthread_mutex_unlock(&g_nv_lock);
+    const int is = sn_rb_probe_is(piece, g_sn.y, sw, first / 2);
+    if (is < 0)
+        return;   /* the next picture may tell */
+    const size_t y_n = (size_t)sw * (size_t)out_h, y_at = (size_t)sw * (size_t)first;
+    uint8_t* const y = is ? (uint8_t*)malloc(y_n + y_n / 2) : 0;
+    const long long t0 = now_us();
+    const int got = y && sn_readback_low(surface, at, sw, sh, first, out_h, y, y + y_n);
+    const long long us = now_us() - t0;
+    const int same_y = got && !memcmp(y + y_at, g_sn.y + y_at, y_n - y_at);
+    const int same_uv = got && !memcmp(y + y_n + y_at / 2, g_sn.uv_raw + y_at / 2, (y_n - y_at) / 2);
+    free(y);
+    g_sn.rb_low = same_y && same_uv ? 1 : -1;
+    say("speed limit sign: rows %d to %d alone in %lld us: piece %s, luma %s, colour %s: %s", first, out_h - 1, us,
+        is ? "right" : "wrong", same_y ? "the same" : "not", same_uv ? "the same" : "not",
+        g_sn.rb_low > 0 ? "used from now on" : "not used, the whole picture as before");
+}
+
 /* reader thread: copy from the car's decoded NVVA surface under g_nv_lock, release g_sn.hw_taken immediately after
  * the copy, and track failures.
  *   - want_full == 0 && sn_have_fast_luma(): top-half luma only via nvvaMemfetch2D (300 KB vs 900 KB, ~21 ms on car).
  *   - else (want_full == 1 or fast-luma symbols absent): full frame via NVVAVideoSurfaceGetBits mode 0 (NV12, ~58 ms
  *     via memcpy; car 2026-12-16 showed mode 1 YV12 took 129 ms because libnmsdk 0x6e440 does byte-by-byte reads from
  *     the uncached GPU staging buffer) + cached-RAM de-interleave into g_sn.uv when want_full is set (< 0.5 ms).
+ *   - want_low (Android Auto's sign) with want_full: the last rows alone, once sn_low_check has found them right.
  * Sets *got_chroma = 1 when g_sn.uv was freshly populated. Returns 1 when g_sn.y is ready. */
-static int sn_readback_surface(void* surface, int pic_w, int pic_h, int want_full, int* got_chroma,
-                               struct sn_rb_stats* rb_st)
+static int sn_readback_surface(void* surface, int pic_w, int pic_h, int want_full, int want_low,
+                               int* got_chroma, struct sn_rb_stats* rb_st)
 {
     *got_chroma = 0;
     if (!g_sn.rb_layout_logged) {
@@ -2481,7 +2564,7 @@ static int sn_readback_surface(void* surface, int pic_w, int pic_h, int want_ful
     const int out_h = shown_rows(pic_h);
     const int top_rows = ((out_h / 2) + 1) & ~1;
     const int fast_luma = !want_full && sn_have_fast_luma();
-    int ok_rb = 0;
+    int ok_rb = 0, low = 0;
     long long rb_us = 0;
     if (sw < (unsigned)pic_w || sh < (unsigned)pic_h || sw > 4096 || sh > 4096 || (sw & 1) || (sh & 3) || fmt != 0) {
         sn_hw_release_taken();
@@ -2543,14 +2626,33 @@ static int sn_readback_surface(void* surface, int pic_w, int pic_h, int want_ful
         }
         void* planes[3] = {g_sn.y, g_sn.uv_raw, 0};
         uint32_t strides[3] = {(uint32_t)sw, (uint32_t)sw, 0};
+        if (g_sn.rb_low_w != (int)sw || g_sn.rb_low_h != (int)sh) {
+            g_sn.rb_low = 0;
+            g_sn.rb_low_w = (int)sw;
+            g_sn.rb_low_h = (int)sh;
+        }
+        uint64_t at[4];
+        const int first = want_full && want_low && g_sn.rb_low >= 0 ? sn_rb_low_first(out_h) : -1;
+        const int can_low = first >= 0 && first / 2 + SN_RB_PROBE <= (int)sw && sn_low_addresses(surface, at);
         const long long rb_t0 = now_us();
-        pthread_mutex_lock(&g_nv_lock);
-        ok_rb = g_car.get_bits(surface, SN_RB_MODE_NV12, planes, strides) != 0;
-        pthread_mutex_unlock(&g_nv_lock);
+        if (can_low && g_sn.rb_low > 0) {
+            low = ok_rb = sn_readback_low(surface, at, (int)sw, (int)sh, first, out_h, g_sn.y, g_sn.uv_raw);
+            if (!low) {
+                g_sn.rb_low = -1;
+                say("speed limit sign: its rows alone no longer copied: the whole picture again");
+            }
+        }
+        if (!low) {
+            pthread_mutex_lock(&g_nv_lock);
+            ok_rb = g_car.get_bits(surface, SN_RB_MODE_NV12, planes, strides) != 0;
+            pthread_mutex_unlock(&g_nv_lock);
+        }
         rb_us = now_us() - rb_t0;
+        if (ok_rb && can_low && !g_sn.rb_low)
+            sn_low_check(surface, at, (int)sw, (int)sh, first, out_h);
         sn_hw_release_taken();
     }
-    const int tripped = sn_rb_stats_record_kind(rb_st, ok_rb, fast_luma, rb_us, SN_RB_FAIL_LIMIT);
+    const int tripped = sn_rb_stats_record_kind(rb_st, ok_rb, fast_luma || low, rb_us, SN_RB_FAIL_LIMIT);
     if (!ok_rb) {
         say("screen-nav: surface readback failed (%d in a row, %lld us)", rb_st->fail_streak, rb_us);
         if (tripped) {
@@ -2637,17 +2739,19 @@ static void* sn_thread(void* arg)
         }
         const long long t0 = now_us();
         /* the sign only while Waze guides (its AltScreen card in nav.state): not for Apple or Google Maps, and not
-         * without a route (before: whenever the Waze arrows were on) */
-        const int other = 0, need = sign && sn_waze_guiding();
+         * without a route (before: whenever the Waze arrows were on). Android Auto: while any app guides, as the phone
+         * does not say which, and with the word "always" without a route too */
+        const int android = !g_carplay;
+        const int other = 0, need = sign && (android ? g_sn.always || sn_android_guiding() : sn_waze_guiding());
         if (!need)
             prev_sig.valid = 0;
         int pic = 0, got_chroma = 0;
         if (work == SN_WORK_HW) {
             if (need && !g_quit) {
-                /* the sign needs the colour: every read the whole picture (the luma-only reads in between were the
-                 * turn card's, read off the AltScreen now) */
+                /* the sign needs the colour: every read the whole picture, Android Auto's its last rows (the luma-only
+                 * reads in between were the turn card's, read off the AltScreen now) */
                 const int want_full = sign;
-                pic = sn_readback_surface(rb_surf, rb_w, rb_h, want_full, &got_chroma, &rb_st);
+                pic = sn_readback_surface(rb_surf, rb_w, rb_h, want_full, android, &got_chroma, &rb_st);
             } else {
                 sn_hw_release_taken();
             }
@@ -2668,7 +2772,8 @@ static void* sn_thread(void* arg)
         }
         if (pic && got_chroma && g_sn.uv) {
             int alert = 0;
-            const int x_aspect_q8 = (!g_carplay && g_opt.width > g_sn.w && g_sn.w > 0) ? (g_opt.width * 256) / g_sn.w : 256;
+            sli_android = android;
+            const int x_aspect_q8 = (android && g_opt.width > g_sn.w && g_sn.w > 0) ? (g_opt.width * 256) / g_sn.w : 256;
             const int speed = sli_analyze_yuv_aspect(g_sn.y, g_sn.w, g_sn.uv,
                                                      g_sn.uv + (size_t)(g_sn.w / 2) * (size_t)(g_sn.h / 2), g_sn.w / 2,
                                                      g_sn.w & ~1, g_sn.h & ~1, x_aspect_q8, &alert);
@@ -2772,7 +2877,7 @@ static void* sn_thread(void* arg)
             sn_rb_stats_reset_window(&rb_st);
         }
         g_sn.gap = sn_gap_ms(sign && g_sli.hits == 1 && g_sli.cand != g_sli.limit, work == SN_WORK_AU && g_sn.gap,
-                             sn_readback_active());   /* still busy: uv and g_sli are the thread's */
+                             sn_readback_active(), android);   /* still busy: uv and g_sli are the thread's */
         if (!g_sn.gap)
             close(open("/fs/ram3/nbt-aa-native/reader.key", O_WRONLY | O_CREAT, 0644));   /* nbt_carplay's cp_screen */
         pthread_mutex_lock(&g_sn.lock);
@@ -2903,19 +3008,17 @@ static void sn_post(const AVFrame* f, const uint8_t* au, size_t n)
 static void settings_poll(long long now)
 {
     layout_poll();
-    /* always with CarPlay unless the arrows are off (an option, decoder.screennav, until 2026-12-21) */
-    const int sn_on = g_carplay && access(RT_DIR "/cluster-nav-off", F_OK) != 0;
+    /* always unless the arrows are off (an option, decoder.screennav, until 2026-12-21) */
+    const int sn_on = access(RT_DIR "/cluster-nav-off", F_OK) != 0;
     if (sn_on != g_sn.on)
         say("screen-nav %s", sn_on ? "on" : "off");
-    static int said;
-    const int sign_flag = access(RT_DIR "/decoder.speedlimit", F_OK) == 0 && access(RT_DIR "/cluster-nav-off", F_OK) != 0;
-    const int sign = sign_flag && sn_on;   /* Waze's only: Apple and Google Maps keep their own guidance */
-    if (sign_flag && !sign && !said) {
-        said = 1;
-        say("speed sign: only for Waze, with \"Show Waze arrows from the CarPlay picture\"");
-    }
+    const int sign = sn_on && access(RT_DIR "/decoder.speedlimit", F_OK) == 0;   /* read while guided (sn_thread) */
     if (sign != g_sn.sign)
         say("speed limit sign %s", sign ? "on" : "off");
+    char when[16] = "";
+    if (sign)
+        panel_read(RT_DIR "/decoder.speedlimit", when, sizeof(when));
+    g_sn.always = !strncmp(when, "always", 6);
     sn_readback_poll(sign);
     g_sn.sign = sign;
     g_sn.on = sn_on;

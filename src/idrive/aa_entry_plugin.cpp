@@ -206,7 +206,7 @@ const char* const kStepFile="/fs/ram3/nbt-aa-step";
 //       rows, Playback method (57, after a reboot)
 //     Interaction (68): Controller and steering wheel buttons (50, kForwards: MEDIA, TEL, NAV, MENU, the long presses:
 //       nbt_knob; see redirectJump), Use controller touchpad (touchpad: nbt_knob), BMW app should (76, bmw-app)
-//     Navigation (58): Show directions in cluster / HUD (no cluster-nav-off), Show speed limit (decoder.speedlimit),
+//     Navigation (58): Show directions in cluster / HUD (no cluster-nav-off), Show speed limit (79, decoder.speedlimit),
 //       the car's GPS (car-gps-on, see CdsSubscribe; after a reboot), Dead reckoning (61, see kDrState)
 //     System (42): Developer Options (77: Logging, 56; the web server, web-server: web-server.sh of the slot starts
 //       nbt_remote or ends it; software decoding and 30 FPS, after a reboot; the frame rate), Reset (44: every setting to its
@@ -1057,8 +1057,8 @@ struct PictureCell : bmw::Variant::Box {
     int type() const { return 0x57; }
     Box* clone() const { return new PictureCell(id); }
 };
-// the page each row with a value is on, as its menuMask bit: Connections, Display, Sound, Interaction
-const unsigned kRowPage[kChoiceCount]={kPageBit,kPageBit<<1,kPageBit<<1,kPageBit<<2,kPageBit<<1,kPageBit,kPageBit<<1,kPageBit<<3};
+// the page each row with a value is on, as its menuMask bit: Connections, Display, Sound, Interaction, Navigation
+const unsigned kRowPage[kChoiceCount]={kPageBit,kPageBit<<1,kPageBit<<1,kPageBit<<2,kPageBit<<1,kPageBit,kPageBit<<1,kPageBit<<3,kPageBit<<4};
 class Entry : public bmw::Runnable {
 public:
     BoxSlot boxSlots[kBoxCount];

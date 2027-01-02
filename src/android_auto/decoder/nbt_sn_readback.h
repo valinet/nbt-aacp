@@ -77,8 +77,14 @@ static inline int sn_other(void)
     return other;
 }
 
-/* nav.state is Waze's card as the AltScreen's reader writes it (cp_alt.c: src=screen, status=1), at most 15 s old */
-static inline int sn_waze_guiding(void)
+/* nav.state's text: a route is guided (status=1) by src, a whole line */
+static inline int sn_text_guides(const char* text, const char* src)
+{
+    return strstr(text, "status=1\n") && strstr(text, src);
+}
+
+/* nav.state is src's guidance, at most 15 s old */
+static inline int sn_guiding(const char* src)
 {
     char text[600];
     struct stat st;
@@ -87,11 +93,15 @@ static inline int sn_waze_guiding(void)
         return 0;
     const ssize_t n = read(fd, text, sizeof(text) - 1);
     text[n > 0 ? n : 0] = 0;
-    const int waze = fstat(fd, &st) == 0 && time(0) - st.st_mtime <= 15 && strstr(text, "status=1\n") &&
-                     strstr(text, "src=screen\n");
+    const int guides = fstat(fd, &st) == 0 && time(0) - st.st_mtime <= 15 && sn_text_guides(text, src);
     close(fd);
-    return waze;
+    return guides;
 }
+
+/* Waze's card as the AltScreen's reader writes it (cp_alt.c) */
+static inline int sn_waze_guiding(void) { return sn_guiding("src=screen\n"); }
+/* Android Auto's guidance (aa_video_capture.cpp nav_write): the phone does not say which app guides */
+static inline int sn_android_guiding(void) { return sn_guiding("src=android\n"); }
 
 enum {
     SN_RB_MODE_NV12 = 0,     /* NVVAVideoSurfaceGetBits mode 0: Y in plane 0, interleaved UV in plane 1 */
@@ -122,12 +132,11 @@ static inline enum sn_rb_state sn_rb_decide(int flag_exists, int has_symbol, int
     return failed ? SN_RB_FAILED : SN_RB_ON;
 }
 
-/* Whether nbt_decoder needs g_nv_lock and surface readback active right now: ONLY when CarPlay hardware decoding is
- * running, readback is on (no decoder.snreadback-off) and healthy, AND the Waze turn-card / speed-limit reader is actually on. */
-static inline int sn_rb_want_active(int flag_exists, int has_symbol, int failed, int reader_on, int carplay,
-                                    int hw_active)
+/* Whether nbt_decoder needs g_nv_lock and surface readback active right now: ONLY when hardware decoding is
+ * running, readback is on (no decoder.snreadback-off) and healthy, AND the speed-limit reader is actually on. */
+static inline int sn_rb_want_active(int flag_exists, int has_symbol, int failed, int reader_on, int hw_active)
 {
-    return carplay && hw_active && reader_on && sn_rb_decide(flag_exists, has_symbol, failed) == SN_RB_ON;
+    return hw_active && reader_on && sn_rb_decide(flag_exists, has_symbol, failed) == SN_RB_ON;
 }
 
 /* Whether the current readback tick needs the full surface (Y + chroma for sli_analyze_yuv) vs only the top half of
@@ -351,6 +360,71 @@ static inline int sn_rb_canary_written(const uint8_t* y, int stride, int top_row
             return 0;
     }
     return 1;
+}
+
+/* Android Auto's sign: only the picture's last rows, colour too, by nvvaMemfetch2D: all nbt_sli.h reads for it, the
+ * lower half and up to 24 rows of a ring that starts above (8 were enough with Waze's signs moved to every height,
+ * 2026-12-28), so that no size or place of Waze reads otherwise than from the whole picture. Returns the first row, a multiple of 4 (a row
+ * of colour in each field), or -1 for a height this does not suit. */
+static inline int sn_rb_low_first(int out_h)
+{
+    return out_h < 300 || (out_h & 3) ? -1 : (out_h / 2 - 24) & ~3;
+}
+
+/* one nvvaMemfetch2D of a field: from, a plane of surf_rows rows a field; to, dst bytes into the luma or colour buffer */
+struct sn_rb_fetch {
+    int chroma, bottom;
+    uint32_t surf_rows, first, rows;
+    size_t dst;
+};
+
+/* the four fetches of rows first..out_h - 1 of a surface sw x sh (NV12: colour has half the rows, as wide in bytes) */
+static inline void sn_rb_low_fetches(int sw, int sh, int first, int out_h, struct sn_rb_fetch out[4])
+{
+    for (int i = 0; i < 4; ++i) {
+        const int c = i >> 1, div = c ? 4 : 2;
+        out[i].chroma = c;
+        out[i].bottom = i & 1;
+        out[i].surf_rows = (uint32_t)(sh / div);
+        out[i].first = (uint32_t)(first / div);
+        out[i].rows = (uint32_t)((out_h - first) / div);
+        out[i].dst = (size_t)sw * (size_t)((c ? first / 2 : first) + (i & 1));
+    }
+}
+
+/* the colour's addresses: _NVVAVideoSurfaceGetLayout's, moved as its luma ones are to the surface's own. 0: they do
+ * not fit together */
+static inline int sn_rb_chroma_at(const uint64_t y[2], const uint64_t lay_y[2], const uint64_t lay_c[2], uint64_t c[2])
+{
+    const uint64_t by = y[0] - lay_y[0];
+    if (y[1] - lay_y[1] != by || !lay_c[0] || !lay_c[1] || lay_c[0] == lay_c[1] || lay_c[0] == lay_y[0])
+        return 0;
+    c[0] = lay_c[0] + by;
+    c[1] = lay_c[1] + by;
+    return 1;
+}
+
+/* nothing above the copied rows: an older picture's sign there would be read again */
+static inline void sn_rb_low_blank(uint8_t* y, uint8_t* uv, int sw, int first)
+{
+    memset(y, 16, (size_t)sw * (size_t)first);
+    memset(uv, 128, (size_t)sw * (size_t)(first / 2));
+}
+
+/* SN_RB_PROBE columns by rows from (0, row) on, of a field copied without its other one, against the whole picture's.
+ * Whether nvvaMemfetch2D takes x or y first is not known, and nobody has called it with either (2026-12-28): so small a
+ * piece is inside the surface both ways. 1: it is (0, row)'s, 0: not, -1: the picture is the same at both places */
+#define SN_RB_PROBE 64
+static inline int sn_rb_probe_is(const uint8_t* piece, const uint8_t* whole, int sw, int row)
+{
+    int is = 1, both = 1;
+    for (int r = 0; r < SN_RB_PROBE; ++r) {
+        const uint8_t* const at = whole + (size_t)(row + r) * 2 * (size_t)sw;
+        const uint8_t* const swapped = whole + (size_t)r * 2 * (size_t)sw + row;
+        is &= !memcmp(piece + r * SN_RB_PROBE, at, SN_RB_PROBE);
+        both &= !memcmp(at, swapped, SN_RB_PROBE);
+    }
+    return both ? -1 : is;
 }
 
 /* Readback statistics (per 60 s log window) and consecutive-failure counter. */

@@ -111,7 +111,9 @@
       <combinedAction id="4164"><actions><raAction id="4165"/><hmiAction id="4166" target="76"/></actions></combinedAction>
       <raAction id="4172"/>
       <raAction id="1131"/>
-      <raAction id="4404"/>
+      <raAction id="4182"/>
+      <raAction id="4189"/>
+      <combinedAction id="4184"><actions><raAction id="4185"/><hmiAction id="4186" target="79"/></actions></combinedAction>
       <raAction id="3001"/>
       <hmiAction id="3101" target="61"/>
       <hmiAction id="4461" target="77"/>
@@ -253,11 +255,12 @@
       <textIdModel id="6055" textId="285" preinst="false"/>
       <raListModel id="4161" modelType="Language"/>
       <raListModel id="4168" modelType="Choice"/>
+      <raListModel id="4181" modelType="Language"/>
+      <raListModel id="4188" modelType="Choice"/>
       <raListModel id="4171" modelType="Choice"/>
       <textIdModel id="6060" textId="290" preinst="false"/>
       <textIdModel id="6068" textId="298" preinst="false"/>
       <raBoolModel id="1132"/>
-      <raBoolModel id="4405"/>
       <raBoolModel id="3002"/>
       <textIdModel id="6069" textId="299" preinst="false"/>
       <textIdModel id="6070" textId="300" preinst="false"/>
@@ -265,6 +268,7 @@
       <textIdModel id="6072" textId="303" preinst="false"/>
       <textIdModel id="6073" textId="303" preinst="false"/>
       <textIdModel id="6074" textId="303" preinst="false"/>
+      <textIdModel id="6075" textId="306" preinst="false"/>
       <raBoolModel id="3302"/>
       <raBoolModel id="3305"/>
       <raBoolModel id="796"/>
@@ -282,6 +286,7 @@
       <actionEvent id="4143" action="4144"/>
       <actionEvent id="4063" action="4064"/>
       <actionEvent id="4163" action="4164"/>
+      <actionEvent id="4183" action="4184"/>
       <!-- "Manage Bluetooth devices": ten of them, used in turn (a focus event is refused from its 11th use on) -->
       <focusEvent id="4440" targetModel="4435"/>
       <focusEvent id="4441" targetModel="4435"/>
@@ -469,12 +474,18 @@
         <components>
           <!-- no cluster-nav-off: nbt_cluster draws, live -->
           <checkbox id="1130" action="1131" model="1132" text="Show directions in cluster / HUD"/>
-          <!-- decoder.speedlimit "both": the phone map's speed limit sign; greyed out while the directions are off -->
-          <checkbox id="4403" action="4404" model="4405" text="Show speed limit"/>
+          <!-- decoder.speedlimit: both (on route) / always (none: off), the phone map's speed limit sign; page 79;
+               greyed out while the directions are off -->
+          <list id="4180" model="4181" action="4182"/>
           <!-- car-gps-on, after a reboot -->
           <checkbox id="3000" action="3001" model="3002" text="Offer CarPlay / Android Auto data from vehicle's GPS"/>
           <!-- page 61; greyed out while the car's GPS is not offered -->
           <button id="3100" action="3101" model="3102" text="Dead reckoning"/>
+        </components>
+      </hmiState>
+      <hmiState id="79" parentId="58" textModel="6075" text="Show speed limit">
+        <components>
+          <list id="4187" model="4188" action="4189"/>
         </components>
       </hmiState>
       <!-- System -->

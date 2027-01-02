@@ -56,6 +56,7 @@ enum Kind { kUsual,
             kWide,       // the colour layout's list (C00-C07), but area 0x15 refused every time (tofandao-stack, 102)
             kElsewhere,  // the colour layout's kind at 0102; 0101 has no such block (T3GGS' F26, GeorJon4's F25, 287)
             kRouted,     // ... and what goes to 0101 on transmission type 4 reaches it all the same (T3GGS)
+            kNoPicture,  // the colour layout's list, area 0x15 answers its size and refuses every picture
             kType4,      // a 6WB's answers, coded for a 6WA; draws on transmission type 4 only (41 on 0), its state word FFFF,
                          // and area 0x17 refused on type 0 (383, 336, 428)
             kType4Quiet, // ... and that never sends the word
@@ -90,6 +91,8 @@ const Setup kSetups[] = {
     { "6wa-sizeasked", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kSizeAsked },
     { "6wa-nohud", { "--seconds", "99999", 0 }, { 0 }, false, false, 0, kNoHud },
     { "6wa-wide", { "--seconds", "99999", 0 }, { 0 }, false, true, 1000000, kWide },
+    { "6wa-wide-picture", { "--seconds", "99999", 0 }, { 0 }, false, true, 0, kWide },   // ... area 0x15 answers (an F10 2015)
+    { "6wa-wide-nopicture", { "--seconds", "99999", 0 }, { 0 }, false, true, 0, kNoPicture },
     { "6wa-wide-forced", { "--6wa", 0 }, { 0 }, false, true, 1000000, kWide },
     { "6wa-wide-off", { "--seconds", "99999", 0 }, { "cluster-f15-hud-off=", 0 }, false, true, 1000000, kWide },
     { "6wa-wide-forced-off", { "--6wa", 0 }, { "cluster-f15-hud-off=", 0 }, false, true, 1000000, kWide },
@@ -141,7 +144,7 @@ void drop(const std::string& path) { unlink(real(path.c_str()).c_str()); g_mtime
 const char* const kPkg = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
 const char* const kNavFile = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kSpeedFile = "/fs/ram3/nbt-aa-speedlimit";
-struct Step { long at; std::string label, nav, speed, speedWord; bool keepNav, foreign, lights, stale; };
+struct Step { long at; std::string label, nav, speed, speedWord; bool keepNav, foreign, lights, stale; int carUnit; };
 std::vector<Step> g_script;
 size_t g_next = 0;
 long g_end = 0;
@@ -152,6 +155,13 @@ void (*g_foreign)() = 0;            // injects results the program did not ask f
 void runScript() {
     while (g_next < g_script.size() && g_script[g_next].at <= g_iter) {
         const Step& s = g_script[g_next++];
+        // the web page's cluster (cluster_scene.hpp) at the last step's end: whether it has the shapes of area 0x15, the sign's
+        if (FILE* f = ::fopen(real("/fs/ram3/nbt-cluster-scene").c_str(), "r")) {
+            std::string page; char b[4096];
+            while (size_t n = fread(b, 1, sizeof(b), f)) page.append(b, n);
+            fclose(f);
+            if (page.find("\"21\":{\"v\":1,\"p\":[[") != std::string::npos) fprintf(g_out, "page sign\n");
+        }
         fprintf(g_out, "# %s\n", s.label.c_str());
         if (s.nav == "-") drop(kNavFile);
         else if (!s.keepNav) put(kNavFile, s.nav);
@@ -160,6 +170,8 @@ void runScript() {
         if (s.speed == "-") drop(kSpeedFile);
         else if (!s.speed.empty()) put(kSpeedFile, s.speed);
         if (s.lights) put("/fs/ram3/nbt-aa-headlights", "on\n");
+        if (s.carUnit) put("/fs/ram3/nbt-aa-trip", std::string("driving.averageConsumption {\"averageConsumption\":{\"averageConsumption1\":6.7,\"unit\":1}}\n"
+                           "driving.averageSpeed {\"averageSpeed\":{\"averageSpeed1\":42.1,\"averageSpeed2\":42.1,\"unit\":") + (s.carUnit == 2 ? "2" : "1") + "}}\n");
         if (s.stale) g_mtime[kNavFile] = -1;   // an hour old from here on
         if (s.foreign && g_foreign) g_foreign();
     }
@@ -180,7 +192,7 @@ std::string nav(int type, long long dist, const char* extra = "", int unit = 1, 
 }
 void step(long len, const std::string& label, const std::string& navText, const char* speed = "", const char* word = "") {
     Step s; s.at = g_end; s.label = label; s.nav = navText; s.speed = speed; s.speedWord = word;
-    s.keepNav = s.foreign = s.lights = s.stale = false;
+    s.keepNav = s.foreign = s.lights = s.stale = false; s.carUnit = 0;
     g_script.push_back(s);
     g_end += len;
 }
@@ -227,7 +239,8 @@ void buildScript(bool brief) {
     step(8, "miles after feet", "status=1\ntype=8\ndist_m=3200\ndist_text=2.0\nunit=5\nroad=Main St\n");
     step(8, "yards", "status=1\ntype=7\ndist_m=90\ndist_text=100\nunit=7\nroad=High St\n");
     step(8, "no distance", nav(7, -1));
-    // the phone map's speed sign and alert: only the Waze reader's (src=screen), by decoder.speedlimit's word
+    // the phone map's speed sign and alert: the Waze reader's (src=screen) and Android Auto's (src=android), by
+    // decoder.speedlimit's word
     step(8, "sign 50, word both", nav(8, 250, "src=screen\nlanes=1o,1h\n"), "limit=50\nalert=0\n", "both\n");
     step(8, "sign 50 and alert", nav(8, 240, "src=screen\nlanes=1o,1h\n"), "limit=50\nalert=1\n");
     step(8, "sign 120, far", nav(7, 900, "src=screen\n"), "limit=120\nalert=0\n");
@@ -236,6 +249,23 @@ void buildScript(bool brief) {
     step(8, "sign 30, word hud", nav(34, 140, "src=screen\nexitno=3\n"), "limit=30\nalert=1\n", "hud\n");
     step(8, "sign at the destination", nav(39, 300, "src=screen\nlanes=1h,1o\n"), "limit=70\nalert=0\n", "both\n");
     step(8, "the phone's own guidance: no sign", nav(8, 250), "limit=50\nalert=1\n");
+    // a whole second: the steps after it keep their place in the clock's seconds
+    step(10, "Android Auto's sign 50", nav(8, 245, "src=android\n"), "limit=50\nalert=0\n");
+    // the word "always": without a route the sign alone; "both": then nothing
+    step(10, "Always: sign 90 on a route", nav(8, 100, "src=android\n"), "limit=90\nalert=0\n", "always\n");
+    step(10, "Always: sign 90 without a route", "status=0\ntype=0\n", "limit=90\nalert=0\n");
+    step(10, "Always: nothing read, no route", "status=0\ntype=0\n", "limit=0\nalert=0\n");
+    step(10, "Always: sign 70, no nav.state", "-", "limit=70\nalert=0\n");
+    { step(150, "Always: the iDrive navigation draws, no route", "-", "limit=70\nalert=0\n"); g_script.back().foreign = true; }
+    step(80, "Always: the sign after the iDrive navigation", "-", "limit=70\nalert=0\n");
+    // the unit under the colour HUD's number: the route's, else the car's own (its average speed's)
+    step(10, "The sign's unit: a route in miles", "status=1\ntype=8\ndist_m=3200\ndist_text=2.0\nunit=5\nroad=Main St\nsrc=android\n", "limit=60\nalert=0\n");
+    step(10, "The sign's unit: that route over", "status=0\ntype=0\nunit=5\n", "limit=50\nalert=0\n");
+    step(10, "The sign's unit: no route yet, a car in mph", "status=0\ntype=0\n", "limit=40\nalert=0\n"); g_script.back().carUnit = 2;
+    step(10, "The sign's unit: the car's changed to km/h, the same limit", "status=0\ntype=0\n", "limit=40\nalert=0\n"); g_script.back().carUnit = 1;
+    step(10, "On route: sign 70 without a route", "-", "limit=70\nalert=0\n", "both\n");
+    step(10, "Always again: sign 70", "-", "limit=70\nalert=0\n", "always\n");
+    step(10, "Off without a route", "-", "limit=70\nalert=0\n", "-");
     step(8, "word gone", nav(8, 240, "src=screen\n"), "limit=50\nalert=1\n", "-");
     // a destination reached (BMW's view for kArrivedMs), then the next manoeuvre
     step(8, "destination, 200 m", nav(39, 200), "-");
@@ -256,10 +286,11 @@ void buildScript(bool brief) {
 int fakeClock(clockid_t, struct timespec* t) { t->tv_sec = g_ms / 1000; t->tv_nsec = (g_ms % 1000) * 1000000L; return 0; }
 time_t fakeTime(time_t* out) { const time_t t = nowS(); if (out) *out = t; return t; }
 // the main loop's sleep is 100 ms and moves the clock and the script; the 15 ms after each message do not (a version
-// that sends more must not run later), other waits (the start's) move the clock alone
+// that sends more must not run later), other waits (the start's) move the clock alone. A long one is a line of the stream
 int fakeUsleep(unsigned us) {
     if (us == 15000) return 0;
     g_ms += us / 1000;
+    if (us >= 200000 && g_out) fprintf(g_out, "wait %u\n", us / 1000);
     if (us == 100000) { ++g_iter; runScript(); }
     return 0;
 }
@@ -327,7 +358,7 @@ public:
             if (kind == host::kRefuses) return true;
             uint8_t ids[] = { 0x00, 0x3C, 0x01, 0xC0, 0xA0 };   // 000..003, C01..C0A: a 6WB, a plain 6WA with a HUD
             if (kind == host::kNoHud || kind == host::kMoody) ids[2] = 0x03;   // C03..C0A
-            if (kind == host::kWide || kind == host::kElsewhere || kind == host::kRouted) { ids[2] = 0x00; ids[4] = 0x70; }   // C00..C07
+            if (kind == host::kWide || kind == host::kNoPicture || kind == host::kElsewhere || kind == host::kRouted) { ids[2] = 0x00; ids[4] = 0x70; }   // C00..C07
             answer(m, 0xC, std::vector<uint8_t>(ids, ids + 5));
             return true;
         }
@@ -356,6 +387,11 @@ public:
         }
         if ((kind == host::kRefuses || kind == host::kMoody) && !hud && m.data.size() >= 2 && m.data[0] == 0 &&   // the areas both kinds of logs show
             (m.fkt == 0x210 || m.fkt == 0x204 || m.fkt == 0x220) && (m.data[1] == 2 || m.data[1] == 3 || (m.data[1] == 5 && m.fkt == 0x220))) {
+            answer(m, 0x9, d);
+            return true;
+        }
+        if (kind == host::kNoPicture && m.fkt == 0xC05) {   // as an F10's refused one with a wrong header
+            d.push_back(0x06); d.push_back(0x05); d.push_back(0x01);
             answer(m, 0x9, d);
             return true;
         }
@@ -478,19 +514,31 @@ static int runSetup(const host::Setup& s, const std::string& shapes, const std::
     return cluster_main((int)argv.size(), &argv[0]);   // ends in host::fakeExit
 }
 
+// the colour layout's sign goes as a picture: area 0x15 answers (6wa-f15-later: after most of the sign's steps)
+static bool pictured(const host::Setup& s) {
+    return s.f15 && s.later < 1000000 && s.kind != host::kNoPicture && strcmp(s.name, "6wa-f15-off") != 0;
+}
+
 static int g_n, g_bad;
 static void check(const std::string& what, bool ok) { ++g_n; if (!ok) { ++g_bad; printf("FAIL %s\n", what.c_str()); } }
 
 // what must hold for a setup's stream: it ran to its end and showed, then hid, the guidance; polygons are well formed;
 // without the shape files no manoeuvre is drawn (the only polygons are the speed sign's steps')
 static void checkStream(const host::Setup& s, const std::string& path, bool shapes) {
+    // the setups whose picture is in a HUD at the "Always" steps: that word shows the sign without a route in no other
+    // (6wa-f15-later is found after them, 6wa-oldsize counts as in the cluster)
+    static const char* const kInHud[] = { "6wb-hud", "6wb-hud-auto", "6wb-hud-found", "6wa-f15", "6wa-f15-found", "6wa-hud05", "6wa-refuses", "6wa-onhud",
+                                          "6wa-sizeonly", "6wa-wide", "6wa-wide-picture", "6wa-wide-nopicture", "6wa-wide-forced", "at0102", "at0102-routed",
+                                          "at0102-6wa", "at0102-f15" };
+    bool inHud = false;
+    for (size_t i = 0; i < sizeof(kInHud) / sizeof(kInHud[0]); ++i) inHud = inHud || !strcmp(s.name, kInHud[i]);
     FILE* f = fopen(path.c_str(), "r");
     const std::string who = std::string(s.name) + (shapes ? "" : ", no shapes");
     check(who + ": a stream", f != 0);
     if (!f) return;
     char* line = 0; size_t cap = 0;   // a road sign picture's line is some 10 KB
     std::string label;
-    long lines = 0, polys = 0, badPolys = 0, texts = 0, shows = 0, hides = 0, strayPolys = 0, factoryArrows = 0;
+    long lines = 0, polys = 0, badPolys = 0, texts = 0, shows = 0, hides = 0, strayPolys = 0, factoryArrows = 0, android = 0, own = 0, free1 = 0, free2 = 0, freeOff = 0, freeCluster = 0, hideNone = 0, hideOff = 0, yields = 0, yieldDrawn = 0, yieldBack = 0;
     bool sawEnd = false;
     // a plain 6WA's near roundabout: BMW's own (its ring's red, fill colour 02) for Waze's picture with the way out,
     // ours (grey arcs, the number in the middle: no red) for one with its exit's number
@@ -498,6 +546,7 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
     const unsigned area = !strcmp(s.args[0], "--6wb") || !strcmp(s.name, "6wb-found") ? 0x17 : 0x01;
     while (getline(&line, &cap, f) > 0) {
         if (line[0] == '#') { label = line + 2; sawEnd = sawEnd || !strncmp(line, "# the end", 9); continue; }
+        if (!strncmp(line, "wait ", 5) || !strncmp(line, "page ", 5)) continue;
         ++lines;
         unsigned fkt = 0, op = 0, tx = 0, dst = 0, fb = 0, inst = 0; int at = 0;
         if (sscanf(line, "%x op%x tx%u %x %x/%x:%n", &fkt, &op, &tx, &dst, &fb, &inst, &at) < 6) { ++badPolys; continue; }
@@ -507,17 +556,35 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
             ++polys;
             if (d.size() < 6 || d.size() != 6 + 4 * d[5] || (d[4] != 2 && d[4] != 3) || !d[5]) ++badPolys;
             if (label.find("sign") == std::string::npos && label.find("alert") == std::string::npos) ++strayPolys;
+            if (label.find("Android Auto's sign") == 0) ++android;
+            if (label.find("the phone's own guidance") == 0) ++own;
+            if (label == "Always: sign 90 without a route\n") ++free1;
+            if (label == "Always: sign 70, no nav.state\n") ++free2;
+            if (area == 0x17 && inst != 2 && label.find("Always: sign 70, no") == 0) ++freeCluster;
+            if (label.find("On route: sign 70") == 0) ++freeOff;
+            if (label.find("Always: the iDrive") == 0) ++yieldDrawn;
+            if (label.find("Always: the sign after") == 0) ++yieldBack;
             // the seven points of BMW's own arrow in the cluster of a 6WA with a HUD (F34, factory navigation, discussion 69)
             if (d.size() > 1 && (d[1] == 0x05 || d[1] == 0x06) &&
                 strstr(line, "00 57 00 23 00 72 00 3E 00 63 00 3E 00 63 00 70 00 4B 00 70 00 4B 00 3E 00 3C 00 3E")) ++factoryArrows;
         }
+        // hud.on's pictures instead of polygons, or the colour layout's one: the 90 is there from the route before
+        if (fkt == 0xC05 && (inst == 2 || pictured(s)) && label == "Always: sign 70, no nav.state\n") ++free2;
+        if (fkt == 0xC05 && area == 0x01 && label.find("Always: the sign after") == 0) ++yieldBack;
+        if (fkt == 0xC05 && area == 0x01 && label.find("Android Auto's sign") == 0) ++android;
         if (fkt == 0x21B && d.size() == 3 && d[2] == 0x02) {
             if (label.find("ring's picture") == 0) redPicture.insert(label);
             if (label.find("ring c") == 0 || label.find("type 34,") == 0) redNumbered.insert(label);
         }
         if (fkt == 0x210) ++texts;
         // the guidance area, on the cluster or (a HUD in auto mode leaves the cluster free) its HUD
-        if (fkt == 0x204 && (inst == 0 || inst == 2) && d.size() == 3 && ((d[0] << 8) | d[1]) == area) (d[2] ? shows : hides)++;
+        if (fkt == 0x204 && (inst == 0 || inst == 2) && d.size() == 3 && ((d[0] << 8) | d[1]) == area) {
+            (d[2] ? shows : hides)++;
+            if (label.find("Always: the iDrive") == 0) ++yields;   // any switch of the area: BMW's drawing in it would go
+            if (!d[2] && label.find(inHud ? "Always: nothing read" : "Always: sign 90 without") == 0) ++hideNone;
+            if (d[2] && !(inHud && (area == 0x01 || inst == 2)) && (label.find("Always: sign 70, no") == 0 || label.find("Always: nothing") == 0)) ++freeCluster;
+            if (!d[2] && label.find("On route: sign 70") == 0) ++hideOff;
+        }
     }
     free(line);
     fclose(f);
@@ -528,6 +595,15 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
           shows >= 4 && hides >= 3);
     if (shapes) check(who + ": manoeuvres drawn", polys > 100);
     else check(who + ": without the shape files no manoeuvre is drawn", strayPolys == 0);
+    // on type 4 there is no room for it beside the arrow (nbt_cluster's slowSmall)
+    const bool noSign = s.kind == host::kType4 || s.kind == host::kType4Quiet;
+    if (!shapes && area == 0x01) check(who + (noSign ? ": no sign" : ": the sign with Android Auto, none with an iPhone's own guidance"), (noSign ? !android : android > 0) && !own);
+    check(who + (inHud ? ": always, the sign in the HUD without a route, with or without nav.state" : ": always, no sign without a route where there is no HUD"),
+          inHud ? (free1 > 0 || !strcmp(s.name, "6wb-hud-auto") || pictured(s)) && free2 > 0 : !free1 && !free2);
+    check(who + ": always, without a route the cluster's middle is left to the car", !freeCluster);
+    if (area == 0x01) check(who + ": always, nothing drawn and BMW's area left alone while the iDrive navigation draws, the sign back after it",
+                            !yieldDrawn && !yields && (yieldBack > 0) == inHud);
+    check(who + ": always, hidden while no limit is read; on route, hidden without one", hideNone > 0 && (hideOff > 0 || !inHud) && !freeOff);
     if (shapes && (s.kind == host::kInCluster || s.kind == host::kSizeOnly || s.kind == host::kSizeStays || s.kind == host::kSizeAsked)) check(who + ": BMW's arrow where its own navigation draws it", factoryArrows > 0);
     if (shapes && (!strcmp(s.name, "6wa") || !strcmp(s.name, "6wa-hud05"))) {
         check(who + ": near, a roundabout's picture with the way out is BMW's, for each of the three ways", redPicture.size() == 3);
@@ -539,14 +615,19 @@ static void checkStream(const host::Setup& s, const std::string& path, bool shap
 // again" on (a layout found late must draw what one found at the start draws)
 // badges: the sign's and the alert's points of the colour layout (without the shape files nothing else is drawn there),
 // left and right: how far they reach
-struct Area15 { int asked, asked17, plainDist, colourDist, plainAfterColour, wrongAt, badges, left, right; std::string tail; };
+// bottom: the lowest of them; units: at each step "The sign's unit: ...", k or p, the sign's "km/h" or "mph" by its own letter
+struct Area15 { int asked, asked17, plainDist, colourDist, plainAfterColour, wrongAt, badges, left, right, bottom, barLeft, small, overBar; std::string tail, units; };
 static Area15 area15(const std::string& path) {
-    Area15 r; r.asked = r.asked17 = r.plainDist = r.colourDist = r.plainAfterColour = r.wrongAt = r.badges = r.right = 0; r.left = 999;
+    Area15 r; r.asked = r.asked17 = r.plainDist = r.colourDist = r.plainAfterColour = r.wrongAt = r.badges = r.right = r.bottom = r.small = r.overBar = 0; r.left = r.barLeft = 999;
+    int full = 999, shown = 999;   // the left edge of the picture being drawn, and of the one swapped in
+    bool bar = false, cleared = false, unit = false;
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return r;
     char* line = 0; size_t cap = 0; bool tail = false;
     while (getline(&line, &cap, f) > 0) {
+        if (line[0] == '#' && bar && shown <= 14) ++r.overBar;   // at each step's end: the sign's picture in, the bar on
         if (!strncmp(line, "# guidance again", 16)) tail = true;
+        if (line[0] == '#') unit = !strncmp(line, "# The sign's unit: ", 19);
         const bool q15 = !strncmp(line, "C04 ", 4) && strstr(line, "82/00: 00 15 01");
         if (q15) ++r.asked;
         const bool q17 = !strncmp(line, "C04 ", 4) && strstr(line, "82/00: 00 17 01");
@@ -559,9 +640,21 @@ static Area15 area15(const std::string& path) {
             for (char* p = (char*)poly + 7; *p; ) { char* e; const unsigned long v = strtoul(p, &e, 16); if (e == p) break; d.push_back((unsigned)v); p = e; }
             for (size_t i = 6; i + 3 < d.size(); i += 4) {
                 const int x = (int)(d[i] << 8 | d[i + 1]);
-                ++r.badges; r.left = std::min(r.left, x); r.right = std::max(r.right, x);
+                r.bottom = std::max(r.bottom, (int)(d[i + 2] << 8 | d[i + 3]));
+                ++r.badges; r.left = std::min(r.left, x); r.right = std::max(r.right, x); full = std::min(full, x);
             }
+            // the letters' own beginnings: a k's stem and its first arm, a p's flat top
+            if (unit && d.size() == 6 + 4 * 13 && d[11] == d[7] + 1 && d[13] == d[9] && d[15] == d[11] && d[17] == d[13] + 3) r.units += 'k';
+            if (unit && d.size() == 6 + 4 * 12 && d[11] == d[7] + 3 && d[13] == d[9] && d[15] == d[11] + 1 && d[17] == d[13] + 1) r.units += 'p';
         }
+        // the sign reaches x 0, the alert alone x 21; anything between is a smaller sign
+        if (!strncmp(line, "20E ", 4) && (strstr(line, "82/00: 00 04 00 05") || strstr(line, "82/00: 00 05 00 04"))) { shown = full; full = 999; if (shown > 0 && shown < 20) ++r.small; }
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 01 00")) shown = 999;
+        if (!strncmp(line, "220 ", 4) && strstr(line, "82/00: 00 04\n")) cleared = true;   // both emptied: shown anew
+        else if (cleared && !strncmp(line, "220 ", 4) && strstr(line, "82/00: 00 05\n")) shown = 999;
+        else cleared = false;   // hidden and emptied
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 13 0")) bar = strstr(line, "82/00: 00 13 01") != 0;
+        if (!strncmp(line, "204 ", 4) && strstr(line, "82/00: 00 13 01")) r.barLeft = std::min(r.barLeft, shown);
         // asked together with it while the function list is not known
         const bool qList = !strncmp(line, "000 op1", 7) && strstr(line, "82/00:");
         if (tail && strstr(line, " 0101 82/")) ++r.wrongAt;          // of interest for a cluster at 0102
@@ -633,6 +726,98 @@ static Full full6wa(const std::string& path) {
     return r;
 }
 
+// the colour layout's sign as a picture in area 0x15 of frame 3, on a cluster that does as it is told. at: what shows at each step's
+// end, "" nothing, else "on" and: beside (the sign drawn next to the arrow), bar (BMW's), picture or clear (frame 3's: with a
+// sign or without), own (something of frame 3's own shows too), left (frame 3 is off, a picture area of it is not), page (the web
+// page shows a sign from that area); sign: that picture's pixels
+// late: frame 3 shown in another way than the one that works (an F10 2015, 2026-12-29): frames 1 and 3 off, a picture, 1.1 s
+// or more after that 16 -> 15, 1 -> 3, then 1 on. Off and on again within a third of a second it stayed dark
+struct Big { std::map<std::string, std::string> at, sign; int pictures, bad, late, askedOff; };
+static std::string bigPixels(const std::vector<int>& d) {   // the 48 x 48 at 24,102; "" if anything else is not as it must be
+    static const int kHead[] = { 0x00, 0x15, 0, 0, 0, 0, 1, 1, 1, 1 };
+    std::string box;
+    if (d.size() < 18 || (d.size() - 10) % 8 || !std::equal(kHead, kHead + 10, d.begin())) return box;
+    std::vector<unsigned> px;
+    size_t i = 10;
+    while (px.size() < 286 * 150) {
+        const int n = d[i] & 0x7F; const bool run = (d[i++] & 0x80) != 0;
+        if (!n || i + (run ? 4 : 4 * n) > d.size()) return box;
+        for (int k = 0; k < n; ++k) { const size_t at = run ? i : i + 4 * k; px.push_back((unsigned)d[at] << 24 | d[at + 3] << 16 | d[at + 2] << 8 | d[at + 1]); }
+        i += run ? 4 : 4 * n;
+    }
+    if (px.size() != 286 * 150 || d.size() - i < 1 || d.size() - i > 8) return box;
+    for (int y = 0; y < 150; ++y)
+        for (int x = 0; x < 286; ++x) {
+            const unsigned c = px[y * 286 + x];
+            if (x >= 24 && x < 72 && y >= 102) { char b[12]; snprintf(b, sizeof(b), "%08X", c); box += b; }
+            else if (c) return "";
+        }
+    return box;
+}
+static std::string bigPixel(const std::string& box, int x, int y) { return box.substr((y * 48 + x) * 8, 8); }
+static Big bigPicture(const std::string& path) {
+    Big r; r.pictures = r.bad = r.late = r.askedOff = 0;
+    bool on[0x40] = { false }, red[0x40] = { false }, option = false, fresh = false, full = false;   // full: the colour layout's areas are used
+    int ink[0x40] = { 0 };
+    long ms = 0, off = 0;   // at least gone by; when a frame went off last
+    std::string box, label, page;
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return r;
+    char* line = 0; size_t cap = 0;
+    for (bool more = true; more; ) {
+        more = getline(&line, &cap, f) > 0;
+        if (!more || line[0] == '#') {
+            std::string now = on[1] ? "on" : on[3] ? "?" : "";
+            if (on[1] && ((on[4] && red[4]) || (on[5] && red[5]))) now += " beside";
+            if (on[1] && on[0x13]) now += " bar";
+            if (on[3]) now += !on[0x15] ? " ?" : box.find_first_not_of('0') == std::string::npos ? " clear" : " picture";
+            if (on[3] && (on[0x0F] || on[0x12] || on[0x14] || on[0x16])) now += " own";
+            if (full && !on[3] && (on[0x15] || on[0x16])) now += " left";
+            now += page; page = "";
+            r.at[label] = now; r.sign[label] = on[3] ? box : "";
+            if (more) { label = line + 2; label.erase(label.size() - 1); }
+            option = label == "sign 50, word both" || (option && label != "Off without a route");
+            continue;
+        }
+        if (!strncmp(line, "wait ", 5)) { ms += atol(line + 5); continue; }
+        if (!strncmp(line, "page ", 5)) { page = " page"; continue; }
+        ms += 15;
+        const char* p = strstr(line, "82/00:");
+        std::vector<int> d;
+        for (p = p ? p + 6 : ""; *p; ) { char* e; const unsigned long v = strtoul(p, &e, 16); if (e == p) break; d.push_back((int)v); p = e; }
+        if (d.size() < 2 || d[0] || d[1] >= 0x40) continue;
+        const unsigned long fkt = strtoul(line, 0, 16);
+        const int a = d[1];
+        if (fkt == 0x204) {
+            if ((a == 1 || a == 3) && !d[2]) { off = ms; fresh = false; }
+            full = full || (a == 0x10 && d[2]);
+            r.late += full && a == 3 && d[2];
+            on[a] = d[2] == 1;
+        }
+        if (fkt == 0x20E) {
+            r.late += d[3] == 3 && (a != 1 || on[1] || !on[0x15] || !fresh || ms - off < 1100);
+            on[a] = false; on[d[3]] = true;
+        }
+        if (fkt == 0x220) red[a] = false;
+        if (fkt == 0x21B) ink[a] = d[2];
+        if (fkt == 0x21D) red[a] = red[a] || ink[a] == 0x03;
+        if (fkt == 0xC04 && a == 0x15) r.askedOff += !option;
+        if (fkt == 0xC05) {
+            ++r.pictures; fresh = true;
+            box = bigPixels(d);
+            const bool clear = box.find_first_not_of('0') == std::string::npos;
+            // as BMW's sign: clear corners, a red rim on all four sides, white inside it
+            static const int kAt[][2] = { { 23, 1 }, { 1, 23 }, { 45, 23 }, { 23, 45 } };
+            bool good = !box.empty() && strstr(line, " tx3 ");
+            for (int k = 0; k < 4 && good && !clear; ++k) good = bigPixel(box, kAt[k][0], kAt[k][1]) == "FFFF0000";
+            if (good && !clear) good = bigPixel(box, 0, 0) == "00000000" && bigPixel(box, 47, 47) == "00000000" && bigPixel(box, 23, 6) == "FFFFFFFF";
+            r.bad += !good;
+        }
+    }
+    free(line);
+    fclose(f);
+    return r;
+}
 // a cluster that draws on transmission type 4 only: its refusals, how often the guidance area was shown after the last of
 // them, and what still went out on type 0 then
 struct Type4 { int refused, shownAfter, fastAfter, slow; };
@@ -656,6 +841,41 @@ static Type4 type4(const std::string& path) {
     free(line);
     fclose(f);
     return r;
+}
+static void checkBig(const std::string& name, const Big& b, bool whole) {   // whole: the picture from the sign's first step on
+    static const struct { const char* step; const char* shows; const char* sign; } kWant[] = {
+        { "type 8, 40 m", "on bar", "" }, { "sign 50, word both", "on picture page", "50" }, { "sign 50 and alert", "on picture page", "50" },
+        { "sign 120, far", "on picture page", "120" }, { "alert alone", "on clear", "" }, { "sign 30, word cluster", "on bar", "" },
+        { "sign 30, word hud", "on picture page", "30" }, { "sign at the destination", "on picture page", "70" },
+        { "the phone's own guidance: no sign", "on bar", "" }, { "Android Auto's sign 50", "on picture page", "50" },
+        { "Always: sign 90 on a route", "on picture page", "90" }, { "Always: sign 90 without a route", "on picture page", "90" },
+        { "Always: nothing read, no route", "", "" }, { "Always: sign 70, no nav.state", "on picture page", "70" },
+        { "Always: the iDrive navigation draws, no route", "on", "" },   // frame 1 is BMW's from here on
+        { "Always: the sign after the iDrive navigation", "on picture page", "70" },
+        { "The sign's unit: a route in miles", "on picture page", "60 mph" }, { "The sign's unit: that route over", "on picture page", "50 mph" },
+        { "The sign's unit: no route yet, a car in mph", "on picture page", "40 mph" },
+        { "The sign's unit: the car's changed to km/h, the same limit", "on picture page", "40" },
+        { "On route: sign 70 without a route", "", "" }, { "Always again: sign 70", "on picture page", "70" },
+        { "Off without a route", "", "" }, { "word gone", "on bar", "" },
+        { "guidance ended (status 0)", "", "" },
+        { "guidance again", "on bar", "" } };
+    static std::map<std::string, std::string> signs;   // the same limit is the same picture in every setup, another one another
+    for (size_t i = whole ? 0 : 18; i < sizeof(kWant) / sizeof(kWant[0]); ++i) {
+        const std::string step = kWant[i].step, now = b.at.count(step) ? b.at.find(step)->second : "no such step", sign = kWant[i].sign;
+        check(name + ", " + step + ": '" + kWant[i].shows + "', was '" + now + "'", now == kWant[i].shows);
+        if (sign.empty() || now != kWant[i].shows) continue;
+        const std::string& px = b.sign.find(step)->second;
+        if (!signs.count(sign)) {
+            bool other = true;
+            for (std::map<std::string, std::string>::const_iterator k = signs.begin(); k != signs.end(); ++k) other = other && k->second != px;
+            check(name + ", " + step + ": a picture of its own for " + sign, other);
+            signs[sign] = px;
+        } else check(name + ", " + step + ": the picture of " + sign, signs[sign] == px);
+    }
+    check(name + ": every picture whole, the sign where it belongs", !b.bad);
+    check(name + ": frame 3 shown the way that works alone", !b.late);
+    if (whole) check(name + ": a picture only when the sign changes or is shown anew", b.pictures == 14);
+    if (b.bad || b.late || (whole && b.pictures != 14)) printf("     %d pictures, %d bad, %d late\n", b.pictures, b.bad, b.late);
 }
 // the stream with every text of the cluster's in Latin-1 written as the UTF-16 one it is for such a cluster
 static std::string asUtf16(const std::string& s) {
@@ -761,6 +981,7 @@ int main(int argc, char** argv) {
     if (!have) printf("no shape files (%s): the checks that need them are left out\n", shapes.c_str());
     std::map<std::string, Area15> found;
     std::map<std::string, Pairs> went;
+    std::map<std::string, Big> big;
     std::map<std::string, Type4> slow;
     std::map<std::string, Range> scale;
     std::map<std::string, Small> pictures;
@@ -790,14 +1011,20 @@ int main(int argc, char** argv) {
             }
             if (!with) { found[host::kSetups[i].name] = area15(out); went[host::kSetups[i].name] = pairs(out); slow[host::kSetups[i].name] = type4(out); scale[host::kSetups[i].name] = range16(out); }
             if (with || !have) pictures[host::kSetups[i].name] = smallPair(out);
+            if (host::kSetups[i].f15) big[host::kSetups[i].name] = bigPicture(out);
+            if (pictured(host::kSetups[i])) checkBig(std::string(host::kSetups[i].name) + (with ? " (with BMW's shapes)" : ""), big[host::kSetups[i].name],
+                                                     strcmp(host::kSetups[i].name, "6wa-f15-later") != 0);
             unlink(out);
         }
     check("a plain 6WA: area 0x15 asked once", found["6wa"].asked == 1 && !found["6wa"].colourDist);
     check("the layout found at the start: asked once", found["6wa-f15-found"].asked == 1 && !found["6wa-f15-found"].plainDist);
-    const Area15& column = found["6wa-f15-found"];
-    check("the colour layout's sign and alert: between BMW's bar (x 14) and its arrows (x 48)",
-          column.badges > 100 && column.left > 14 && column.right < 48);
-    if (column.left <= 14 || column.right >= 48) printf("     x %d..%d, %d points\n", column.left, column.right, column.badges);
+    const Area15& column = found["6wa-wide"];
+    check("the colour layout's sign beside the arrows, and its alert: left of them (x 48), one size, never with BMW's bar (to x 14)",
+          column.badges > 100 && column.left == 0 && column.right < 48 && column.bottom == 115 && column.barLeft > 14 && !column.small && !column.overBar);
+    if (column.left != 0 || column.right >= 48 || column.bottom != 115 || column.barLeft <= 14 || column.small || column.overBar)
+        printf("     x %d..%d, to y %d, %d points, bar from %d, %d small, %d over the bar\n", column.left, column.right, column.bottom, column.badges, column.barLeft, column.small, column.overBar);
+    check("the colour layout's sign: the unit of the route, else the car's own", column.units == "pppk");
+    if (column.units != "pppk") printf("     units %s\n", column.units.c_str());
     const Area15& later = found["6wa-f15-later"];
     check("found later: asked until the answer, not after it", later.asked == 10);
     check("found later: the plain layout first, then the colour one alone", later.plainDist > 0 && later.colourDist > 0 && !later.plainAfterColour);
@@ -811,7 +1038,8 @@ int main(int argc, char** argv) {
         { "6wb-found", "B", false }, { "6wb-forced6wa", "s", true }, { "6wb-forced-later", "ws", true }, { "6wa-moves", "wsw", true }, { "6wa-navsays", "w", true },
         { "6wa-onhud", "s", true }, { "6wa-incluster", "s", true }, { "6wa-hudoff", "w", true }, { "6wa-oldsize", "s", true },
         { "6wa-sizeonly", "s", true }, { "6wa-sizestays", "s", true }, { "6wa-sizeasked", "s", true },
-        { "6wa-found", "w", true }, { "6wa-nohud", "w", true }, { "6wa-wide", "c", false }, { "6wa-wide-forced", "c", false },
+        { "6wa-found", "w", true }, { "6wa-nohud", "w", true }, { "6wa-wide", "c", false }, { "6wa-wide-picture", "c", false },
+        { "6wa-wide-nopicture", "c", false }, { "6wa-wide-forced", "c", false },
         { "6wa-wide-off", "w", true }, { "6wa-wide-forced-off", "w", true }, { "6wa-f15-off", "w", true },
         { "6wa-refuses-off", "w", true }, { "6wa-moody", "w", true },
         { "type4", "Bs", true }, { "type4-forced", "s", true }, { "type4-quiet", "Bs", true }, { "type4-quiet-forced", "ws", true },
@@ -833,7 +1061,7 @@ int main(int argc, char** argv) {
     check("... then the same stream as on the HUD from the start", !found["6wa-sizeonly"].tail.empty() &&
           found["6wa-sizeonly"].tail == found["6wa-onhud"].tail);
     check("moved to the cluster by the size alone: drawn again once, the stream of one that says so", !found["6wa-sizestays"].tail.empty() &&
-          went["6wa-sizestays"].shown == went["6wa-onhud"].shown + 1 && found["6wa-sizestays"].tail == found["6wa-incluster"].tail);
+          went["6wa-sizestays"].shown == went["6wa-incluster"].shown + 1 && found["6wa-sizestays"].tail == found["6wa-incluster"].tail);
     check("... with the word right when asked for: the same, not drawn twice", went["6wa-sizeasked"].shown == went["6wa-sizestays"].shown &&
           found["6wa-sizeasked"].tail == found["6wa-incluster"].tail);
     check("... and the word asked for once more at each move", went["6wa-sizeonly"].asked01 == 3 && went["6wa-sizeasked"].asked01 == 2);
@@ -852,8 +1080,13 @@ int main(int argc, char** argv) {
           found["6wa-navsays"].tail == found["6wa-found"].tail && found["6wa-found"].tail == found["6wa"].tail);
     check("a car without a HUD: the same stream, never asked where the guidance shows", found["6wa-nohud"].tail == found["6wa"].tail &&
           !went["6wa-nohud"].asked01 && went["6wa-found"].asked01 == 1);
-    check("the wide list: the colour layout at once, without asking for area 0x15", !found["6wa-wide"].asked &&
-          !found["6wa-wide"].plainDist && found["6wa-wide"].tail == found["6wa-f15-found"].tail);
+    check("the wide list: the colour layout at once", !found["6wa-wide"].plainDist && found["6wa-wide"].tail == found["6wa-f15-found"].tail);
+    check("... area 0x15 asked for the sign's picture alone, now and then until it answers", !big["6wa-wide"].askedOff && found["6wa-wide"].asked > 1 &&
+          found["6wa-wide"].asked < 12 && !big["6wa-wide-picture"].askedOff && found["6wa-wide-picture"].asked == 1);
+    check("... with the option gone the same stream", found["6wa-wide-picture"].tail == found["6wa-wide"].tail);
+    check("pictures refused: one try, then the sign beside the arrows as without that area", big["6wa-wide-nopicture"].pictures == 1 &&
+          !big["6wa-wide-nopicture"].late && big["6wa-wide-nopicture"].at == big["6wa-wide"].at && !big["6wa-wide"].pictures &&
+          big["6wa-wide"].at["Android Auto's sign 50"] == "on beside");
     check("the wide list on a forced 6WA: the same stream", found["6wa-wide-forced"].tail == found["6wa-f15-found"].tail);
     check("refused fields: then the same stream as the colour layout's", !found["6wa-refuses"].tail.empty() &&
           found["6wa-refuses"].tail == found["6wa-f15-found"].tail);

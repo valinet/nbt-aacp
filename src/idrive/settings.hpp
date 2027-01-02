@@ -71,14 +71,14 @@ static inline void slotVersion(char slot,char* out,size_t size) {
 enum Flag { kFlagSplit, kFlagBackOff, kFlagPanelAuto, kFlagLarge, kFlagSw, kFlag30, kFlagFps,
             kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp,
             kFlagNavPhone, kFlagResumeOff, kFlagVoiceOff, kFlagMediaPhone, kFlagSessionLogs,
-            kFlagResumeBack, kFlagPromptsMute, kFlagNavOff, kFlagSpeed, kFlag500mA, kFlagMini, kFlagCarGps,
+            kFlagResumeBack, kFlagPromptsMute, kFlagNavOff, kFlag500mA, kFlagMini, kFlagCarGps,
             kFlagWebServer, kFlagPushHome, kFlagPanelPage2, kFlagTouchpad, kFlagSshServer, kFlagMenuHome, kFlags };
 const char* const kFlagFile[kFlags]={"split800","hold-back-off","panel-at-start","decoder.panelsize","decoder.sw",
                                      "decoder.30fps","decoder.showfps",
                                      "restore-source-off","decoder.altoverlay","carplay.rounded","maintain-bt-on",
                                      "tel-to-carplay","nav-to-phone","resume-off",
                                      "voice-off","media-to-phone","session-logs","resume-back",
-                                     "prompts-mute","cluster-nav-off","decoder.speedlimit","carplay.500ma",
+                                     "prompts-mute","cluster-nav-off","carplay.500ma",
                                      "mini-screen","car-gps-on","web-server","push-long-home",
                                      "decoder.panelpage2","touchpad","ssh-server","menu-home"};
 // the files "Reset values" removes besides kFlagFile: settings of older versions that nothing reads any more. Since
@@ -95,8 +95,7 @@ const char* const kOldFlags[]={"anamorph","center800","classic","decoder.hw","st
                                "hud-top-mode","nav-street-name","decoder.screennav","wifi-aa","resume-back-off","speedlock-exempt",
                                "decoder.novolume","decoder.volpill","decoder.debuginteraction","favourites-first"};
 static inline void pkgPath(const char* name,char* out,size_t size) { snprintf(out,size,"%s%s%s",g_top,kPkgDir,name); }
-// a flag is its file; two of them say it in the file: decoder.panelsize "full" (the large overlay), decoder.speedlimit
-// "both" (the sign in the cluster and the HUD; any content counts as on, as its readers take it)
+// a flag is its file; one of them says it in the file: decoder.panelsize "full" (the large overlay)
 static inline bool flagSet(Flag f) {
     char path[128];pkgPath(kFlagFile[f],path,sizeof(path));
     if(f!=kFlagLarge)return access(path,F_OK)==0;
@@ -111,7 +110,6 @@ static inline void flagWrite(Flag f,bool on) {
     const int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644);
     if(fd<0)return;
     if(f==kFlagLarge&&write(fd,"full\n",5)!=5){}
-    if(f==kFlagSpeed&&write(fd,"both\n",5)!=5){}
     close(fd);
     if(f==kFlagSplit){char a[128];pkgPath("anamorph",a,sizeof(a));unlink(a);}
 }
@@ -123,7 +121,7 @@ const Box kBoxes[]={{721,796,kFlagSw,true},{722,797,kFlag30,true},{723,798,kFlag
                     {1092,1093,kFlagSessionLogs,true},{1108,1109,kFlagResumeBack,true},
                     {1115,1116,kFlagPromptsMute,true},{1131,1132,kFlagNavOff,false},
                     {2601,2602,kFlag500mA,true},{3001,3002,kFlagCarGps,true},
-                    {3301,3302,kFlagWebServer,true},{3304,3305,kFlagSshServer,true},{4404,4405,kFlagSpeed,true},
+                    {3301,3302,kFlagWebServer,true},{3304,3305,kFlagSshServer,true},
                     {4407,4408,kFlagAltOverlay,true}};
 const int kBoxCount=sizeof(kBoxes)/sizeof(kBoxes[0]);
 // "Controller and steering wheel buttons" (page 50): a list, each row a tick of its own (as a checkbox's), its name and what it
@@ -141,7 +139,7 @@ const unsigned kForwardList=4170, kForwardListModel=4171, kForwardListAction=417
 // rows greyed out while another flag is there (set) or not (!set): "Show speed limit" while the directions are off, Dead
 // reckoning without the car's GPS, "Music in navigation" while it is muted instead
 struct Greyed { unsigned checkbox; Flag flag; bool set; };
-const Greyed kGreyed[]={{4403,kFlagNavOff,true},{3100,kFlagCarGps,false},{4410,kFlagPromptsMute,true}};
+const Greyed kGreyed[]={{4180,kFlagNavOff,true},{3100,kFlagCarGps,false},{4410,kFlagPromptsMute,true}};
 const int kGreyedCount=sizeof(kGreyed)/sizeof(kGreyed[0]);
 // The rows with a value (owner 2026-12-21): a row shows its name and, in a box at the right, what is chosen ("Layout
 // [Full screen]"); its push opens a page with a list of the options, each a row of two lines (its name, and under it
@@ -192,6 +190,12 @@ const char* const kBmwTitles[]={"Send BACK","Send MENU","Trigger shortcut 8","Do
 const char* const kBmwAbout[]={"Go back to the previous screen in iDrive","Opens iDrive's main menu",
                                "Press button 8 on the user programmable row",
                                "The session will remain on screen"};
+// decoder.speedlimit's word (nbt_decoder, nbt_cluster): both = in the cluster and the HUD while a route is guided, always = in the
+// HUD without one too
+const char* const kSpeedValues[]={"off","both","always"};
+const char* const kSpeedShown[]={"Off","On route","Always"};
+const char* const kSpeedAbout[]={"Speed limit sign is never shown","Shows Waze's speed limit while a route is guided",
+                                 "In the HUD without a route too, Waze on screen"};
 const Choice kChoices[]={{"open-on-connect","Bring session to front",3,1,4000,46,false,kOpenValues,kOpenShown,kOpenShown,kOpenAbout},
                          {"drive-side","Driver side",3,0,4020,48,false,kSideValues,kSideShown,kSideTitles,kSideAbout},
                          {"color-scheme","Suggested Appearance",3,0,4040,49,false,kSchemeValues,kSchemeShown,kSchemeShown,kSchemeAbout},
@@ -199,7 +203,8 @@ const Choice kChoices[]={{"open-on-connect","Bring session to front",3,1,4000,46
                          {"mini-screen","Layout",3,0,4100,69,false,kLayoutValues,kLayoutShown,kLayoutShown,kLayoutAbout},
                          {"maintain-bt-on","Keep phone connected",2,0,4120,72,false,kBtValues,kBtShown,kBtShown,kBtAbout},
                          {"panel-at-start","Overlay",4,3,4140,74,false,kOverlayValues,kOverlayShown,kOverlayTitles,kOverlayAbout},
-                         {"bmw-app","BMW app should",4,0,4160,76,false,kBmwValues,kBmwShown,kBmwTitles,kBmwAbout}};
+                         {"bmw-app","BMW app should",4,0,4160,76,false,kBmwValues,kBmwShown,kBmwTitles,kBmwAbout},
+                         {"decoder.speedlimit","Show speed limit",3,0,4180,79,false,kSpeedValues,kSpeedShown,kSpeedShown,kSpeedAbout}};
 const int kChoiceCount=sizeof(kChoices)/sizeof(kChoices[0]);
 static inline unsigned choiceList(const Choice& c) { return c.base+7; }
 static inline unsigned choiceListModel(const Choice& c) { return c.base+8; }
@@ -219,7 +224,9 @@ static inline unsigned choiceListAction(const Choice& c) { return c.base+9; }
 //     cluster's overlay menu: None = no panel-at-start; All = decoder.panelsize "full"; Vehicle = decoder.panelpage2
 //     (the small box on its second page); Trip = neither. The session that runs follows at once
 //     (/fs/ram3/nbt-aa-panel-off, nbt-aa-panel-page2).
-const int kAudioSourceChoice=3, kLayoutChoice=4, kBtChoice=5, kOverlayChoice=6;   // indexes in kChoices
+//   "Show speed limit" (kSpeedChoice): one file, but any other word in it (cluster / hud by hand, empty: the old
+//     checkbox) is On route.
+const int kAudioSourceChoice=3, kLayoutChoice=4, kBtChoice=5, kOverlayChoice=6, kSpeedChoice=8;   // indexes in kChoices
 // "Audio gain" (Sound, user 2026-12-08): a gauge (component 930).
 // Its raGaugeModel 933 holds the level in dB (-24 .. +24, increment 3, as the XML says); its changeAction 1111 fires
 // on every rotary step so the plugin writes kGainLive in RAM (polled every 50 ms by cp_audio / aa_media_out) and
@@ -280,7 +287,7 @@ static inline int choiceGet(const Choice& c) {
     if(read(fd,b,sizeof(b)-1)<0)b[0]=0;
     close(fd);
     for(int i=0;i<c.n;++i){const size_t l=strlen(c.values[i]);if(!strncmp(b,c.values[i],l)&&(b[l]=='\n'||b[l]==0||b[l]=='\r'))return i;}
-    return c.def;
+    return &c==&kChoices[kSpeedChoice]?1:c.def;
 }
 static inline void choiceSet(const Choice& c,int i) {
     char path[128];pkgPath(c.file,path,sizeof(path));

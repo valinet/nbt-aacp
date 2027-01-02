@@ -738,19 +738,23 @@ static void testMenu() {
     settings::g_top = at.c_str();
     struct Has { static bool f(const string& p) { return access(p.c_str(), F_OK) == 0; } };
     string j = menu::json('a');
-    check("defaults", j.find("\"733\":1,") != string::npos && j.find("\"4404\":0,") != string::npos && chosen(j, 4007, 1) && !chosen(j, 4007, 0) && j.find("\"931\":0,\"4411\":25,\"1105\":150}") != string::npos);
-    check("greyed", j.find("\"greyed\":[3100,") != string::npos && j.find(",4403") == string::npos && j.find(",1044]") != string::npos);
+    check("defaults", j.find("\"733\":1,") != string::npos && chosen(j, 4007, 1) && !chosen(j, 4007, 0) && j.find("\"931\":0,\"4411\":25,\"1105\":150}") != string::npos);
+    check("greyed", j.find("\"greyed\":[3100,") != string::npos && j.find(",4180") == string::npos && j.find(",1044]") != string::npos);
     check("the slots", j.find("Slot A: empty") != string::npos && j.find("\"1046\":\"Reboot and use slot B\"") != string::npos && j.find("\"1098\"") == string::npos);
     check("a row with its value: what it shows and the page it opens", j.find("\"4000\":{\"opens\":46,\"rows\":[[\"Bring session to front\",\"Only at startup\"]]}") != string::npos &&
                                                                     j.find("\"4140\":{\"opens\":74,\"rows\":[[\"Overlay\",\"None\"]]}") != string::npos);
     check("a box whose file means off", menu::act(733, 0, false, 'a') == menu::kDone && Has::f(pkg + "/restore-source-off") && menu::act(733, 1, false, 'a') == menu::kDone && !Has::f(pkg + "/restore-source-off"));
-    // "Show speed limit" (owner 2026-12-21: one tick): decoder.speedlimit "both"; an older choice's word counts as on
-    check("the speed limit", menu::act(4404, 1, false, 'a') == menu::kDone && theFile(pkg + "/decoder.speedlimit") == "both\n" && menu::json('a').find("\"4404\":1") != string::npos &&
-                             menu::act(4404, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/decoder.speedlimit"));
+    // "Show speed limit": Off / On route / Always, decoder.speedlimit's word; any other word counts as On route
+    check("the speed limit: Off", chosen(menu::json('a'), 4187, 0) && j.find("[\"Show speed limit\",\"Off\"]") != string::npos);
+    check("the speed limit: On route", menu::act(4189, 1, false, 'a') == menu::kDone && theFile(pkg + "/decoder.speedlimit") == "both\n" && chosen(menu::json('a'), 4187, 1));
+    check("the speed limit: Always", menu::act(4189, 2, false, 'a') == menu::kDone && theFile(pkg + "/decoder.speedlimit") == "always\n" && chosen(menu::json('a'), 4187, 2));
+    check("the speed limit: Off again", menu::act(4189, 0, false, 'a') == menu::kDone && !Has::f(pkg + "/decoder.speedlimit"));
     update::put(pkg + "/decoder.speedlimit", "cluster\n", 0644);
-    check("the speed limit: an older choice is on", menu::json('a').find("\"4404\":1") != string::npos);
+    check("the speed limit: an older choice is On route", chosen(menu::json('a'), 4187, 1));
+    update::put(pkg + "/decoder.speedlimit", "", 0644);
+    check("the speed limit: the old empty file is On route", chosen(menu::json('a'), 4187, 1));
     menu::act(1131, 0, false, 'a');
-    check("the speed limit greyed while the directions are off", menu::json('a').find(",4403") != string::npos);
+    check("the speed limit greyed while the directions are off", menu::json('a').find(",4180") != string::npos);
     check("a selection page: its options, each with what it does", j.find("\"4127\":{\"action\":4129,\"one\":1,\"rows\":[[1,\"Automatic\",\"Maintains connection only for Android Auto\"],"
                                                                           "[0,\"Always\",\"Maintains connection for CarPlay and Android Auto\"]]}") != string::npos);
     check("the playback methods", j.find("\"4067\":{\"action\":4069,\"one\":1,\"rows\":[[1,\"Automatic\",\"Override Online Entertainment (F3)\"],[0,\"Legacy\",\"Override Rear-seat Entertainment (F6)\"]]}") != string::npos);
