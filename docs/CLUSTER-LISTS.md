@@ -222,7 +222,22 @@ The F30 (2026-12-28) shows the same icons for `01`..`0B`, also `01` and `03`, wh
 F30, 2026-12-28, more: the row flags `12` / `13` / `11` (first, middle, last row) show the text as it is, with no
 mark of their own; flags `00` give no check mark. The arrows `↑ ↓ ← → ↗ ↖ ↻ ↺` show as `?` in the F30 (sent as
 they are, past our filter, so it is the cluster's font), while the MINI F56 draws them: a navigation line with these
-arrows does not work in every base cluster. `›` and `‹` (the track list's rows) show in both.
+arrows does not work in every base cluster. `›` and `‹` (the track list's rows before `»` and `«`) show in both.
+
+F30, 2026-12-30, 22 lines filmed (icon `02`, flags `00`, past our filter):
+
+| Characters | In the F30 |
+|---|---|
+| ASCII, `^` and `<` included | All that fitted show; `* > G H Q R [ \ z` were cut off at the line's end, not seen |
+| `‹ › « » – — • · …` | Show |
+| `¡ ¢ £ ¤ ¥ ¦ § ¨ © ¬ ® ¯ ° ± ² ³ ´ µ ¸ ¹ º ¼ ½ ¾ ¿ × ™ † ‡ ‰` | Show |
+| `√ ∞ ≈ ≠ ≤ ≥ ∆ ∑` | Show |
+| `◄` (U+25C4) | Shows, the only triangle that does |
+| `▲ ▼ ► ▶ ◀ △ ▽ ▷` | `?` |
+| `← ↑ → ↓ ↔ ↕ ↖ ↗ ↘ ↙ ⇐ ⇑ ⇒ ⇓ ↰ ↱ ↺ ↻ ➔ ➜` | `?`, with icon `02` as with `04` |
+| `■ □ ▪ ▫ ● ○ ◆ ◇ ★ ☆ ♪ ♫ ♥ ♦ ♣ ♠ ☎ ✓ ✔ ✗`, `│ ─ ┌ ┐ └ ┘ █ ▌ ▐ ░` | `?` |
+
+The line is also cut by its width, without a mark: `05: I J K L M N O P Q R` (23 characters) ended at the `P`.
 
 Probed in the same MINI: the base cluster answers only at `3002 E0/02`. Its function list (FktIDs `00 1c 04 c0 60`) is
 `000`, `001` and `C04`..`C06`; `C05` reads `00`, `C06` refuses a Get (`op F`, `03 00`). `3002 E0/00`, `E0/03` and `82/00`
@@ -232,9 +247,10 @@ are, and with flags `00` the line has no check mark: the check mark is the clust
 
 Limits:
 
-- One line, at most 25 characters (the cluster shows no more: F30 and MINI F56), through the same symbol filter. The track list's arrow rows read "Next track ›"
-  and "‹ Previous track". The arrows are written past the filter; if they show as `?`, they become `>` and `<`
-  (`kbasic::kArrowNext` / `kArrowPrev`).
+- One line, at most 25 characters (the cluster shows no more: F30 and MINI F56; fewer when they are wide, see above), through the same symbol filter. A longer text
+  ends in `…`, which counts as one of the 25. A wide text can still be cut by the cluster before that, without a mark.
+- The track list's arrow rows read `Next »` and `« Previous` (`kbasic::kArrowNext` / `kArrowPrev`, written past the
+  filter, as the `…` is). All three characters show in the F30; the MINI F56 is not checked yet.
 - The HMI writes its own line at every roller turn, and the last line sent stays. nbt_knob sends its line once more
   250 ms after each turn, push, long push or PHONE.
 - The songs coming up (CarPlay's queue) go the same way, one song a step of the roller. Not car-tested on this cluster.

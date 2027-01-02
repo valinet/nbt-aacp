@@ -26,8 +26,9 @@ enum { kMaxChars = 25, kListId = 0x02, kDecideMs = 3000, kBackMs = 2000 };
 enum Icon { kIconRadio = 0x02, kIconMedia = 0x04, kIconPhone = 0x08, kIconRing = 0x0A, kIconCall = 0x0B };
 enum Fkt { kLine = 0xC04 };
 enum Kind { kWait, kSixWa, kBasic, kNone };
-// the arrows of the track list's words, written past the symbol filter (not car-tested; '>' / '<' if they show '?')
-const unsigned kArrowNext = 0x203A, kArrowPrev = 0x2039;
+// written past the symbol filter: the arrows of the track list's words (>> and << as one character) and the ... of a text
+// that is cut. All three are in the F30's font (2026-12-30, docs/CLUSTER-LISTS.md)
+const unsigned kArrowNext = 0x00BB, kArrowPrev = 0x00AB, kMore = 0x2026;
 
 // focus 1-based
 inline uint8_t flags(unsigned rows, unsigned focus, bool selectable) {
@@ -41,10 +42,17 @@ inline void head(std::vector<uint8_t>& v, uint8_t id, uint8_t flags) {
     v.push_back(0x00);
 }
 
+// a text over kMaxChars ends in kMore, which counts as one of them
 inline std::vector<uint8_t> line(uint8_t id, uint8_t flags, const std::string& text) {
-    std::vector<uint8_t> v;
+    std::vector<uint8_t> v, t;
     head(v, id, flags);
-    kombi::putText(v, text, kMaxChars);
+    kombi::putText(t, text, kMaxChars + 1);
+    if (t.size() > 2 * kMaxChars) {
+        t.resize(2 * (kMaxChars - 1));
+        if (t[t.size() - 2] == 0 && t.back() == ' ') t.resize(t.size() - 2);   // putText leaves no two in a row
+        kombi::put16(t, kMore);
+    }
+    v.insert(v.end(), t.begin(), t.end());
     kombi::put16(v, 0);
     return v;
 }
@@ -61,13 +69,13 @@ inline std::vector<uint8_t> rowLine(uint8_t id, uint8_t flags, const kombi::Row&
     std::vector<uint8_t> v;
     head(v, id, flags);
     if (r.sym == 1) {
-        kombi::putText(v, "Next track", kMaxChars);
+        kombi::putText(v, "Next", kMaxChars);
         kombi::put16(v, ' ');
         kombi::put16(v, kArrowNext);
     } else {
         kombi::put16(v, kArrowPrev);
         kombi::put16(v, ' ');
-        kombi::putText(v, "Previous track", kMaxChars);
+        kombi::putText(v, "Previous", kMaxChars);
     }
     kombi::put16(v, 0);
     return v;
