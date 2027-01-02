@@ -11,6 +11,9 @@ seen in a car, "host" that it was only tested on a PC or in the emulator.
 
 ### Cluster and head-up display
 
+- **Street, distance, bar and every arrow on a 6WA that only looks like a 6WA-full.** Some clusters name themselves like one and
+  take the 6WA-extended's fields. The plug-in now notices that they refuse the others and changes over by itself (EricSongXinLe,
+  584, and F07Debug, 585; fixed by logisk): host.
 - **The songs coming up, as a list in the cluster (CarPlay).** A turn of the roller or a push opens it with the song playing in
   focus, a push on another song plays it, on the one playing it plays or pauses, two quick ones start it over. Up to 500 songs of
   the iPhone's queue; an app without a queue, and Android Auto, keep next / previous. iDrive's own list no longer opens over
